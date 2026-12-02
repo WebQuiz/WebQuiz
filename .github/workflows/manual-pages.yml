@@ -48,12 +48,21 @@ jobs:
             texlive-latex-extra texlive-fonts-recommended texlive-fonts-extra \
             texlive-pictures texlive-extra-utils texlive-plain-generic \
             cm-super-minimal dvisvgm ghostscript
+      - name: Check MathML conversion
+        run: python3 -B -m unittest discover -s tests -p test_latex_mathml.py -v
       - name: Build the interactive manual with matching web assets
         run: python3 -B tools/webquiz_pages.py --verbose
       - name: Upload the website
         uses: actions/upload-pages-artifact@v3
         with:
           path: build/pages
+      - name: Save compiler evidence on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: manual-diagnostics
+          path: build/manual-diagnostics
+          if-no-files-found: ignore
 
   deploy:
     needs: build
