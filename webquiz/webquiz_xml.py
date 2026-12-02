@@ -8,7 +8,7 @@ r'''
     Distributed under the terms of the GNU General Public License (GPL)
                   http://www.gnu.org/licenses/
 
-    This file is part of the Math_quiz system.
+    This file is part of the WebQuiz system.
 
     <Andrew.Mathas@sydney.edu.au>
     <Donald.Taylor@sydney.edu.au>
@@ -17,10 +17,13 @@ r'''
 
 # -*- encoding: utf-8 -*-
 
+import re
 import xml.sax
+from xml.sax.saxutils import escape, quoteattr
 
 # imports of webquiz code
 import webquiz_util
+from webquiz_config import validate_marking_mode, validate_setting
 
 # ---------------------------------------------------------------------------------------
 def ReadWebQuizXmlFile(quizfile, defaults):
@@ -31,6 +34,7 @@ def ReadWebQuizXmlFile(quizfile, defaults):
     parser = xml.sax.make_parser()
     quiz = QuizHandler(defaults)
     parser.setContentHandler(quiz)
+    parser.setProperty(xml.sax.handler.property_lexical_handler, quiz)
     parser.setErrorHandler(quiz)
     parser.setDTDHandler(quiz) # as far as I can see this does nothing...
     parser.parse(quizfile)
@@ -53,18 +57,22 @@ class Data(object):
             setattr(self, key, val)
 
 
-class QuizHandler(xml.sax.ContentHandler):
+class QuizHandler(xml.sax.ContentHandler, xml.sax.handler.LexicalHandler):
     """
         The content handler gives the xml tags to `startElement`, which
         initialises the webquiz tags, and then `endElement` attaches the
         content of each webquiz tag to the appropriate part of `self`. Any end
         tag that is not special to webquiz has its contents appended to
         `self.text`. Any tag that contains `DeFaUlT` is set to the system
-        default using the `defaults` dictionary.
+        default using the `defaults` dictionary. Discussion headings retain
+        nested HTML/MathML; other metadata keeps its existing plain-text form.
     """
 
     def __init__(self, defaults):
         self.defaults = defaults
+        # Explicit document settings remain distinct from run-only CLI values.
+        self.document_overrides = {}
+        self.cli_overrides = dict(getattr(defaults, 'cli_overrides', {}))
 
         # arrays for the different quiz components
         self.discussion_list = []
@@ -83,6 +91,8 @@ class QuizHandler(xml.sax.ContentHandler):
         for tag in defaults.settings:
             if defaults.settings[tag]['can_set_from_latex']:
                 setattr(self, tag, defaults.settings[tag]['value'])
+        for key, value in self.cli_overrides.items():
+            setattr(self, key, value)
 
         # initialise variables used when parsing the xml
         self.text = ''
@@ -94,11 +104,20 @@ class QuizHandler(xml.sax.ContentHandler):
         # keep track of current tags for debugging...
         self.current_tags=[]
 
+        # Discussion headings are HTML fragments, unlike plain page metadata.
+        # Their nested XML markup must survive SAX parsing. CDATA headings from
+        # older XML inputs already contain HTML and must not be escaped again.
+        self._heading_parts = None
+        self._heading_tag = None
+        self._heading_depth = 0
+        self._in_cdata = False
+
     def webquiz_debug(self, msg):
         r'''
             Customised debugging message for the xml module
         '''
-        webquiz_util.webquiz_debug(self.defaults.debugging, 'xml: '+msg)
+        if getattr(self, 'marking_mode', 'store') != 'grade':
+            webquiz_util.webquiz_debug(self.defaults.debugging, 'xml: '+msg)
 
     def webquiz_error(self, msg, err=None):
         r'''
@@ -107,28 +126,48 @@ class QuizHandler(xml.sax.ContentHandler):
         webquiz_util.webquiz_error(self.defaults.debugging, 'xml: '+msg, err)
 
     def set_default_attribute(self, key, value):
-        ''' Set the attribute `key` of self, using the default value if
-        `value=='DeFaUlT'`.
-        '''
-        if value.strip() == 'DeFaUlT':
-            setattr(self, key, self.defaults[key])
-
+        """Resolve an XML setting with CLI > document > rc > factory priority."""
+        if key == 'external_marking':
+            self.webquiz_error('external_marking XML is retired; rebuild the source with markingmode=grade')
+        supplied = value.strip() != 'DeFaUlT'
+        if key == 'marking_mode' and supplied:
+            try:
+                validate_marking_mode(value)
+            except ValueError as error:
+                self.webquiz_error(str(error))
+        if not supplied:
+            resolved = self.defaults[key]
+        elif key in ('language', 'theme'):
+            resolved = value.lower()
+        elif key in ('debugging', 'pst2pdf'):
+            try:
+                resolved = validate_setting(key, value, {'default': False})
+            except ValueError as error:
+                self.webquiz_error(str(error))
         else:
-            if key in ['language', 'theme']: # lower case
-                setattr(self, key, value.lower())
-            elif key in ['time_limit']:     # an integer
-                setattr(self, key, int(value))
-            elif key in ['debugging', 'feedback', 'hide_side_menu', 'one_page', 'pst2pdf', 'random_order', 'submit_button']: # boolean
-                setattr(self, key, value.lower()=='true')
-            elif key == 'store':
-                if value.lower() == 'session':
-                    setattr(self, key, 'sessionStorage')
-                else:
-                    setattr(self, key, 'localStorage')
-
-            else:                           # a string
-                setattr(self, key, value)
-
+            resolved = value
+        if key in self.defaults.settings:
+            try:
+                resolved = validate_setting(key, resolved, self.defaults.settings[key])
+            except ValueError as error:
+                self.webquiz_error(str(error))
+        if supplied and key in self.defaults.settings:
+            self.document_overrides[key] = resolved
+        resolved = self.cli_overrides.get(key, resolved)
+        if key == 'marking_mode':
+            try:
+                resolved = validate_marking_mode(resolved)
+            except ValueError as error:
+                self.webquiz_error(str(error))
+        if key == 'api_directory' and not str(resolved).strip():
+            self.webquiz_error(key.replace('_', ' ') + ' must not be empty')
+        if key == 'store':
+            try:
+                resolved = validate_setting(key, resolved, {'default': 'local'})
+            except ValueError as error:
+                self.webquiz_error(str(error))
+            resolved = {'session': 'sessionStorage', 'local': 'localStorage'}[resolved]
+        setattr(self, key, resolved)
         self.webquiz_debug('Just set "{}" equal to "{}" from "{}"'.format(key, getattr(self, key), value))
 
     #---- start of start elements --------------------------------------------
@@ -140,19 +179,38 @@ class QuizHandler(xml.sax.ContentHandler):
         # self.webquiz_debug('Starting tag for '+tag)
         self.current_tags.append(tag)
 
+        if self._heading_parts is not None:
+            self._heading_depth += 1
+            attributes_html = ''.join(' ' + name + '=' + quoteattr(attributes[name])
+                                      for name in attributes.getNames())
+            ending = '/>' if tag.lower() in self._html_void_elements else '>'
+            self._heading_parts.append('<' + tag + attributes_html + ending)
+            return
+        if (tag in ('heading', 'short_heading') and len(self.current_tags) > 1
+                and self.current_tags[-2] == 'discussion'):
+            self._heading_tag = tag
+            self._heading_parts = []
+            self._heading_depth = 0
+            return
+
         if hasattr(self, 'start_'+tag):
             getattr(self, 'start_'+tag)(attributes)
 
         elif tag in ['department', 'institution', 'uni']:
             for key in attributes.keys():
-                self.set_default_attribute(tag, attributes.get(key))
+                if key == 'url':
+                    self.set_default_attribute(('institution' if tag == 'uni' else tag) + '_url', attributes.get(key))
 
     def start_webquiz(self, attributes):
         r'''
         Start element for tag="webquiz". Initialise the quiz and extract
         and process the list of attributes.
         '''
+        allowed = {key for key, entry in self.defaults.settings.items()
+                   if entry['can_set_from_latex']} | {'debugging', 'pst2pdf', 'src'}
         for key in attributes.keys():
+            if key != 'external_marking' and key not in allowed:
+                self.webquiz_error('unknown quiz setting ' + repr(key))
             self.set_default_attribute(key, attributes.get(key))
 
         # set debugging mode from the latex file...from this point on
@@ -213,7 +271,7 @@ class QuizHandler(xml.sax.ContentHandler):
         '''
         if self.question_list[-1].type != None:
             self.webquiz_error('question {} has too many question types: {} and input'.format(
-                    len(self.question_list)+1, self.question_list[-1].type)
+                    len(self.question_list), self.question_list[-1].type)
             )
         self.question_list[-1].type = 'input'
         self.question_list[-1].answer = ''
@@ -224,7 +282,7 @@ class QuizHandler(xml.sax.ContentHandler):
 
         self.question_list[-1].comparison = attributes.get('comparison')
         self.question_list[-1].prompt = attributes.get('prompt')=='true'
-        if self.question_list[-1].comparison in ['complex', 'number']:
+        if self.question_list[-1].comparison in ['complex', 'number', 'significant']:
             self.mathjs = True
 
     def start_choice(self, attributes):
@@ -233,10 +291,19 @@ class QuizHandler(xml.sax.ContentHandler):
         '''
         if self.question_list[-1].type != None:
             self.webquiz_error('question {} has too many question types: {} and choice'.format(
-                    len(self.question_list)+1, self.question_list[-1].type)
+                    len(self.question_list), self.question_list[-1].type)
             )
         self.question_list[-1].type = attributes.get('type')
-        self.question_list[-1].columns = int(attributes.get('columns'))
+        columns = attributes.get('columns')
+        if not isinstance(columns, str) or not re.fullmatch(r'\+?[0-9]+', columns.strip()):
+            self.webquiz_error('choice columns must be a positive integer')
+        try:
+            count = int(columns)
+        except ValueError:
+            self.webquiz_error('choice columns must be a positive integer')
+        if count < 1:
+            self.webquiz_error('choice columns must be a positive integer')
+        self.question_list[-1].columns = count
         self.question_list[-1].items = []
         self.question_list[-1].correct = 0
         self.question_list[-1].text += self.text
@@ -267,6 +334,10 @@ class QuizHandler(xml.sax.ContentHandler):
             )
         )
 
+    def start_symbol(self, attributes):
+        """Read rendered choice labels without mixing them into choice text."""
+        self.text = ''
+
     def start_when(self, attributes):
         r'''
         start element for tag="when"
@@ -281,6 +352,20 @@ class QuizHandler(xml.sax.ContentHandler):
 
     def endElement(self, tag):
         # self.webquiz_debug('ending tag for {} (should be {})'.format(tag, self.current_tags[-1])) 
+
+        if self._heading_parts is not None:
+            if self._heading_depth:
+                if tag.lower() not in self._html_void_elements:
+                    self._heading_parts.append('</' + tag + '>')
+                self._heading_depth -= 1
+            else:
+                setattr(self.discussion_list[-1], self._heading_tag,
+                        ''.join(self._heading_parts).strip())
+                self._heading_parts = None
+                self._heading_tag = None
+                self.text = ''
+            self.current_tags.pop()
+            return
 
         reset_text = True
         if hasattr(self, 'end_'+tag):
@@ -313,7 +398,9 @@ class QuizHandler(xml.sax.ContentHandler):
         r'''
         Process end tag when tag="answer"
         '''
-        self.question_list[-1].answer = self.text.strip()
+        # TeX4ht inserts line wraps into ordinary HTML text. Model answers
+        # must use the whitespace a student sees, preserving nonbreaking spaces.
+        self.question_list[-1].answer = re.sub(r'[ \t\r\n\f]+', ' ', self.text).strip()
 
     def end_discussion(self):
         r'''
@@ -325,7 +412,13 @@ class QuizHandler(xml.sax.ContentHandler):
         r'''
         Process end tag when tag="item"
         '''
-        self.question_list[-1].items[-1].text = self.text.strip()
+        item = self.question_list[-1].items[-1]
+        if item.symbol is None:
+            self.webquiz_error('choice items require a symbol attribute or symbol element')
+        item.text = self.text.strip()
+
+    def end_symbol(self):
+        self.question_list[-1].items[-1].symbol = self.text.strip()
 
     def end_feedback(self):
         r'''
@@ -340,21 +433,21 @@ class QuizHandler(xml.sax.ContentHandler):
         # first some error checking
         if self.question_list[-1].type == None:
                 self.webquiz_error('Question {} does not have an \\answer or choice environment'.format(
-                              len(self.question_list)+1))
+                              len(self.question_list)))
 
         elif hasattr(self.question_list[-1], 'items'):
             if len(self.question_list[-1].items)==0:
                 self.webquiz_error('question {} has no multiple choice items'.format(
-                              len(self.question_list)+1))
+                              len(self.question_list)))
 
             if self.question_list[-1].type=='single' and self.question_list[-1].correct!=1:
                 self.webquiz_error('question {} is single-choice but has {} correct answers'.format(
-                                len(self.question_list)+1,
+                                len(self.question_list),
                                 self.question_list[-1].correct
                              )
                 )
         elif not hasattr(self.question_list[-1], 'answer') or self.question_list[-1].answer=='':
-            self.webquiz_error(f'question {len(self.question_list)+1} does have not an answer or multiple choice')
+            self.webquiz_error(f'question {len(self.question_list)} does have not an answer or multiple choice')
 
         if self.text.strip() != '':
             self.question_list[-1].after_text += ' '+self.text.strip()
@@ -376,9 +469,28 @@ class QuizHandler(xml.sax.ContentHandler):
 
     def characters(self, text):  #data,start,length):
         r'''
-        Append everything to `self.text`
+        Collect ordinary quiz text or escaped discussion-heading content.
         '''
-        self.text += text
+        if self._heading_parts is not None:
+            # A top-level CDATA heading is a legacy HTML fragment. CDATA
+            # inside a real XML element is literal element text, such as an
+            # inequality inside MathML mtext, and still needs escaping.
+            legacy_html = self._in_cdata and self._heading_depth == 0
+            self._heading_parts.append(text if legacy_html else escape(text))
+        else:
+            self.text += text
+
+    # HTML void tags must not acquire closing tags: in HTML, </br> would add
+    # another break. MathML's empty elements retain their normal paired form.
+    _html_void_elements = frozenset(('area', 'base', 'br', 'col', 'embed', 'hr',
+                                    'img', 'input', 'link', 'meta', 'param',
+                                    'source', 'track', 'wbr'))
+
+    def startCDATA(self):
+        self._in_cdata = True
+
+    def endCDATA(self):
+        self._in_cdata = False
 
     def error(self, e):
         self.webquiz_error('unknown error', e)

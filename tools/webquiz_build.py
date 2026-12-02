@@ -1,0 +1,274 @@
+"""Documentation builds shared by setup.py and the standalone doc/makedoc command.
+
+Build dependencies stay here; the quiz converter does not import this module.
+"""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import tomllib
+from urllib.parse import quote
+
+ROOT = Path(__file__).resolve().parents[1]
+BADGES_BEGIN = '<!-- BEGIN WEBQUIZ BADGES -->'
+BADGES_END = '<!-- END WEBQUIZ BADGES -->'
+
+
+def metadata(root):
+    values = {}
+    for line in (Path(root) / 'latex/webquiz.ini').read_text(encoding='utf-8').splitlines():
+        if '=' in line and not line.lstrip().startswith('#'):
+            key, value = line.split('=', 1)
+            values[key.strip().replace(' ', '_')] = value.strip()
+    return values
+
+
+def python_requirement(root):
+    data = tomllib.loads((Path(root) / 'pyproject.toml').read_text(encoding='utf-8'))
+    requirement = data['project']['requires-python']
+    match = re.fullmatch(r'>=([\d.]+)', requirement)
+    return match[1] + '+' if match else requirement
+
+
+def badges(root):
+    values = metadata(root)
+    version = quote(values['version'].replace('-', '--'), safe='')
+    python = python_requirement(root)
+    python_url = quote(python, safe='')
+    repository = 'https://' + values.get('repository', 'github.com/webquiz/release').removeprefix('https://')
+    return '\n'.join([
+        BADGES_BEGIN,
+        f'[![Checkout version](https://img.shields.io/badge/version-{version}-success)]({repository})',
+        '[![CTAN](https://img.shields.io/ctan/v/webquiz?color=blue)](https://ctan.org/pkg/webquiz)',
+        f'[![Python {python}](https://img.shields.io/badge/Python-{python_url}-important?logo=python&logoColor=white)](https://www.python.org/)',
+        '[![LaTeX](https://img.shields.io/badge/LaTeX-008080?logo=latex&logoColor=white)](https://www.latex-project.org/)',
+        '[![GPL-3.0-or-later](https://img.shields.io/badge/license-GPLv3%2B-blueviolet)](https://www.gnu.org/licenses/gpl-3.0.en.html)',
+        BADGES_END,
+    ])
+
+
+def expected_readme(root):
+    root = Path(root)
+    top = (root / 'doc/README-top.md').read_text(encoding='utf-8').rstrip()
+    bottom = (root / 'doc/README-bottom.md').read_text(encoding='utf-8').rstrip()
+    for key, value in {'PYTHON': python_requirement(root), 'COPYRIGHT': metadata(root)['copyright']}.items():
+        bottom = bottom.replace('@' + key + '@', value)
+    usage = (root / 'doc/webquiz.usage').read_text(encoding='utf-8').rstrip()
+    return badges(root) + '\n\n' + top + '\n\n```text\n' + usage + '\n```\n\n' + bottom + '\n'
+
+
+def atomic_write(path, text):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.is_file() and path.read_text(encoding='utf-8') == text:
+        return  # Retain mtimes so unchanged generated sources do not force rebuilds.
+    with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=path.parent, delete=False) as file:
+        temporary = Path(file.name)
+        file.write(text)
+    try:
+        temporary.chmod(path.stat().st_mode & 0o777 if path.exists() else 0o644)
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def refresh_badges(root):
+    path = Path(root) / 'README.md'
+    source = path.read_text(encoding='utf-8')
+    if source.count(BADGES_BEGIN) != 1 or source.count(BADGES_END) != 1:
+        raise ValueError('README.md needs exactly one marked badge block')
+    before, _, rest = source.partition(BADGES_BEGIN)
+    _, _, after = rest.partition(BADGES_END)
+    atomic_write(path, before + badges(root) + after)
+
+
+def build_environment(root):
+    return {**os.environ, 'TEXINPUTS': str(Path(root) / 'latex') + os.pathsep + os.environ.get('TEXINPUTS', '') + os.pathsep}
+
+
+def run(command, root=ROOT, cwd=None):
+    try:
+        return subprocess.run([str(arg) for arg in command], cwd=cwd or root, env=build_environment(root),
+                              check=True, capture_output=True, text=True, errors='replace')
+    except subprocess.CalledProcessError as error:
+        raise RuntimeError(f'{command[0]} failed (exit {error.returncode}):\n' +
+                           ((error.stdout or '') + (error.stderr or ''))[-7000:]) from error
+
+
+def image_command(root, arguments):
+    return ['uv', 'run', '--script', str(Path(root) / 'doc/examples/makeimages.py'), *arguments]
+
+
+def build_images(root=ROOT, arguments=()):
+    # A subprocess preserves the uv environment, process-pool pickling, and lazy
+    # Selenium imports. The standalone entry point remains useful for debugging.
+    try:
+        return subprocess.run(image_command(root, arguments), cwd=root, check=False).returncode
+    except OSError as error:
+        print(f'Unable to run image tool (uv is required): {error}', file=sys.stderr)
+        return 1
+
+
+def generate_lists(root):
+    root = Path(root)
+    for name, macro, pattern, prefix, title in [
+        ('languages', 'WebQuizLanguages', 'latex/webquiz-*.lang', 'webquiz-', True),
+        ('themes', 'WebQuizThemes', 'css/webquiz-*.scss', 'webquiz-', False),
+    ]:
+        names = sorted(path.stem.removeprefix(prefix) for path in root.glob(pattern))
+        if not names:
+            raise ValueError('No ' + name + ' found')
+        if title:
+            names = [name.capitalize() for name in names]
+        values = ', '.join(names[:-1]) + ',, ' + names[-1] if len(names) > 1 else names[0]
+        atomic_write(root / ('doc/webquiz.' + name),
+                     '% Generated from ' + pattern + '; do not edit.\n' +
+                     '\\newcommand\\' + macro + '{' + values + '}\n')
+
+
+def generate_usage(root):
+    result = run([sys.executable, Path(root) / 'webquiz/webquiz.py', '--help'], root)
+    atomic_write(Path(root) / 'doc/webquiz.usage', result.stdout.replace('webquiz.py', 'webquiz'))
+
+
+def default_settings(root):
+    # Read class defaults without constructing settings, so personal rc files
+    # (including private marking APIs) cannot leak into the published manual.
+    code = '''import importlib.util, json, sys
+sys.path.insert(0, sys.argv[1])
+spec = importlib.util.spec_from_file_location('webquiz_cli', sys.argv[1] + '/webquiz.py')
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+print(json.dumps({key.replace('_', '-'): item.get('default', module.metadata.version if key == 'version' else '')
+                  for key, item in module.WebQuizSettings.settings.items()}))
+'''
+    result = run([sys.executable, '-c', code, Path(root) / 'webquiz'], root)
+    return json.loads(result.stdout)
+
+
+def generate_settings(root):
+    values = default_settings(root)
+    width = max(map(len, values))
+    atomic_write(Path(root) / 'doc/webquiz.settings', 'WebQuiz default settings\n' +
+                 '\n'.join(key.ljust(width) + ' = ' + str(values[key]) for key in sorted(values)) + '\n')
+
+
+def generate_readme(root):
+    root = Path(root)
+    refresh_badges(root)
+    text = expected_readme(root)
+    # Feed Pandoc the body only: web badge images do not belong in a Unix man page.
+    body = text.split(BADGES_END, 1)[1].lstrip()
+    with tempfile.TemporaryDirectory(prefix='webquiz-manpage-') as directory:
+        source = Path(directory) / 'README.md'
+        output = Path(directory) / 'webquiz.1'
+        source.write_text(body, encoding='utf-8')
+        run(['pandoc', '-f', 'gfm', '-s', '-t', 'man', '--metadata=title:WEBQUIZ',
+             '--metadata=section:1', source, '-o', output], root)
+        # Publish only after conversion succeeds, retaining any previous man page.
+        atomic_write(root / 'doc/webquiz.1', output.read_text(encoding='utf-8'))
+    atomic_write(root / 'doc/README.md', text)
+
+
+def generate_sources(root=ROOT):
+    generate_lists(root)
+    generate_usage(root)
+    generate_settings(root)
+    generate_readme(root)
+
+
+def build_themes(root=ROOT):
+    root = Path(root)
+    help_text = run(['sass', '--help'], root).stdout
+    map_option = '--sourcemap=none' if '--sourcemap' in help_text else '--no-source-map'
+    for source in sorted((root / 'css').glob('webquiz-*.scss')):
+        with tempfile.TemporaryDirectory(prefix='webquiz-sass-') as directory:
+            css = Path(directory) / source.with_suffix('.css').name
+            run(['sass', '--style', 'compressed', map_option, source, css], root)
+            atomic_write(source.with_suffix('.css'), css.read_text(encoding='utf-8'))
+        example = root / 'doc/examples' / ('theme-' + source.stem.removeprefix('webquiz-') + '.tex')
+        if not example.exists():
+            template = (root / 'doc/examples/theme-default.tex').read_text(encoding='utf-8')
+            atomic_write(example, template.replace('default', source.stem.removeprefix('webquiz-')))
+    generate_lists(root)
+
+
+def build_pdf(root=ROOT, online=False):
+    name = 'webquiz-online-manual' if online else 'webquiz'
+    run(['latexmk', '-pdfps' if online else '-pdf', '-interaction=nonstopmode', '-halt-on-error', name + '.tex'],
+        root, Path(root) / 'doc')
+
+
+def check_examples(root=ROOT):
+    root = Path(root)
+    manual = (root / 'doc/webquiz.tex').read_text(encoding='utf-8')
+    used = set(re.findall(r'\\ScreenShot(?:\[[^\]]*\])?\{[^\n]*?\}(?:\[[^\]]*\])?\{([^}]+)\}', manual))
+    if '\\ShowcaseThemes' in manual:
+        used.update('theme-' + path.stem.removeprefix('webquiz-') for path in (root / 'css').glob('webquiz-*.scss'))
+    used = {name for name in used if not any(char in name for char in ('\\', '#'))}
+    images = {path.stem for path in (root / 'doc/examples').glob('*.png')
+              if not re.search(r'-(?:good|test|diff)$', path.stem)}
+    missing = sorted(used - images)
+    unused = sorted(images - used)
+    print('Missing images: ' + (', '.join(missing) or 'none'))
+    print('Unused images: ' + (', '.join(unused) or 'none'))
+    return 1 if missing else 0
+
+
+def main(argv=None, root=ROOT):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('-a', '--all', action='store_true', help='rebuild generated sources, themes, images and both manuals')
+    parser.add_argument('-p', '--pdf', action='store_true', help='build the main PDF with existing supporting files')
+    parser.add_argument('-e', '--examples', '--images', dest='images', action='store_true')
+    parser.add_argument('-t', '--themes', action='store_true')
+    parser.add_argument('-g', '--generated', action='store_true', help='regenerate lists, usage, default settings, README and man page')
+    parser.add_argument('-m', '--man-page', '--readme', dest='readme', action='store_true')
+    parser.add_argument('-l', '--languages', action='store_true')
+    parser.add_argument('-s', '--settings', action='store_true')
+    parser.add_argument('-u', '--usage', action='store_true')
+    parser.add_argument('-o', '--online-manual', action='store_true')
+    parser.add_argument('-c', '--check-examples', action='store_true')
+    parser.add_argument('-f', '--fast', action='store_true', help='skip the online manual and use cached example images')
+    parser.add_argument('-q', '--quiet', action='store_true')
+    options = parser.parse_args(argv)
+    actions = ('all', 'pdf', 'images', 'themes', 'generated', 'readme', 'languages', 'settings', 'usage', 'online_manual', 'check_examples')
+    if not any(getattr(options, action) for action in actions):
+        options.all = True
+    try:
+        if options.all or options.generated:
+            generate_sources(root)
+        else:
+            if options.languages:
+                generate_lists(root)
+            if options.usage:
+                generate_usage(root)
+            if options.settings:
+                generate_settings(root)
+            if options.readme:
+                generate_readme(root)
+        if options.all or options.themes:
+            build_themes(root)
+        if options.all or options.images:
+            args = ([] if options.fast else ['--force']) + ['--diff'] + (['--quiet'] if options.quiet else [])
+            if build_images(root, args):
+                return 1
+        if options.online_manual or (options.all and not options.fast):
+            build_pdf(root, online=True)
+        if options.all or options.pdf:
+            build_pdf(root)
+        if options.check_examples:
+            return check_examples(root)
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+        print(str(error), file=sys.stderr)
+        return 1
+    if not options.quiet:
+        print('Documentation tasks completed.')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

@@ -16,48 +16,423 @@ r'''
 ------------------------------------------------------------------------------
 '''
 
+import argparse
 import base64
+import csv
 import fcntl
+import hashlib
+import io
 import json
 import os
+from pathlib import Path
+import re
+import tempfile
+import stat
 import sys
 
-# Start sending a response back to the quiz page
-print("Content-Type: application/json\n")
 
-try:
-    # Read content length from header
-    content_length = int(os.environ.get("CONTENT_LENGTH", 0))
-    if content_length == 0:
-        raise ValueError("No data received.")
+_ATTEMPT_ID = re.compile(r'[A-Za-z0-9._-]{8,128}\Z')
+_DIGEST = re.compile(r'[0-9a-f]{64}\Z')
 
-    # Read raw POST data
-    raw_data = sys.stdin.read(content_length)
 
-    # Parse JSON
-    results = json.loads(base64.b64decode(raw_data.encode()))
+def _sync_directory(directory):
+    """Make an atomic journal replacement durable before acknowledging it."""
+    descriptor = os.open(directory, os.O_RDONLY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
 
-    # Append results to the csv file
-    quiz_file = os.path.join('results', results['quiz']+'.csv')
-    new_file = not os.path.isfile(quiz_file)
 
-    with open(quiz_file, 'a') as quiz:
-        # lock the file -- and wait if it is locked
+def _write_journal(path, journal):
+    """Replace the private journal only after its complete contents are durable."""
+    with tempfile.NamedTemporaryFile(dir=path.parent, prefix='.webquiz-attempts-',
+                                     mode='w', encoding='utf-8', delete=False) as output:
+        temporary = Path(output.name)
+        try:
+            os.chmod(temporary, 0o600)
+            json.dump(journal, output, ensure_ascii=False, sort_keys=True, separators=(',', ':'))
+            output.flush()
+            os.fsync(output.fileno())
+        except BaseException:
+            temporary.unlink(missing_ok=True)
+            raise
+    try:
+        os.replace(temporary, path)
+        _sync_directory(path.parent)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _read_journal(path):
+    try:
+        with path.open(encoding='utf-8') as source:
+            journal = json.load(source)
+    except FileNotFoundError:
+        return {'version': 1, 'attempts': {}, 'pending': None, 'committed_size': 0}
+    except (UnicodeError, ValueError) as error:
+        raise OSError('Invalid quiz attempt journal') from error
+    if (not isinstance(journal, dict) or type(journal.get('version')) is not int or journal.get('version') != 1 or
+            not isinstance(journal.get('attempts'), dict) or 'pending' not in journal):
+        raise OSError('Invalid quiz attempt journal')
+    committed_size = journal.get('committed_size', 0)
+    if type(committed_size) is not int or committed_size < 0:
+        raise OSError('Invalid quiz attempt journal size')
+    for attempt, digest in journal['attempts'].items():
+        if (not isinstance(attempt, str) or not _ATTEMPT_ID.fullmatch(attempt) or
+                not isinstance(digest, str) or not _DIGEST.fullmatch(digest)):
+            raise OSError('Invalid quiz attempt journal')
+    pending = journal['pending']
+    if pending is not None:
+        if (not isinstance(pending, dict) or type(pending.get('offset')) is not int or
+                pending['offset'] < committed_size or not isinstance(pending.get('csv_text'), str) or
+                not pending['csv_text'].endswith('\n') or
+                not isinstance(pending.get('attempt_id'), str) or
+                not _ATTEMPT_ID.fullmatch(pending['attempt_id']) or
+                not isinstance(pending.get('payload_hash'), str) or
+                not _DIGEST.fullmatch(pending['payload_hash'])):
+            raise OSError('Invalid pending quiz attempt')
+        existing = journal['attempts'].get(pending['attempt_id'])
+        if existing is not None:
+            raise OSError('Quiz attempt is both committed and pending')
+    return journal
+
+
+def _append_bytes(quiz, contents):
+    """Complete and fsync one CSV append while the caller holds the lock."""
+    quiz.seek(0, os.SEEK_END)
+    remaining = memoryview(contents)
+    while remaining:
+        count = quiz.write(remaining)
+        if not count:
+            raise OSError('Unable to append quiz results')
+        remaining = remaining[count:]
+    quiz.flush()
+    os.fsync(quiz.fileno())
+
+
+def _recover_pending(quiz, path, journal):
+    """Complete an interrupted append exactly once, including partial UTF-8."""
+    pending = journal['pending']
+    if pending is None:
+        return
+    try:
+        expected = pending['csv_text'].encode('utf-8')
+    except UnicodeError as error:
+        raise OSError('Invalid pending quiz attempt') from error
+    quiz.seek(0, os.SEEK_END)
+    size = quiz.tell()
+    offset = pending['offset']
+    if offset > size or size - offset > len(expected):
+        raise OSError('Quiz CSV changed during a pending append')
+    quiz.seek(offset)
+    current = quiz.read(len(expected) + 1)
+    if not expected.startswith(current):
+        raise OSError('Quiz CSV changed during a pending append')
+    # If the append completed before a crash or lost acknowledgement, do not
+    # repeat it. A partial append resumes from the exact byte boundary.
+    _append_bytes(quiz, expected[len(current):])
+    journal['committed_size'] = quiz.seek(0, os.SEEK_END)
+    journal['attempts'][pending['attempt_id']] = pending['payload_hash']
+    journal['pending'] = None
+    _write_journal(path, journal)
+
+
+def _existing_header(quiz):
+    quiz.seek(0)
+    text = io.TextIOWrapper(quiz, encoding='utf-8', newline='')
+    try:
+        return next(csv.reader(text), None)
+    except UnicodeError as error:
+        raise OSError('Invalid UTF-8 in the existing quiz CSV') from error
+    finally:
+        # The binary file owns the lock and must remain open for the append.
+        text.detach()
+
+
+def _csv_text(headers, row, *, include_header=False, separator=False):
+    output = io.StringIO(newline='')
+    if separator:
+        output.write('\r\n')
+    writer = csv.writer(output)
+    if include_header:
+        writer.writerow(headers)
+    writer.writerow(row)
+    return output.getvalue()
+
+
+def _load_marking_config(payload, api_directory, *, mark=True):
+    """Open the exact trusted configuration, without following file symlinks."""
+    import webquiz_grading as grading
+    version = payload.get('quiz_version')
+    if version is not None and (not isinstance(version, str) or not _DIGEST.fullmatch(version)):
+        raise ValueError('Invalid quiz version')
+    directory = Path(api_directory).resolve(strict=True)
+    if not directory.is_dir():
+        raise OSError('Private API directory is unavailable')
+    path = directory / (payload['quiz'] + ('-' + version if version is not None else '') + '.json')
+    try:
+        descriptor = os.open(path, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) |
+                             getattr(os, 'O_NONBLOCK', 0))
+    except OSError as error:
+        raise OSError('Matching quiz marking configuration is unavailable') from error
+    try:
+        with os.fdopen(descriptor, 'rb') as source:
+            info = os.fstat(source.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_size > 1024 * 1024:
+                raise OSError('Quiz marking configuration is not a regular bounded file')
+            if path.is_symlink() or path.resolve().parent != directory:
+                raise OSError('Unsafe quiz marking configuration path')
+            raw = source.read(1024 * 1024 + 1)
+        if len(raw) > 1024 * 1024:
+            raise OSError('Quiz marking configuration is too large')
+        config = grading.validate_marking_config(json.loads(raw), quiz=payload['quiz'],
+                                                 quiz_version=version, marking=mark)
+    except (ValueError, UnicodeError, TypeError, KeyError, RecursionError) as error:
+        raise OSError('Quiz marking configuration is invalid or unsupported') from error
+    if config['marking_mode'] == 'grade' and version is None:
+        raise ValueError('Graded submissions require their exact quiz version')
+    return config
+
+
+def _external_row(payload, config, *, mark):
+    """Construct response and mark columns using the private grade model."""
+    import webquiz_grading as grading
+
+    if any(field in payload for field in ('columns', 'values', 'headers', 'results')):
+        raise ValueError('Graded submissions must contain responses, not marks')
+    version = payload.get('quiz_version')
+    student = payload.get('ID')
+    attempt = payload.get('attempt_id')
+    if (not isinstance(version, str) or not _DIGEST.fullmatch(version) or
+            not isinstance(student, str) or not student.strip() or len(student) > 65536 or
+            not isinstance(attempt, str) or not _ATTEMPT_ID.fullmatch(attempt)):
+        raise ValueError('Invalid graded quiz submission')
+    answers = grading.validate_responses(payload.get('answers'), config['questions'])
+    headers = ['Student', 'Attempt', 'Quiz version']
+    # Prefix formula-like identifiers so opening the CSV in Excel cannot execute
+    # a student's supplied name. JSON response cells already start with a quote,
+    # bracket, digit or n, rather than a spreadsheet formula marker.
+    visible_student = ("'" + student if student.lstrip().startswith(('=', '+', '-', '@')) or
+                       student.startswith(('\t', '\r', '\n')) else student)
+    row = [visible_student, attempt, version]
+    total = 0
+    for number, (answer, question) in enumerate(zip(answers, config['questions']), 1):
+        headers.append(f'Q{number} response')
+        row.append(json.dumps(answer, ensure_ascii=False, separators=(',', ':')))
+        if mark:
+            score = int(grading.compare_answer(answer, question))
+            headers.append(f'Q{number} mark')
+            row.append(score)
+            total += score
+    if mark:
+        headers.append('Total')
+        row.append(total)
+    return headers, row
+
+
+def _legacy_row(payload):
+    # Arrays preserve names containing commas, quotes or line breaks. Accept
+    # the original wire format too, using the separately transmitted ID.
+    if 'columns' in payload and 'values' in payload:
+        headers, row = payload['columns'], payload['values']
+    else:
+        headers = next(csv.reader([payload['headers']], skipinitialspace=True))
+        scores = payload['results'].rsplit(',', len(headers) - 1)[1:]
+        row = [payload['ID'], *[int(score.strip()) for score in scores]]
+    if (not isinstance(headers, list) or not isinstance(row, list) or
+            len(headers) < 2 or len(headers) != len(row) or headers[0] != 'Student' or
+            headers[-1] != 'Total' or headers[1:-1] != [f'Q{q}' for q in range(1, len(headers) - 1)] or
+            not isinstance(row[0], str) or
+            any(type(mark) is not int or mark not in (0, 1) for mark in row[1:-1]) or
+            type(row[-1]) is not int or row[-1] != sum(row[1:-1])):
+        raise ValueError('Invalid quiz results')
+    return headers, row
+
+
+def record_results(payload, directory=None, *, api_directory=None, marking_mode=None,
+                   settings=None, mark=True):
+    """Save a configured store/grade result with durable, idempotent retries.
+
+    The private per-quiz configuration chooses the mode, ahead of server rc
+    defaults. ``marking_mode`` constrains an endpoint to that mode; it cannot
+    change a grade key into a score receiver. In particular, a server rc default
+    of store never downgrades a per-quiz grade configuration.
+    The server chooses the results directory: an explicit ``directory`` wins,
+    then its rc setting, then ``results``. Per-quiz configuration and the
+    submission do not select where CSV files are written.
+    ``mark=False`` is an internal hook for institutional manual marking. The
+    public receiver always marks grade submissions. Calling this helper without
+    api_directory preserves the original local score-writing interface.
+    """
+    if not isinstance(payload, dict):
+        raise ValueError('Invalid quiz results')
+    name = payload['quiz']
+    if (not isinstance(name, str) or name in ('', '.', '..') or len(name) > 200 or
+            any(c in name for c in '/\\') or any(ord(c) < 32 for c in name)):
+        raise ValueError('Invalid quiz name')
+    if type(mark) is not bool:
+        raise ValueError('Invalid recording mode')
+    settings = settings or {}
+    if marking_mode is not None and marking_mode not in ('store', 'grade'):
+        raise ValueError('Invalid recorder marking mode')
+    config = (_load_marking_config(payload, api_directory, mark=mark)
+              if api_directory is not None else None)
+    mode = config['marking_mode'] if config is not None else 'store'
+    if marking_mode is not None and marking_mode != mode:
+        raise ValueError('Quiz marking mode does not match this endpoint')
+    if payload.get('mode', 'store') != mode:
+        raise ValueError('Invalid quiz submission mode')
+    external = mode == 'grade'
+    if not external and 'answers' in payload:
+        raise ValueError('Store submissions must contain scores')
+    headers, row = (_external_row(payload, config, mark=mark) if external else
+                    _legacy_row(payload))
+    submitted_student = payload['ID'] if external else row[0]
+    if config is not None and not external and len(headers) != len(config['questions']) + 2:
+        raise ValueError('Quiz scores do not match the configured questions')
+    if config is not None and not external:
+        if len(row[0]) > 65536:
+            raise ValueError('Invalid student identifier')
+        row = list(row)
+        if row[0].lstrip().startswith(('=', '+', '-', '@')) or row[0].startswith(('\t', '\r', '\n')):
+            row[0] = "'" + row[0]
+    attempt_id = payload.get('attempt_id')
+    if 'attempt_id' in payload and (not isinstance(attempt_id, str) or
+                                    not _ATTEMPT_ID.fullmatch(attempt_id)):
+        raise ValueError('Invalid quiz attempt identifier')
+    identity = {'columns': headers, 'values': row}
+    if external or config is not None:
+        # Preserve the original identity when a spreadsheet-safe display cell
+        # needed an apostrophe. Different supplied names must not deduplicate.
+        identity['submitted_id'] = submitted_student
+    if config is not None:
+        identity['quiz_version'] = config['quiz_version']
+        identity['marking_mode'] = mode
+    digest = hashlib.sha256(json.dumps(identity,
+        ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode('utf-8')).hexdigest()
+    if directory is None:
+        directory = settings.get('results_directory', 'results')
+    directory = Path(directory).expanduser()
+    if api_directory is not None and not directory.is_absolute():
+        directory = Path(api_directory) / directory
+    try:
+        directory.mkdir(mode=0o700 if config is not None else 0o777, parents=True)
+    except FileExistsError:
+        if not directory.is_dir():
+            raise
+    else:
+        _sync_directory(directory.parent)
+    journal_path = directory / (name + '.attempts.json')
+    csv_path = directory / (name + '.csv')
+    if config is not None:
+        descriptor = os.open(csv_path, os.O_RDWR | os.O_APPEND | os.O_CREAT |
+                             getattr(os, 'O_NOFOLLOW', 0), 0o600)
+        output = os.fdopen(descriptor, 'a+b')
+    else:
+        output = csv_path.open('a+b')
+    with output as quiz:
         fcntl.flock(quiz, fcntl.LOCK_EX)
         try:
-            # if the file does not exist then start with the headers
-            if new_file:
-                quiz.write(results['headers']+'\n')
-            # now add the results for the current student
-            quiz.write(results['results']+'\n')
-
+            journal = _read_journal(journal_path)
+            if quiz.seek(0, os.SEEK_END) < journal.get('committed_size', 0):
+                raise OSError('Quiz CSV is missing or truncated while its attempt journal remains')
+            _recover_pending(quiz, journal_path, journal)
+            previous_headers = _existing_header(quiz)
+            if previous_headers is None and journal['attempts']:
+                raise OSError('Quiz CSV is missing while its attempt journal remains')
+            if previous_headers is not None and previous_headers != headers:
+                raise ValueError('Quiz columns do not match the existing results header')
+            if attempt_id is not None and attempt_id in journal['attempts']:
+                if journal['attempts'][attempt_id] != digest:
+                    raise ValueError('Quiz attempt identifier was reused with different results')
+                return False
+            quiz.seek(0, os.SEEK_END)
+            offset = quiz.tell()
+            separator = False
+            if offset:
+                quiz.seek(-1, os.SEEK_END)
+                separator = quiz.read(1) not in (b'\n', b'\r')
+            text = _csv_text(headers, row, include_header=previous_headers is None,
+                             separator=separator)
+            if attempt_id is None:
+                _append_bytes(quiz, text.encode('utf-8'))
+            else:
+                journal['pending'] = dict(offset=offset, csv_text=text,
+                    attempt_id=attempt_id, payload_hash=digest)
+                _write_journal(journal_path, journal)
+                _recover_pending(quiz, journal_path, journal)
+            return True
         finally:
-            # Unlock, even if write fails
             fcntl.flock(quiz, fcntl.LOCK_UN)
 
-    # complete the response by reporting success
-    print(json.dumps({"status": "success", "message": "Data saved"}))
 
-except Exception as e:
-    # complete the response by reporting an error
-    print(json.dumps({"status": "error", "message": str(e)}))
+class _ArgumentParser(argparse.ArgumentParser):
+    def error(self, message):
+        raise ValueError(message)
+
+
+def _recorder_options(argv):
+    """Read ordinary webquizrc settings without importing TeX conversion code."""
+    import webquiz_config
+
+    parser = _ArgumentParser(description='Record WebQuiz submissions using private quiz configurations.')
+    parser.add_argument('--rcfile', type=Path, help='server-side webquizrc file')
+    parser.add_argument('--api-directory', type=Path, help='private quiz configuration directory')
+    parser.add_argument('--results-directory', type=Path, help='CSV directory (relative to the API directory)')
+    parser.add_argument('--marking-mode', choices=('store', 'grade'), help='accept only this marking mode')
+    options = parser.parse_args(argv)
+    rcfile = options.rcfile if options.rcfile is not None else webquiz_config.user_rcfile()
+    try:
+        settings = webquiz_config.read_settings_file(rcfile)
+    except FileNotFoundError:
+        if options.rcfile is not None:
+            raise
+        settings = {}
+    # Explicit rc files own their relative API path; otherwise use the server's
+    # working directory. Results paths are always relative to the API directory.
+    base = rcfile.resolve().parent if options.rcfile is not None else Path.cwd()
+    api = (options.api_directory or Path(settings.get('api_directory', '.webquiz-private'))).expanduser()
+    if not api.is_absolute():
+        api = base / api
+    return options, api, settings
+
+
+def main(argv=None):
+    try:
+        # CGI servers can turn an indexed query string into process arguments.
+        # Reject it before parsing so a request cannot select private paths.
+        query = os.environ.get('QUERY_STRING', '')
+        if query and '=' not in query:
+            raise ValueError('Indexed CGI queries are not supported')
+        if os.environ.get('REQUEST_METHOD', 'POST') != 'POST':
+            raise ValueError('A POST request is required')
+        try:
+            options, api_directory, settings = _recorder_options(argv)
+        except (ValueError, UnicodeError) as error:
+            raise OSError('Invalid recorder configuration') from error
+        content_length = int(os.environ.get('CONTENT_LENGTH', 0))
+        if not 0 < content_length <= 1024 * 1024:
+            raise ValueError('Invalid content length')
+        raw_data = sys.stdin.buffer.read(content_length)
+        if len(raw_data) != content_length:
+            raise ValueError('Incomplete request')
+        payload = json.loads(base64.b64decode(raw_data, validate=True))
+        if not isinstance(payload, dict):
+            raise ValueError('Invalid quiz results')
+        record_results(payload, options.results_directory, api_directory=api_directory,
+                       marking_mode=options.marking_mode, settings=settings)
+    except (ValueError, KeyError, TypeError, StopIteration, csv.Error, RecursionError):
+        print('Status: 400 Bad Request')
+        response = {'status': 'error', 'message': 'Invalid quiz results'}
+    except OSError:
+        print('Status: 500 Internal Server Error')
+        response = {'status': 'error', 'message': 'Unable to save quiz results'}
+    else:
+        response = {'status': 'success', 'message': 'Data saved'}
+    print('Content-Type: application/json\n')
+    print(json.dumps(response))
+
+
+if __name__ == '__main__':
+    main()

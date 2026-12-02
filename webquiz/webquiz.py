@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-r'''
+r"""
 ------------------------------------------------------------------------------
     webquiz | Online quizzes generated from LaTeX using python and TeX4ht
             | This module mainly deals with command-line options and
@@ -15,87 +15,349 @@ r'''
 
     <Andrew.Mathas@sydney.edu.au>
 ------------------------------------------------------------------------------
-'''
+"""
 
 import argparse
-import codecs
 import errno
 import glob
+import json
 import os
 import re
 import shutil
+import shlex
 import signal
 import subprocess
 import sys
+import tempfile
+from contextlib import chdir, contextmanager
+from copy import deepcopy
+from pathlib import Path
+from types import SimpleNamespace
+from urllib.parse import urlsplit
 
 # imports of webquiz code
 import webquiz_makequiz
+from webquiz_config import DEFAULT_MATHJAX_URL, find_user_rcfile, read_settings_file, validate_setting
 import webquiz_templates
 import webquiz_util
 
 #################################################################################
 # read in basic meta data such as author, version, ... and set debugging=False
-try:
-    metadata = webquiz_util.MetaData(webquiz_util.kpsewhich('webquiz.ini'), debugging=False)
-except subprocess.CalledProcessError:
-    # check to see if we are running from the zip file
-    ini_file = os.path.join(webquiz_util.webquiz_file(''), '..', 'latex', 'webquiz.ini')
+local_latex = Path(__file__).resolve().parents[1] / "latex"
+if (local_latex / "webquiz.ini").is_file():
+    os.environ["TEXINPUTS"] = (
+        str(local_latex) + os.pathsep + os.environ.get("TEXINPUTS", "") + os.pathsep
+    )
+
+
+def load_metadata():
+    """Prefer bundled metadata, while keeping help usable without TeX."""
+    def read(path):
+        result = webquiz_util.MetaData(path, debugging=False)
+        for key in ("version", "description", "repository"):
+            if not getattr(result, key, ""):
+                raise ValueError(f"missing {key} in {path}")
+        return result
+
     try:
-        metadata = webquiz_util.MetaData(ini_file, debugging=False)
-    except (FileNotFoundError, subprocess.CalledProcessError):
-        print(webquiz_templates.missing_webquiz_ini.format(ini_file))
-        sys.exit(1)
+        return read(local_latex / "webquiz.ini"), None
+    except (OSError, UnicodeError, ValueError) as error:
+        lookup_error = error
+    try:
+        located = webquiz_util.kpsewhich("webquiz.ini")
+        if located:
+            return read(located), None
+    except (OSError, UnicodeError, ValueError, subprocess.CalledProcessError) as error:
+        lookup_error = error
+    # An installed script can lose access to its TeX tree. Informational
+    # commands should still explain that installation, rather than crashing.
+    fallback = SimpleNamespace(
+        version="unknown", description="Create online quizzes from LaTeX",
+        repository="github.com/WebQuiz/release")
+    warning = f"Cannot read webquiz.ini ({lookup_error}); check the TeX installation."
+    return fallback, warning
+
+
+metadata, metadata_warning = load_metadata()
+
 
 # ---------------------------------------------------------------------------------------
 def graceful_exit(sig, frame):
-    ''' exit gracefully on SIGINT and SIGTERM'''
+    """exit gracefully on SIGINT and SIGTERM"""
     if metadata:
-        webquiz_util.webquiz_error(False, f'program terminated (signal {sig}\n  {frame})')
+        webquiz_util.webquiz_error(
+            False, f"program terminated (signal {sig}\n  {frame})"
+        )
     else:
-        webquiz_util.webquiz_error(False, f'program terminated (signal {sig})')
+        webquiz_util.webquiz_error(False, f"program terminated (signal {sig})")
+
 
 signal.signal(signal.SIGINT, graceful_exit)
 signal.signal(signal.SIGTERM, graceful_exit)
 
 
 #################################################################################
+def preamble_uses_pst2pdf(options, quiz_file, timeout=60):
+    r"""Read the effective graphics setting without executing the quiz body.
+
+    A literal source scan cannot resolve included files, macros or later setup
+    commands. A single TeX4ht pass evaluates the actual preamble instead. Its
+    wrapper, log and caches stay private; no author sidecar is opened for writing.
+    The normal make4ht build (including any author's build file) still runs later.
+    """
+    source = Path(quiz_file).resolve()
+    name = re.sub(r'\s', '_', source.stem)
+    engine = {'latex': [], 'lua': ['--lua'], 'xelatex': ['--xetex']}[options.engine]
+    # Engine selectors supplied through --make4ht retain their normal effect.
+    extra = shlex.split(getattr(options, 'make4ht_options', '') or '')
+    if any(flag in extra for flag in ('--lua', '-l')):
+        engine.append('--lua')
+    if any(flag in extra for flag in ('--xetex', '-x')):
+        engine.append('--xetex')
+    with tempfile.TemporaryDirectory(prefix='webquiz-options-') as temporary:
+        directory = Path(temporary)
+        # A unique wrapper basename must not hide an author's included file
+        # such as webquiz-preamble.tex when this workspace is searched first.
+        wrapper = directory / (directory.name + '-preamble.tex')
+        marker = directory / 'webquiz-pst2pdf.txt'
+        wrapper.write_text(r'''\AddToHook{begindocument/before}{%
+\newwrite\WQProbeOut
+\immediate\openout\WQProbeOut=webquiz-pst2pdf.txt
+\immediate\write\WQProbeOut{\WebQuizSettings{pst2pdf value}}
+\immediate\closeout\WQProbeOut
+% make4ht requires one page; this empty private page contains no quiz content.
+\shipout\hbox{}\csname @@end\endcsname}
+\input "\detokenize{''' + source.name + '}"\n', encoding='utf-8')
+        builder = directory / 'webquiz-preamble.mk4'
+        builder.write_text('settings.latex_par = (settings.latex_par or "") .. " -halt-on-error"\n'
+                           'Make:htlatex()\n', encoding='utf-8')
+        env = dict(os.environ)
+        # TeX4ht writes and immediately reads <jobname>.tmp. Search this
+        # workspace first, or an earlier CSS scratch file beside the source
+        # can be mistaken for the freshly generated TeX input.
+        env.update(TEXINPUTS=str(directory) + os.pathsep + str(source.parent)
+                   + os.pathsep + env.get('TEXINPUTS', '') + os.pathsep,
+                   TEXMFVAR=str(directory / 'texmf-var'),
+                   TEXMFCONFIG=str(directory / 'texmf-config'),
+                   VARTEXFONTS=str(directory / 'fonts'))
+        command = ['make4ht', '--config', 'webquiz.cfg', *engine,
+                   '--build-file', builder.name, '--jobname', name]
+        if getattr(options, 'shell_escape', False) or any(flag in extra for flag in ('--shell-escape', '-s')):
+            command.append('--shell-escape')
+        command.append(wrapper.name)
+        try:
+            process = subprocess.Popen(command, cwd=directory, env=env, text=True,
+                                       encoding='utf-8', errors='replace', stdout=subprocess.PIPE,
+                                       stderr=subprocess.STDOUT, start_new_session=os.name != 'nt')
+            try:
+                output, _ = process.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                # make4ht starts TeX as a child. Stop the complete probe rather
+                # than leaving an infinite TeX loop behind after a timeout.
+                try:
+                    if os.name == 'nt':
+                        subprocess.run(['taskkill', '/PID', str(process.pid), '/T', '/F'],
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+                    else:
+                        os.killpg(process.pid, signal.SIGKILL)
+                except (OSError, subprocess.SubprocessError):
+                    pass
+                try:
+                    process.kill()
+                except OSError:
+                    pass
+                try:
+                    process.communicate(timeout=5)
+                except subprocess.TimeoutExpired:
+                    process.stdout.close()
+                webquiz_util.webquiz_error(options.debugging,
+                    f'LaTeX preamble did not finish within {timeout:g} seconds for {source.name}')
+        except OSError as error:
+            webquiz_util.webquiz_error(options.debugging, 'cannot read quiz settings with make4ht', error)
+        log = directory / (name + '.log')
+        log_text = log.read_text(encoding='utf-8', errors='replace') if log.is_file() else ''
+        diagnostic = re.search(r'^! (.+?)(?=\n\s*\n|\Z)', log_text, re.M | re.S)
+        if diagnostic:
+            webquiz_util.webquiz_error(options.debugging,
+                'LaTeX preamble: ' + ' '.join(diagnostic.group(1).split()))
+        value = marker.read_text(encoding='ascii').strip() if marker.is_file() else ''
+        if process.returncode != 0 or value not in ('true', 'false'):
+            detail = re.sub(r'\x1b\[[0-9;]*m', '', output).strip()[-2000:]
+            webquiz_util.webquiz_error(options.debugging,
+                f'cannot read quiz settings from the LaTeX preamble of {source.name}'
+                + ('\n' + detail if detail else ''))
+        return value == 'true'
+
+
+#################################################################################
 def preprocess_with_pst2pdf(options, quiz_file):
-    r'''
+    r"""
     Preprocess the latex file using pst2pdf. As we are preprocessing the file it
     is not enough to have latex pass us a flag that tells us to use pst2pdf.
-    Instead, we have to extract the class file option from the tex file
+    Instead, the isolated preamble probe reads the effective setting first.
 
     INPUT: quiz_file should be the name of the quiz file, WITHOUT the .tex extension
-    '''
-    options.talk(f'Preprocessing {quiz_file} with pst2pdsf')
-
+    """
+    if any(character.isspace() for character in Path(quiz_file).name):
+        webquiz_util.webquiz_error(options.debugging,
+            'pst2pdf does not support spaces in the quiz filename; rename the source file '
+            'or use TeX4ht graphics conversion without the pst2pdf option')
+    options.talk(f"Preprocessing {quiz_file} with pst2pdf")
+    source = Path(quiz_file)
+    generated = Path(quiz_file + "-pdf.tex")
+    fixed = Path(quiz_file + "-pdf-fixed.tex")
+    # These are pst2pdf products. A failed run must never reuse old output.
+    generated.unlink(missing_ok=True)
+    fixed.unlink(missing_ok=True)
+    image_pattern = re.compile(re.escape(source.name) + r"-fig-[0-9]+\.svg$")
+    if source.is_dir():
+        for image in source.iterdir():
+            if image_pattern.fullmatch(image.name):
+                image.unlink()
     try:
-        # pst2pdf converts pspicture environments to svg images and makes a
-        # new latex file quiz_file+'-pdf' that includes these
-        cmd = f'pst2pdf --svg --imgdir {quiz_file} {quiz_file}.tex'
-        # pst2pdf is missing a #!-header so we need shell=True
-        options.run(cmd, shell=True)
+        result = subprocess.run(
+            ["pst2pdf", "--svg", "--imgdir", quiz_file, quiz_file + ".tex"],
+            capture_output=True,
+            text=True,
+        )
+    except FileNotFoundError as err:
+        webquiz_util.webquiz_error(
+            options.debugging,
+            "pst2pdf not found. Install pst2pdf to use the pst2pdf option",
+            err,
+        )
     except OSError as err:
-        if err.errno == errno.ENOENT:
-            webquiz_util.webquiz_error(options.debugging, 'pst2pdf not found. You need to install pst2pdf to use the pst2pdf option', err)
+        webquiz_util.webquiz_error(
+            options.debugging, f"error running pst2pdf on {quiz_file}", err
+        )
+    if not getattr(options, "quiet", 0):
+        print(result.stdout, end="")
+        print(result.stderr, end="", file=sys.stderr)
+    if result.returncode:
+        diagnostic = (result.stderr or result.stdout).strip()[-2000:]
+        webquiz_util.webquiz_error(
+            options.debugging,
+            f"pst2pdf failed with exit status {result.returncode} for {quiz_file}\n{diagnostic}",
+        )
+    try:
+        text = generated.read_text(encoding="utf-8")
+        # Escape the filename: dots and other regexp characters are literal.
+        include = re.compile(
+            r"(\\includegraphics\[scale=1\])\{("
+            + re.escape(quiz_file)
+            + r"-fig-[0-9]+)\}"
+        )
+
+        def svg_path(match):
+            image = source / (Path(match[2]).name + ".svg")
+            if not image.is_file() or not image.stat().st_size:
+                raise FileNotFoundError(
+                    errno.ENOENT, "pst2pdf did not create a nonempty SVG", str(image)
+                )
+            return match[1] + "{" + image.as_posix() + "}"
+
+        fixed.write_text(include.sub(svg_path, text), encoding="utf-8")
+    except (OSError, UnicodeError) as err:
+        webquiz_util.webquiz_error(
+            options.debugging, f"incomplete pst2pdf output for {quiz_file}", err
+        )
+
+
+TEX_CLEANUP_SUFFIXES = (
+    "4ct", "4tc", "dvi", "idv", "lg", "log", "ps", "pdf", "tmp", "xml", "xref"
+)
+
+
+@contextmanager
+def preserve_tex_intermediates(quiz_name, enabled=True):
+    """Protect existing TeX sidecars and roll back PST images after a failure.
+
+    Keep recovery copies on the source filesystem, so restoring files is atomic
+    even when the quiz is stored on an external volume. A failed restoration
+    retains its recovery copy and reports its exact location.
+    """
+    if not enabled:
+        yield set()
+        return
+    paths = {Path(quiz_name + "." + suffix)
+             for suffix in TEX_CLEANUP_SUFFIXES + ("aux", "out", "toc")}
+    for pattern in ("-pdf.*", "-pdf-fixed.*"):
+        paths.update(Path(name) for name in glob.glob(glob.escape(quiz_name) + pattern))
+    paths.update(Path(quiz_name + suffix)
+                 for suffix in (".preamble", ".plog", "-tmp.tex", "-pst.tex", "-fig.tex"))
+    paths.add(Path(quiz_name) / quiz_name)
+    previous = {path for path in paths if path.exists() or path.is_symlink()}
+    image_directory = Path(quiz_name)
+    image_pattern = re.compile(re.escape(image_directory.name) + r"-fig-[0-9]+\.svg$")
+
+    def pst_images():
+        if not image_directory.is_dir():
+            return set()
+        return {path for path in image_directory.iterdir()
+                if image_pattern.fullmatch(path.name)
+                and (path.is_file() or path.is_symlink())}
+
+    previous_images = pst_images()
+    directory = Path(tempfile.mkdtemp(prefix=".webquiz-originals-", dir=".")).absolute()
+    backups = []
+    image_backups = []
+    completed = False
+    try:
+        for index, path in enumerate(sorted(previous)):
+            if path.is_dir() and not path.is_symlink():
+                continue
+            backup = directory / ("scratch-" + str(index))
+            shutil.copy2(path, backup, follow_symlinks=False)
+            backups.append((path, backup))
+        for index, path in enumerate(sorted(previous_images)):
+            backup = directory / ("svg-" + str(index))
+            shutil.copy2(path, backup, follow_symlinks=False)
+            image_backups.append((path, backup))
+        # Detach symlinks before tools open them for writing. Preserve both the
+        # author's link and its target, including a link to an external PDF.
+        for path, backup in backups:
+            if path.is_symlink():
+                working = directory / (backup.name + "-working")
+                if path.is_file():
+                    shutil.copy2(path, working)
+                path.unlink()
+                if working.exists():
+                    os.replace(working, path)
+        yield previous
+        completed = True
+    finally:
+        active_error = sys.exc_info()[0] is not None
+        failures = []
+        if not completed:
+            try:
+                new_images = pst_images() - previous_images
+            except OSError as error:
+                failures.append(f"could not inspect PST images in {image_directory}: {error}")
+                new_images = set()
+            for path in new_images:
+                try:
+                    path.unlink()
+                except OSError as error:
+                    failures.append(f"could not remove new PST image {path}: {error}")
+        restores = backups + ([] if completed else image_backups)
+        for path, backup in restores:
+            try:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(backup, path)
+            except OSError as error:
+                failures.append(f"could not restore {path}; original retained at {backup}: {error}")
+        if failures:
+            message = "WebQuiz recovery: " + "\n  ".join(failures)
+            print(message, file=sys.stderr)
+            # Do not let TemporaryDirectory delete the only surviving originals.
+            if not active_error:
+                raise RuntimeError(message)
         else:
-            webquiz_util.webquiz_error(options.debugging, f'error running pst2pdf on {quiz_file}', err)
-
-    # match \includegraphics commands
-    fix_svg = re.compile(r'(\\includegraphics\[scale=1\])\{('+quiz_file+r'-fig-[0-9]*)\}')
-    # the svg images are in the quiz_file subdirectory but latex can't
-    # find them so we update the tex file to look in the right place
-    try:
-        with codecs.open(quiz_file + '-pdf.tex', 'r', encoding='utf8', errors='replace') as pst_file:
-            with codecs.open(quiz_file + '-pdf-fixed.tex', 'w', encoding='utf8') as pst_fixed:
-                for line in pst_file:
-                    pst_fixed.write(fix_svg.sub(r'\1{%s/\2.svg}' % quiz_file, line))
-    except OSError as err:
-        webquiz_util.webquiz_error(options.debugging, f'there was an problem running pst2pdf for {quiz_file}', err)
+            shutil.rmtree(directory)
 
 
 class WebQuizSettings:
-    r'''
+    r"""
     Class for initialising webquiz. This covers both reading and writing the
     webquizrc file and copying files into the web directories during
     initialisation. The settings themselves are stored in the attribute
@@ -105,244 +367,268 @@ class WebQuizSettings:
         >>> wq['webquiz_url']
         ... /WebQuiz
         >>> wq['webquiz_url'] = '/new_url'
-    '''
+    """
 
     # default of settings for the webquizrc file - a dictionary of dictionaries
     # the 'help' field is for printing descriptions of the settings to help the
     # user - they are also printed in the webquizrc file
     settings = dict(
+        check_on={"default": 'button', "can_set_from_latex": True, "help": 'When to check answers: button or change'},
+        answer_width={"default": 20, "can_set_from_latex": True, "help": 'Answer field width in characters (1..120)'},
+        menu_style={"default": 'auto', "can_set_from_latex": True, "help": 'Question menu: auto, sidebar or drawer'},
+        layout={"default": 'wide', "can_set_from_latex": True, "help": 'Quiz layout: wide or reading'},
+        show_progress={"default": True, "can_set_from_latex": True, "help": 'Display current question and answered count'},
         breadcrumbs={
-            'default': '',
-            'can_set_from_latex': True,
-            'help': 'Breadcrumbs at the top of quiz page',
+            "default": "",
+            "can_set_from_latex": True,
+            "help": "Breadcrumbs at the top of quiz page",
         },
         department={
-            'default': '',
-            'can_set_from_latex': True,
-            'help': 'Name of department',
+            "default": "",
+            "can_set_from_latex": True,
+            "help": "Name of department",
         },
         department_url={
-            'default': '/',
-            'can_set_from_latex': True,
-            'help': 'URL for department',
+            "default": "/",
+            "can_set_from_latex": True,
+            "help": "URL for department",
         },
-        engine = {
-            'default': 'latex',
-            'help': 'Default TeX engine used to compile web pages',
-            'values': dict(latex='', lua='--lua', xelatex='--xetex')
+        engine={
+            "default": "latex",
+            "help": "Default TeX engine used to compile web pages",
+            "values": dict(latex="", lua="--lua", xelatex="--xetex"),
         },
         hide_side_menu={
-            'default': False,
-            'can_set_from_latex': True,
-            'help': 'Do not display the side menu at start of quiz',
+            "default": False,
+            "can_set_from_latex": True,
+            "help": "Do not display the side menu at start of quiz",
         },
         institution={
-            'default': '',
-            'can_set_from_latex': True,
-            'help': 'Institution or university',
+            "default": "",
+            "can_set_from_latex": True,
+            "help": "Institution or university",
         },
         institution_url={
-            'default': '/',
-            'can_set_from_latex': True,
-            'help': 'URL for institution or university',
+            "default": "/",
+            "can_set_from_latex": True,
+            "help": "URL for institution or university",
         },
         language={
-            'default': 'english',
-            'can_set_from_latex': True,
-            'help': 'Default language used on web pages'
+            "default": "english",
+            "can_set_from_latex": True,
+            "help": "Default language used on web pages",
         },
         feedback={
-            'default': True,
-            'can_set_from_latex': True,
-            'help': 'Display questions feedback',
+            "default": True,
+            "can_set_from_latex": True,
+            "help": "Display questions feedback",
         },
         one_page={
-            'default': False,
-            'can_set_from_latex': True,
-            'help': 'Display questions on one page',
+            "default": False,
+            "can_set_from_latex": True,
+            "help": "Display questions on one page",
         },
-        random_order={
-            'default': False,
-            'can_set_from_latex': True,
-            'help': 'Randomly order the quiz questions',
+        shuffle_questions={
+            "default": False,
+            "can_set_from_latex": True,
+            "help": "Randomly order the quiz questions",
+        },
+        shuffle_parts={
+            "default": False,
+            "can_set_from_latex": True,
+            "help": "Randomly order multiple choice parts",
+        },
+        marking_mode={
+            "default": "store",
+            "can_set_from_latex": True,
+            "help": "Mark in the browser (store) or privately at the API (grade)",
+        },
+        web_directory={
+            "default": "",
+            "can_set_from_latex": True,
+            "help": "Output directory for public HTML and quiz assets (empty: beside the source)",
+        },
+        api_directory={
+            "advanced": True,
+            "default": ".webquiz-private",
+            "can_set_from_latex": True,
+            "help": "Private API configuration and answer directory; do not publish it",
         },
         marking_api={
-            'default': '',
-            'can_set_from_latex': True,
-            'help': 'API that can receive a POST request containing the quiz results as json'
+            "default": "",
+            "can_set_from_latex": True,
+            "help": "API receiving a POST request containing quiz scores (store) or responses (grade) as JSON",
         },
         store={
-            'default': 'local',
-            'can_set_from_latex': True,
-            'help': 'Use either the local or session store in javascript',
+            "default": "local",
+            "can_set_from_latex": True,
+            "help": "Use either the local or session store in javascript",
         },
         submit_button={
-            'default': False,
-            'can_set_from_latex': True,
-            'help': 'Add submit button to quiz page',
+            "default": False,
+            "can_set_from_latex": True,
+            "help": "Add submit button to quiz page",
         },
         time_limit={
-            'default': 0,
-            'can_set_from_latex': True,
-            'help': 'Quiz time limit (0 is unlimited)',
+            "default": 0,
+            "can_set_from_latex": True,
+            "help": "Quiz time limit (0 is unlimited)",
         },
         theme={
-            'default': 'default',
-            'can_set_from_latex': True,
-            'help': 'Default colour theme used on web pages',
+            "default": "default",
+            "can_set_from_latex": True,
+            "help": "Default colour theme used on web pages",
         },
         version={
-            'help': 'WebQuiz version number for webquizrc settings',
-            'settable': False,
+            "help": "WebQuiz version number for webquizrc settings",
+            "settable": False,
         },
         make4ht={
-            'advanced': True,
-            'default': '',
-            'help': 'Build file for make4ht',
+            "advanced": True,
+            "default": "",
+            "help": "Build file for make4ht",
         },
         mathjax={
-            'advanced': True,
-            'default': 'https://cdnjs.cloudflare.com/ajax/libs/mathjax/2.7.1/MathJax.js',
-            'help': 'URL for mathjax',
+            "advanced": True,
+            "default": DEFAULT_MATHJAX_URL,
+            "help": "URL for mathjax",
         },
         webquiz_layout={
-            'advanced': True,
-            'default': 'webquiz_layout',
-            'can_set_from_latex': True,
-            'help': 'Name of python module that formats the quizzes',
+            "advanced": True,
+            "default": "webquiz_layout",
+            "can_set_from_latex": True,
+            "help": "Name of python module that formats the quizzes",
         },
         webquiz_url={
-            'advanced': True,
-            'default': '',
-            'help': 'URL for the webquiz web directory, usually set to the CDN',
+            "advanced": True,
+            "default": "",
+            "help": "URL for the webquiz web directory, usually set to the CDN",
         },
         webquiz_www={
-            'advanced': True,
-            'default': '',
-            'help': 'Full path to WebQuiz web directory',
-        }
+            "advanced": True,
+            "default": "",
+            "help": "Full path to WebQuiz web directory",
+        },
     )
 
-    # turn debugging on by default because any error message that we hit before
-    # we process the command line options really should not happen
-    debugging = True
+    # The CLI chooses debugging after arguments have been parsed.
+    debugging = False
 
     # keep track of whether we have initialised
     have_initialised = False
 
-    def __init__(self):
-        '''
-        First read the system webquizrc file and then read the
-        to use some system settings and to override others.
-
-        By default, there is no webquiz initialisation file. We first
-        look for webquizrc in the webquiz source directory and then
-        for .webquizrc file in the users home directory.
-        '''
-        self.settings['version']['default'] = metadata.version
+    def __init__(self, rcfile=None, *, load_personal=True, debugging=False):
+        """
+        Read an explicitly selected existing rc-file, or the personal rc-file.
+        Callers may disable personal configuration for recovery/informational
+        commands. Configuration discovery does not require TeX executables.
+        """
+        self.debugging = debugging
+        self.cli_overrides = {}
+        # Preserve receiver-only rc entries without making them quiz settings.
+        self.receiver_settings = {}
+        self.settings = deepcopy(type(self).settings)
+        self.settings["version"]["default"] = metadata.version
         for key in self.settings:
-            self.settings[key]['value'] = self.settings[key]['default']
-            if not 'advanced' in self.settings[key]:
-                self.settings[key]['advanced'] = False
-            if not 'can_set_from_latex' in self.settings[key]:
-                self.settings[key]['can_set_from_latex'] = False
-            if not 'settable' in self.settings[key]:
-                self.settings[key]['settable'] = True
+            self.settings[key]["value"] = self.settings[key]["default"]
+            if not "advanced" in self.settings[key]:
+                self.settings[key]["advanced"] = False
+            if not "can_set_from_latex" in self.settings[key]:
+                self.settings[key]["can_set_from_latex"] = False
+            if not "settable" in self.settings[key]:
+                self.settings[key]["settable"] = True
 
-        # define user and system rc file and load the ones that exist
+        # Discovery is shared with the result receiver and does not need TeX.
+        self.user_rcfile = str(find_user_rcfile())
 
-        TEXMFLOCAL=''
-        try:
-            TEXMFLOCAL = webquiz_util.kpsewhich('-var-value TEXMFLOCAL')
-        except subprocess.CalledProcessError:
-            pass
-
-        if TEXMFLOCAL == '':
-            TEXMFLOCAL = webquiz_util.kpsewhich('-var-value TEXMFMAIN')
-
-        # the user rc file defaults to:
-        #   ~/.dotfiles/config/webquizrc if .dotfiles/config exists
-        #   ~/.config/webquizrc if .config exists
-        # and otherwise to ~/.webquizrc
-        if os.path.isdir(os.path.join(os.path.expanduser('~'), '.dotfiles', 'config')):
-            self.user_rcfile = os.path.join(os.path.expanduser('~'), '.dotfiles', 'config', 'webquizrc')
-        elif os.path.isdir(os.path.join(os.path.expanduser('~'), '.config')):
-            self.user_rcfile = os.path.join(os.path.expanduser('~'), '.config', 'webquizrc')
-        else:
-            self.user_rcfile = os.path.join(os.path.expanduser('~'), '.webquizrc')
-
-        self.read_webquizrc(self.user_rcfile)
+        if rcfile is not None:
+            self.read_webquizrc(os.path.expanduser(rcfile), must_exist=True)
+        elif load_personal:
+            self.read_webquizrc(self.user_rcfile)
 
         # if webquiz_url has not been set in the settings files then
-        # webquiz_url defaults to the using cdn
-        if self['webquiz_url'] == '':
-            self['webquiz_url'] = f'https://cdn.jsdelivr.net/gh/webquiz/release@{self["version"]}/'
+        # webquiz_url defaults to the versioned CDN. Do not persist an
+        # invented @unknown URL if metadata is unavailable during recovery.
+        if self["webquiz_url"] == "" and not metadata_warning:
+            self["webquiz_url"] = (
+                f"https://cdn.jsdelivr.net/gh/webquiz/release@{self['version']}/"
+            )
 
     def __getitem__(self, key):
-        r'''
+        r"""
         Return the value of the corresponding setting. That is, it returns
             self.settings[key]['value']
         and an error if the key is unknown.
-        '''
+        """
         if key in self.settings:
-            return self.settings[key]['value']
+            return self.settings[key]["value"]
 
         self.webquiz_error(f'getitem: unknown setting "{key}" in webquizrc.')
 
     def __setitem__(self, key, value):
-        r'''
+        r"""
         Set the value of the corresponding setting. This is the equivalent of
             self.settings[key]['value'] = value
         and an error if the key is unknown.
-        '''
+        """
         if key in self.settings:
-            self.settings[key]['value'] = value
+            try:
+                value = validate_setting(key, value, self.settings[key])
+            except ValueError as error:
+                self.webquiz_error(str(error))
+            self.settings[key]["value"] = value
         else:
             self.webquiz_error(f'setitem: unknown setting "{key}" in webquizrc')
 
     def edit_settings(self):
-        r'''
+        r"""
         Change current default values for the WebQuiz settings
-        '''
+        """
         advanced_not_started = True
         for key in self.keys():
-            if key not in ['webquiz_www', 'version']:
-                if advanced_not_started and self.settings[key]['advanced']:
+            if key not in ["webquiz_www", "version"]:
+                if advanced_not_started and self.settings[key]["advanced"]:
                     print(webquiz_templates.advanced_settings)
                     advanced_not_started = False
 
-                skey = '{}'.format(self[key])
-                setting = input('{}{}[{}]: '.format(
-                        self.settings[key]['help'],
-                        ' ' if len(skey)<40 else '\n',
-                        skey
+                skey = "{}".format(self[key])
+                setting = input(
+                    "{}{}[{}]: ".format(
+                        self.settings[key]["help"],
+                        " " if len(skey) < 40 else "\n",
+                        skey,
                     )
                 ).strip()
-                if setting != '':
-                    if key == 'webquiz_url' and setting[0] != '/':
+                if setting != "":
+                    if setting == "NONE":
+                        setting = ""
+
+                    elif key == "webquiz_url" and not (
+                        setting.startswith("/")
+                        or urlsplit(setting).scheme in ("http", "https")
+                    ):
                         print("  ** prepending '/' to webquiz_url **")
-                        setting = '/' + setting
+                        setting = "/" + setting
 
-                    elif key == 'webquiz_layout':
-                        setting = os.path.expanduser(setting)
-                        if setting.endswith('.py'):
-                            print("  ** removing .py extension from webquiz_layout **")
-                            setting = setting[:-3]
+                    elif key == "webquiz_layout":
+                        setting = webquiz_util.normalise_formatter_name(setting)
 
-                    elif key == 'engine' and setting not in self.settings['engine'].values:
-                        print(f'setting not changed: {setting} is not a valid TeX engine')
-                        setting = self['engine']
+                    elif (
+                        key == "engine"
+                        and setting not in self.settings["engine"]["values"]
+                    ):
+                        print(
+                            f"setting not changed: {setting} is not a valid TeX engine"
+                        )
+                        setting = self["engine"]
 
-                    elif isinstance(self.settings[key]['default'], bool):
+                    elif isinstance(self.settings[key]["default"], bool):
                         setting = setting.lower()
-                        if setting not in ['true', 'false']:
-                            print(f'setting not changed: {key} must be True or False')
+                        if setting not in ["true", "false"]:
+                            print(f"setting not changed: {key} must be True or False")
                             setting = self[key]
                         else:
-                            setting = setting=='true'
-
-                    elif setting=='NONE':
-                        setting = ''
+                            setting = setting == "true"
 
                     self[key] = setting
 
@@ -351,147 +637,186 @@ class WebQuizSettings:
         self.list_settings()
 
     def keys(self):
-        r'''
+        r"""
         Return a list of keys for all settings, ordered alphabetically with the
         advanced options last/
-        '''
-        return sorted(self.settings.keys(), key=lambda k: f'{self.settings[k]["advanced"]}{k}')
+        """
+        return sorted(
+            self.settings.keys(), key=lambda k: f"{self.settings[k]['advanced']}{k}"
+        )
 
-    def write_webquizrc(self):
-        r'''
-        Write the settings to the webquizrc file, defaulting to the user
-        rcfile if unable to write to the system rcfile
-        '''
-        if not hasattr(self, 'rcfile'):
+    def write_webquizrc(self, *, interactive=True):
+        r"""
+        Atomically write settings to the selected rc-file, or the personal
+        rc-file when none was loaded. Non-interactive updates fail with a
+        diagnostic instead of prompting for or silently choosing another path.
+        """
+        if not hasattr(self, "rcfile"):
             # when initialising an rcfile will not exist yet
             self.rcfile = self.user_rcfile
 
         file_not_written = True
         while file_not_written:
+            temporary = None
             try:
-                dire = os.path.dirname(self.rcfile)
-                if dire != '' and not os.path.isdir(dire):
-                    os.makedirs(dire, exist_ok=True)
-                with codecs.open(self.rcfile, 'w', encoding='utf8') as rcfile:
+                destination = Path(self.rcfile).expanduser()
+                # Atomic updates retain a personal dotfile symlink rather than
+                # replacing it and losing the connection to the user's config.
+                if destination.is_symlink():
+                    destination = destination.resolve()
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                with tempfile.NamedTemporaryFile(dir=destination.parent,
+                        prefix="." + destination.name + "-", mode="w", encoding="utf8",
+                        delete=False) as rcfile:
+                    temporary = Path(rcfile.name)
                     for key in self.keys():
                         # Only save settings in the rcfile if they have changed
                         # Note that changed means changed from the last read
                         # rcfile rather than from the default (of course, the
                         # defaults serve as the "initial rcfile")
-                        if key == 'version' or self.settings[key]['default']!=self[key]:
-                            rcfile.write('# {}\n{:<17} = {}\n'.format(
-                                           self.settings[key]['help'],
-                                           key.replace('_','-'),
-                                           self[key])
+                        if (
+                            key == "version"
+                            or self.settings[key]["default"] != self[key]
+                        ):
+                            rcfile.write(
+                                "# {}\n{:<17} = {}\n".format(
+                                    self.settings[key]["help"],
+                                    key.replace("_", "-"),
+                                    json.dumps(self[key], ensure_ascii=False)
+                                    if isinstance(self[key], str) else self[key],
+                                )
                             )
+                    for key, value in self.receiver_settings.items():
+                        rcfile.write("# Result receiver setting; unused by conversion\n"
+                                     + key.replace("_", "-") + " = "
+                                     + json.dumps(value, ensure_ascii=False) + "\n")
 
-                print(f'\nWebQuiz settings saved in {self.rcfile}\n')
-                input('Press RETURN to continue... ')
+                temporary.chmod(
+                    destination.stat().st_mode & 0o777 if destination.exists() else 0o644)
+                os.replace(temporary, destination)
+                temporary = None
+
+                print(f"\nWebQuiz settings saved in {self.rcfile}\n")
+                if interactive:
+                    input("Press RETURN to continue... ")
                 file_not_written = False
 
             except (OSError, PermissionError) as err:
+                if not interactive:
+                    self.webquiz_error(
+                        f"could not save settings in {self.rcfile}; use --rcfile to choose another file",
+                        err,
+                    )
                 response = input(
                     webquiz_templates.rc_permission_error.format(
-                        error=err,
-                        rcfile=self.rcfile,
-                        user_rcfile=self.rcfile)
+                        error=err, rcfile=self.rcfile, user_rcfile=self.rcfile
                     )
-                if response.startswith('2'):
+                )
+                if response.startswith("2"):
                     self.rcfile = self.user_rcfile
-                elif response.startswith('3'):
-                    rcfile = input('WebQuiz rc-file: ')
-                    print(f'\nTo access this rc-file you will need to use: webquiz --rcfile {rcfile} ...')
+                elif response.startswith("3"):
+                    rcfile = input("WebQuiz rc-file: ")
+                    print(
+                        f"\nTo access this rc-file you will need to use: webquiz --rcfile {rcfile} ..."
+                    )
                     self.rcfile = os.path.expanduser(rcfile)
-                elif not response.startswith('1'):
-                    print('exiting...')
+                elif not response.startswith("1"):
+                    print("exiting...")
                     sys.exit(1)
+            finally:
+                if temporary is not None:
+                    temporary.unlink(missing_ok=True)
 
-    def list_settings(self, setting='all'):
-        r'''
-        Print the non-default settings for webquiz from the webquizrc
-        '''
-        if setting not in ['all', 'verbose', 'help']:
-            setting, value = setting.split('=', 1)
-            setting = setting.strip().replace('-', '_')
-            if setting in self.settings:
-                if value.strip() != '':
-                    self[setting] = value.strip()
-                    self.write_webquizrc()
-                else:
-                    print(self.settings[setting]['value'])
+    def list_settings(self, setting="all"):
+        r"""
+        List settings, query one value, or persist a NAME=value assignment.
+        """
+        if setting not in ["all", "verbose", "help"]:
+            name, assignment, value = setting.partition("=")
+            name = name.strip().lower().replace("-", "_")
+            if name not in self.settings:
+                self.webquiz_error(f"{name} is an invalid setting")
+            if assignment:
+                if not self.settings[name]["settable"]:
+                    self.webquiz_error(f"{name} is read-only")
+                self[name] = value.strip()
+                self.write_webquizrc(interactive=False)
             else:
-                self.webquiz_error(f'{setting} is an invalid setting')
+                print(self[name])
 
-        elif setting=='all':
-            if hasattr(self, 'rcfile'):
-                dash = '-'*len(f'WebQuiz rc-file: {self.rcfile}')
-                print(f'{dash}\nWebQuiz rc-file: {self.rcfile}\n{dash}')
+        elif setting == "all":
+            if hasattr(self, "rcfile"):
+                dash = "-" * len(f"WebQuiz rc-file: {self.rcfile}")
+                print(f"{dash}\nWebQuiz rc-file: {self.rcfile}\n{dash}")
             else:
-                dash = '-'*len(f'Default WebQuiz settings:')
-                print(f'{dash}\nDefault WebQuiz settings:\n{dash}')
+                dash = "-" * len(f"Default WebQuiz settings:")
+                print(f"{dash}\nDefault WebQuiz settings:\n{dash}")
             for key in self.keys():
-                print('{:<17} = {}'.format(key.replace('_', '-'), self[key]))
-            print(f'{dash}')
+                print("{:<17} = {}".format(key.replace("_", "-"), self[key]))
+            print(f"{dash}")
 
-        elif setting=='help':
+        elif setting == "help":
             for key in self.keys():
-                print('{:<17} {}'.format(key.replace('_', '-'), self.settings[key]['help'].lower()))
+                print(
+                    "{:<17} {}".format(
+                        key.replace("_", "-"), self.settings[key]["help"].lower()
+                    )
+                )
 
         else:
-            if hasattr(self, 'rcfile'):
-                print(f'WebQuiz settings from {self.rcfile}:')
+            if hasattr(self, "rcfile"):
+                print(f"WebQuiz settings from {self.rcfile}:")
             else:
-                print('Default WebQuiz settings:')
+                print("Default WebQuiz settings:")
             for key in self.keys():
-                print('# {}{}\n{:<17} = {:<17}  {}'.format(
-                    self.settings[key]['help'],
-                    ' (advanced)' if self.settings[key]['advanced'] else '',
-                    key.replace('_', '-'),
-                    self[key],
-                    '(default)' if self[key]==self.settings[key]['default'] else ''
+                print(
+                    "# {}{}\n{:<17} = {:<17}  {}".format(
+                        self.settings[key]["help"],
+                        " (advanced)" if self.settings[key]["advanced"] else "",
+                        key.replace("_", "-"),
+                        self[key],
+                        "(default)"
+                        if self[key] == self.settings[key]["default"]
+                        else "",
                     )
                 )
 
     def read_webquizrc(self, rcfile, must_exist=False):
-        r'''
+        r"""
         Read the settings from the specified webquizrc file - if it exists, in
         which case set self.rcfile equal to this directory. If the file does
         not exist then return without changing the current settings.
-        '''
+        """
         if os.path.isfile(rcfile):
             try:
-                with codecs.open(rcfile, 'r', encoding='utf8', errors='replace') as webquizrc:
-                    for line in webquizrc:
-                        if '#' in line:  # remove comments
-                            line = line[:line.index('#')]
-                        if '=' in line:
-                            key, value = line.split('=')
-                            key = key.strip().lower().replace('-','_')
-                            value = value.strip()
-                            if key in self.settings:
-                                if self.settings[key]['settable'] and value != self[key]:
-                                    if isinstance(self.settings[key]['default'], bool):
-                                        self[key] = value.lower()=='true'
-                                    else:
-                                        self[key] = value
-                            elif key != '':
-                                self.webquiz_error(f'unknown setting "{key}" in {rcfile}')
+                for key, value in read_settings_file(rcfile).items():
+                    if key in self.settings:
+                        if self.settings[key]["settable"] and value != self[key]:
+                            self[key] = value
+                    elif key == "results_directory":
+                        self.receiver_settings[key] = value
+                    else:
+                        self.webquiz_error(f'unknown setting "{key}" in {rcfile}')
 
                 # record the rcfile for later use
-                self.rcfile = rcfile
+                self.rcfile = os.path.abspath(rcfile)
 
             except OSError as err:
-                self.webquiz_error(f'there was a problem reading the rc-file {rcfile}', err)
+                self.webquiz_error(
+                    f"there was a problem reading the rc-file {rcfile}", err
+                )
 
             except Exception as err:
-                self.webquiz_error('there was an error reading the webquizrc file,', err)
+                self.webquiz_error(
+                    "there was an error reading the webquizrc file,", err
+                )
 
         elif must_exist:
             # this is only an error if we have been asked to read this file
             self.webquiz_error(f'the rc-file "{rcfile}" does not exist')
 
     def tex_install(self):
-        r'''
+        r"""
         Install the tex files into the standard locations in TEXMFMAIN:
             scripts -> TEXMFMAIN/scripts/webquiz
             doc     -> TEXMFMAIN/doc/latex/webquiz
@@ -500,16 +825,27 @@ class WebQuizSettings:
         is little in the way of error checking or debugging.
 
         Undocumented feature - useful for debugging initialisation routine
-        '''
-        webquiz_top = os.path.abspath(webquiz_util.webquiz_file('..'))
-        texmf = webquiz_util.kpsewhich('-var-value TEXMFMAIN')
-        for (src, target) in [('scripts', 'scripts'),
-                         ('latex', 'tex/latex'),
-                         ('doc', 'doc/latex')]:
+        """
+        webquiz_top = os.path.abspath(webquiz_util.webquiz_file(".."))
+        texmf = webquiz_util.kpsewhich("-var-value TEXMFMAIN")
+        for src, target in [
+            (
+                "scripts"
+                if os.path.isdir(os.path.join(webquiz_top, "scripts"))
+                else "webquiz",
+                "scripts",
+            ),
+            ("latex", "tex/latex"),
+            ("doc", "doc/latex"),
+        ]:
             try:
-                webquiz_util.copytree(os.path.join(webquiz_top,src), os.path.join(texmf, target, 'webquiz'))
+                webquiz_util.copytree(
+                    os.path.join(webquiz_top, src),
+                    os.path.join(texmf, target, "webquiz"),
+                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "results"),
+                )
 
-            except (FileExistsError,FileNotFoundError):
+            except (FileExistsError, FileNotFoundError):
                 continue
 
             except PermissionError as err:
@@ -517,22 +853,21 @@ class WebQuizSettings:
                 sys.exit(1)
 
         try:
-
             # add a link to webquiz.py
-            texbin = os.path.dirname(shutil.which('pdflatex'))
-            if sys.platform.startswith('win'):
+            texbin = os.path.dirname(shutil.which("pdflatex"))
+            if sys.platform.startswith("win"):
                 shutil.copyfile(
-                    os.path.join(texmf,'scripts','webquiz','webquiz.bat'), 
-                    os.path.join(texbin, 'webquiz.bat')
+                    os.path.join(texmf, "scripts", "webquiz", "webquiz.bat"),
+                    os.path.join(texbin, "webquiz.bat"),
                 )
             else:
                 os.symlink(
-                    os.path.join(texmf,'scripts','webquiz','webquiz.py'), 
-                    os.path.join(texbin, 'webquiz')
+                    os.path.join(texmf, "scripts", "webquiz", "webquiz.py"),
+                    os.path.join(texbin, "webquiz"),
                 )
-            subprocess.call('mktexlsr', shell=True)
+            subprocess.call("mktexlsr", shell=True)
 
-        except (FileExistsError,FileNotFoundError):
+        except (FileExistsError, FileNotFoundError):
             pass
 
         except PermissionError as err:
@@ -540,236 +875,293 @@ class WebQuizSettings:
             sys.exit(1)
 
         except subprocess.CalledProcessError as err:
-            self.webquiz_error('There was a problem running mktexlsr', err)
+            self.webquiz_error("There was a problem running mktexlsr", err)
 
     def tex_uninstall(self):
-        r'''
-        UnInstall the tex files into TEXMFMAIN. It is assumed that the files
-        are installed in the natural locations in the TEXMFMAIN tree, namely:
-            scripts -> TEXMFMAIN/scripts/webquiz
-            doc     -> TEXMFMAIN/doc/latex/webquiz
-            latex   -> TEXMFMAIN/tex/latex/webquiz
-        There is little in the way of error checking or debugging.
-
-        Undocumented feature - useful for debugging initialisation routine
-        '''
-        texmf = webquiz_util.kpsewhich('-var-value TEXMFMAIN')
-        for target in ['scripts', 'tex/latex', 'doc/latex']:
-            try:
-                shutil.rmtree(os.path.join(texmf, target, 'webquiz'))
-
-            except (FileExistsError,FileNotFoundError):
-                pass
-
-            except PermissionError as err:
-                print(webquiz_templates.insufficient_permissions.format(err))
-                sys.exit(1)
-
+        """Remove installed WebQuiz files, preserving unrelated executables."""
+        texmf = webquiz_util.kpsewhich("-var-value TEXMFMAIN")
+        if not texmf or not Path(texmf).is_dir():
+            self.webquiz_error("cannot find a valid TEXMFMAIN directory")
+        executable = shutil.which("pdflatex")
+        launcher = None
+        if executable:
+            candidate = Path(executable).with_name(
+                "webquiz.bat" if sys.platform.startswith("win") else "webquiz"
+            )
+            expected = (
+                Path(texmf)
+                / "scripts/webquiz"
+                / ("webquiz.bat" if sys.platform.startswith("win") else "webquiz.py")
+            )
+            if sys.platform.startswith("win"):
+                if (
+                    candidate.is_file()
+                    and expected.is_file()
+                    and candidate.read_bytes() == expected.read_bytes()
+                ):
+                    launcher = candidate
+            elif candidate.is_symlink() and candidate.resolve() == expected.resolve():
+                launcher = candidate
         try:
-            # remove link from texbin to webquiz.py
-            texbin = os.path.dirname(shutil.which('pdflatex'))
-            if sys.platform.startswith('win'):
-                os.remove(os.path.join(texbin, 'webquiz.bat'))
-            else:
-                os.remove(os.path.join(texbin, 'webquiz'))
-
-        except (FileExistsError,FileNotFoundError):
-            pass
-
-        except PermissionError as err:
-            print(webquiz_templates.insufficient_permissions.format(err))
-            sys.exit(1)
-
-        # remove any rcfiles that exist in obvious places
-        try:
-            if os.path.isfile(self.user_rcfile):
-                os.remove(self.user_rcfile)
-            if os.path.isfile(self.rcfile):
-                os.remove(self.rcfile)
-        except PermissionError:
-            print(webquiz_templates.insufficient_permissions.format(err))
-            sys.exit(1)
-
-        # remove link to webquiz.py
-        texbin = os.path.dirname(shutil.which('pdflatex'))
-        try:
-            if sys.platform.startswith('win'):
-                webquiz = os.path.join(texbin, 'webquiz.bat')
-                os.remove(webquiz)
-            else:
-                webquiz = os.path.join(texbin,'webquiz')
-                target = os.readlink(webquiz)
-                if target==os.path.join(texmf,'scripts','webquiz','webquiz.py'):
-                    os.remove(webquiz)
-
-        except (FileExistsError,FileNotFoundError):
-            pass
-
-        except OSError as err:
-            print(f'There was a problem removing the link to webquiz: {err}')
+            for target in ["scripts", "tex/latex", "doc/latex"]:
+                directory = Path(texmf) / target / "webquiz"
+                if directory.exists():
+                    shutil.rmtree(directory)
+            if launcher is not None:
+                launcher.unlink()
+            for rcfile in {self.user_rcfile, getattr(self, "rcfile", self.user_rcfile)}:
+                Path(rcfile).unlink(missing_ok=True)
+            subprocess.run(["mktexlsr"], check=True)
+        except (OSError, subprocess.CalledProcessError) as error:
+            self.webquiz_error("there was a problem uninstalling WebQuiz", error)
 
     def webquiz_debug(self, msg):
-        r'''
-            Customised debugging message for the MakeSettings module
-        '''
-        webquiz_util.webquiz_debug(self.debugging, 'main: '+msg)
+        r"""
+        Customised debugging message for the MakeSettings module
+        """
+        webquiz_util.webquiz_debug(self.debugging, "main: " + msg)
 
     def webquiz_error(self, msg, err=None):
-        r'''
-            Customised error messages for the Module
-        '''
-        webquiz_util.webquiz_error(self.debugging, 'settings: '+msg, err)
+        r"""
+        Customised error messages for the Module
+        """
+        webquiz_util.webquiz_error(self.debugging, "settings: " + msg, err)
+
 
 # =====================================================
-if __name__ == '__main__':
-    if sys.version_info.major<3 or sys.version_info.minor<6:
-        print('WebQuiz requires python 3.6 or later.\n\nPlease update python to the latest version\n')
+if __name__ == "__main__":
+    if sys.version_info < (3, 12):
+        print(
+            "WebQuiz requires python 3.12 or later.\n\nPlease update python to the latest version\n"
+        )
         sys.exit(1)
 
     try:
-        settings = WebQuizSettings()
-
-        # parse the command line options
+        # Parse informational and configuration-selection arguments before
+        # loading user settings, so a broken rc-file cannot block recovery.
         parser = argparse.ArgumentParser(description=metadata.description)
 
         parser.add_argument(
-            'quiz_file',
-            nargs='*',
-            type=str,
-            default=None,
-            help='latex quiz files'
+            "quiz_file", nargs="*", type=str, default=None, help="latex quiz files"
         )
 
-        parser.add_argument('-q', '--quiet',
-            action='count',
+        parser.add_argument(
+            "-q",
+            "--quiet",
+            action="count",
             default=0,
-            help='Suppress tex4ht messages (also -qq etc)'
+            help="Suppress tex4ht messages (also -qq etc)",
         )
 
-        parser.add_argument('-d', '--draft',
-            action='store_true',
+        parser.add_argument(
+            "-d",
+            "--draft",
+            action="store_true",
             default=False,
-            help='Use make4ht draft mode'
+            help="Use make4ht draft mode",
         )
 
-        parser.add_argument('--shell-escape',
-            action='store_true',
+        parser.add_argument(
+            "--shell-escape",
+            action="store_true",
             default=False,
-            help='Shell escape for tex4ht/make4ht'
+            help="Shell escape for tex4ht/make4ht",
         )
 
         engine = parser.add_mutually_exclusive_group()
-        engine.add_argument('--latex',
-            action='store_const',
-            const='latex',
-            default=settings['engine'],
-            dest='engine',
-            help=argparse.SUPPRESS
+        engine.add_argument(
+            "--latex",
+            action="store_const",
+            const="latex",
+            default=None,
+            dest="engine",
+            help=argparse.SUPPRESS,
         )
-        engine.add_argument('-l', '--lua',
-            action='store_const',
-            const='lua',
-            dest='engine',
-            help='Use lualatex to compile the quiz'
+        engine.add_argument(
+            "-l",
+            "--lua",
+            action="store_const",
+            const="lua",
+            dest="engine",
+            help="Use lualatex to compile the quiz",
         )
-        engine.add_argument('-x', '--xelatex',
-            action='store_const',
-            const='xelatex',
-            dest='engine',
-            help='Use xelatex to compile the quiz'
+        engine.add_argument(
+            "-x",
+            "--xelatex",
+            action="store_const",
+            const="xelatex",
+            dest="engine",
+            help="Use xelatex to compile the quiz",
         )
 
-        parser.add_argument('-r', '--rcfile',
-            action='store',
+        parser.add_argument(
+            "-r",
+            "--rcfile",
+            action="store",
             default=None,
-            help='Specify location of the webquiz rc-file '
+            help="Specify location of the webquiz rc-file ",
         )
+
+        parser.add_argument(
+            "--webquiz-url",
+            metavar="URL",
+            help="Use this JavaScript/CSS base URL for this run, overriding rc-file settings",
+        )
+
+        parser.add_argument(
+            "--marking-mode", choices=("store", "grade"), default=None,
+            help="Mark in the browser (store) or privately at the API (grade) for this run")
+        parser.add_argument(
+            "--marking-api", metavar="URL", default=None,
+            help="Result receiver URL for this run")
+        parser.add_argument(
+            "--web-directory", metavar="DIRECTORY", default=None,
+            help="Write public quiz files to this directory for this run")
+        parser.add_argument(
+            "--api-directory", metavar="DIRECTORY", default=None,
+            help="Write private API configuration and answer files here for this run")
 
         settings_parser = parser.add_mutually_exclusive_group()
 
-        settings_parser.add_argument('-e', '--edit-settings',
-            action='store_true',
+        settings_parser.add_argument(
+            "-e",
+            "--edit-settings",
+            action="store_true",
             default=False,
-            help='Edit default settings for webquiz'
+            help="Edit default settings for webquiz",
         )
-        settings_parser.add_argument('-s', '--settings',
-            action='store',
-            const='all',
-            default='',
-            nargs='?',
+        settings_parser.add_argument(
+            "-s",
+            "--settings",
+            action="store",
+            const="all",
+            default="",
+            nargs="?",
             type=str,
-            help='List default settings for webquiz'
+            metavar="NAME[=VALUE]",
+            help="List settings, print NAME, or save NAME=VALUE (NAME= clears a text setting)",
         )
 
         # options suppressed from the help message
-        parser.add_argument('-m', '--make4ht',
-            action='store',
+        parser.add_argument(
+            "-m",
+            "--make4ht",
+            action="store",
             type=str,
-            dest='make4ht_options',
-            default=settings['make4ht'],
-            help=argparse.SUPPRESS
+            dest="make4ht_options",
+            default=None,
+            help=argparse.SUPPRESS,
         )
 
-        parser.add_argument('--webquiz_layout',
-            action='store',
+        parser.add_argument(
+            "--webquiz-layout",
+            action="store",
             type=str,
-            dest='webquiz_layout',
-            default=settings['webquiz_layout'],
-            help=argparse.SUPPRESS
+            dest="webquiz_layout",
+            default=None,
+            help=argparse.SUPPRESS,
         )
 
         install_parser = parser.add_mutually_exclusive_group()
-        install_parser.add_argument('--diagnostics',
-            action='store_true',
+        install_parser.add_argument(
+            "--diagnostics",
+            action="store_true",
             default=False,
-            help='Print diagnostic messages for WebQuiz (use when submitting bug reports)'
+            help="Print diagnostic messages for WebQuiz (use when submitting bug reports)",
         )
 
-        install_parser.add_argument('--tex-install',
-            action='store_true',
-            default=False,
-            help=argparse.SUPPRESS
+        install_parser.add_argument(
+            "--tex-install", action="store_true", default=False, help=argparse.SUPPRESS
         )
-        install_parser.add_argument('--tex-uninstall',
-            action='store_true',
+        install_parser.add_argument(
+            "--tex-uninstall",
+            action="store_true",
             default=False,
-            help=argparse.SUPPRESS
-        )
-
-        parser.add_argument('-v', '--version',
-            action='version',
-            version=f'%(prog)s version {metadata.version}',
-            help=argparse.SUPPRESS
+            help=argparse.SUPPRESS,
         )
 
-        parser.add_argument('--debugging',
-            action='store_true',
-            default=False,
-            help=argparse.SUPPRESS
+        parser.add_argument(
+            "-v",
+            "--version",
+            action="version",
+            version=f"%(prog)s version {metadata.version}",
+            help=argparse.SUPPRESS,
         )
 
-        parser.add_argument('--shorthelp',
-            action='store_true',
-            default=False,
-            help=argparse.SUPPRESS
+        parser.add_argument(
+            "--debugging", action="store_true", default=False, help=argparse.SUPPRESS
+        )
+
+        parser.add_argument(
+            "--shorthelp", action="store_true", default=False, help=argparse.SUPPRESS
         )
 
         # parse the options
+        parser.add_argument('--check-on', choices=('button','change'), default=None)
+        parser.add_argument('--answer-width', type=int, default=None)
+        parser.add_argument('--menu-style', choices=('auto','sidebar','drawer'), default=None)
+        parser.add_argument('--layout', choices=('wide','reading'), default=None)
+        parser.add_argument('--show-progress', choices=('true','false'), default=None)
         options = parser.parse_args()
         options.prog = parser.prog
 
-        # set debugging mode from options
-        settings.debugging = options.debugging
+        if options.shorthelp:
+            parser.print_usage()
+            sys.exit()
 
-        # read the rcfile and throw an error if we are not adjusting the settings
-        if options.rcfile is not None:
-            rcfile = os.path.expanduser(options.rcfile)
-            settings.read_webquizrc(rcfile)
+        if not options.quiz_file and not any((options.settings, options.edit_settings,
+                options.diagnostics, options.tex_install, options.tex_uninstall)):
+            parser.print_help()
+            sys.exit(1)
+
+        settings = WebQuizSettings(
+            rcfile=None if options.diagnostics else options.rcfile,
+            load_personal=not options.diagnostics, debugging=options.debugging)
+
+        # Explicit run-only options override document and rc-file settings.
+        options.setting_overrides = {
+            key: getattr(options, key) for key in (
+                "marking_mode", "marking_api", "web_directory", "api_directory",
+                "check_on", "answer_width", "menu_style", "layout", "show_progress")
+            if getattr(options, key) is not None}
+        for key, value in options.setting_overrides.items():
+            settings[key] = value
+        settings.cli_overrides = dict(options.setting_overrides)
 
         if options.diagnostics:
-            webquiz_util.webquiz_diagnostics()
+            diagnostic_rcfile = (
+                os.path.expanduser(options.rcfile)
+                if options.rcfile is not None else settings.user_rcfile)
+            try:
+                settings = WebQuizSettings(rcfile=options.rcfile, debugging=options.debugging)
+            except (Exception, SystemExit):
+                print(f"Could not load configuration {diagnostic_rcfile}; showing factory settings.")
+                settings = WebQuizSettings(load_personal=False, debugging=options.debugging)
+            for key, value in options.setting_overrides.items():
+                settings[key] = value
+            settings.cli_overrides = dict(options.setting_overrides)
+            if options.webquiz_url is not None:
+                if not options.webquiz_url.strip():
+                    parser.error("--webquiz-url must not be empty")
+                settings["webquiz_url"] = options.webquiz_url.strip()
+            if metadata_warning:
+                print(metadata_warning)
+            webquiz_util.webquiz_diagnostics(metadata, settings)
             sys.exit()
-        elif options.tex_install:
+
+        # Resolve defaults after loading an explicit rc-file. An actual CLI
+        # flag still takes precedence, including an explicitly empty value.
+        for option, setting in (("engine", "engine"), ("make4ht_options", "make4ht"),
+                                ("webquiz_layout", "webquiz_layout")):
+            if getattr(options, option) is None:
+                setattr(options, option, settings[setting])
+
+        if options.webquiz_url is not None:
+            if not options.webquiz_url.strip():
+                parser.error("--webquiz-url must not be empty")
+            settings["webquiz_url"] = options.webquiz_url.strip()
+
+        if options.tex_install:
             # install files from zip file into tex distribution and then exit
             settings.tex_install()
             sys.exit()
@@ -779,7 +1171,7 @@ if __name__ == '__main__':
             sys.exit()
 
         # list settings and exit
-        if options.settings != '':
+        if options.settings != "":
             settings.list_settings(options.settings)
             sys.exit()
 
@@ -788,120 +1180,119 @@ if __name__ == '__main__':
             settings.edit_settings()
             sys.exit()
 
-        # print short help and exit
-        if options.shorthelp:
-            parser.print_usage()
-            sys.exit()
-
-        # if no filename then exit
-        if options.quiz_file==[]:
-            parser.print_help()
-            sys.exit(1)
+        if metadata_warning:
+            webquiz_util.webquiz_error(options.debugging, metadata_warning)
 
         # import the local page formatter
-        mod_dir, mod_layout = os.path.split(options.webquiz_layout)
-        if mod_dir != '':
-            sys.path.insert(0, mod_dir)
-        options.write_web_page = __import__(mod_layout).write_web_page
+        try:
+            options.write_web_page = webquiz_util.load_formatter(options.webquiz_layout)
+        except Exception as error:
+            webquiz_util.webquiz_error(options.debugging,
+                                      f'cannot load quiz formatter {options.webquiz_layout!r}', error)
 
         # run() is a shorthand for executing system commands depending on the quietness
-        #       - we need to use shell=True because otherwise pst2pdf gives an error
         # options.talk() is a shorthand for letting the user know what is happening
         if options.quiet == 0:
             options.run = webquiz_util.run
             options.talk = lambda msg: print(msg)
         elif options.quiet == 1:
-            options.run  = webquiz_util.quiet_run
+            options.run = webquiz_util.quiet_run
             options.talk = lambda msg: print(msg)
         else:
-            options.run  = webquiz_util.silent_run
+            options.run = webquiz_util.silent_run
             options.talk = lambda msg: None
 
         # run through the list of quizzes and make them
         for quiz_file in options.quiz_file:
             if len(options.quiz_file) > 1 and options.quiet < 3:
-                print(f'Making web page for {quiz_file}')
+                print(f"Making web page for {quiz_file}")
 
-            quiz_name, ext = os.path.splitext(quiz_file)  # extract filename and extension
-            # quiz_file is assumed to be a tex file if no extension is given
-            if ext=='':
-                ext = '.tex'
-                quiz_file += ext
+            source = Path(quiz_file).expanduser().absolute()
+            with chdir(source.parent):
+                quiz_file = source.name
+                quiz_name, ext = os.path.splitext(
+                    quiz_file
+                )  # extract filename and extension
+                # quiz_file is assumed to be a tex file if no extension is given
+                if ext == "":
+                    ext = ".tex"
+                    quiz_file += ext
 
-            # windows likes adding a prefix of '.\\'to filename and this causes havoc with latex
-            if os.path.dirname(quiz_file)=='.':
-                quiz_file = os.path.basename(quiz_file)
+                # windows likes adding a prefix of '.\\'to filename and this causes havoc with latex
+                if os.path.dirname(quiz_file) == ".":
+                    quiz_file = os.path.basename(quiz_file)
 
-            if ext not in ['.tex', '.xml']:
-                    webquiz_util.webquiz_error(True, f'unrecognised file extension {ext}')
+                if ext not in [".tex", ".xml"]:
+                    webquiz_util.webquiz_error(
+                        True, f"unrecognised file extension {ext}"
+                    )
 
-            if not os.path.isfile(quiz_file):
-                webquiz_util.webquiz_error(True, f'WebQuiz error: cannot read file {quiz_file}')
-
-            # the quiz name and the quiz_file will be different if pst2pdf is used
-            quiz_name = quiz_file
-            quiz_name, _ = os.path.splitext(quiz_name)  # extract filename and extension
-
-            if options.quiet < 2:
-                print(f'WebQuiz generating web page for {quiz_file}')
-
-            options.pst2pdf = False
-            if ext==".tex":
-                # If the pst2pdf option is used then we need to preprocess
-                # the latex file BEFORE passing it to MakeWebQuiz. Set
-                # options.pst2pdf = True if pst2pdf is given as an option to
-                # the webquiz documentclass
-                with codecs.open(quiz_file, 'r', encoding='utf8', errors='replace') as q_file:
-                    doc = q_file.read()
+                if not os.path.isfile(quiz_file):
+                    webquiz_util.webquiz_error(
+                        True, f"WebQuiz error: cannot read file {quiz_file}"
+                    )
 
                 try:
-                    brac = doc.index(r'\documentclass[') + 15  # start of class options
-                    if 'pst2pdf' in [ opt.strip() for opt in doc[brac:brac+doc[brac:].index(']')].split(',') ]:
-                        preprocess_with_pst2pdf(options, quiz_file[:-4])
-                        options.pst2pdf = True
-                        # now run webquiz on the modified tex file
-                        quiz_file = quiz_file[:-4] + '-pdf-fixed.tex'
+                    webquiz_makequiz.validate_quiz_filename(quiz_file)
+                except ValueError as error:
+                    webquiz_util.webquiz_error(options.debugging, str(error))
 
-                except ValueError:
-                    pass
+                # the quiz name and the quiz_file will be different if pst2pdf is used
+                quiz_name = quiz_file
+                quiz_name, _ = os.path.splitext(
+                    quiz_name
+                )  # extract filename and extension
 
-            # the file exists and is readable so make the quiz
-            webquiz_makequiz.MakeWebQuiz(quiz_name, quiz_file, options, settings, metadata)
+                if options.quiet < 2:
+                    print(f"WebQuiz generating web page for {quiz_file}")
 
-            # move the css file into the directory for the quiz
-            css_file = os.path.join(quiz_name, quiz_name + '.css')
-            if os.path.isfile(quiz_name + '.css'):
-                if os.path.isfile(css_file):
-                    os.remove(css_file)
-                shutil.move(quiz_name + '.css', css_file)
+                with preserve_tex_intermediates(quiz_name, enabled=ext == ".tex") as previous_files:
+                    options.pst2pdf = False
+                    if ext == ".tex":
+                        options.pst2pdf = preamble_uses_pst2pdf(options, quiz_file)
+                        if options.pst2pdf:
+                            preprocess_with_pst2pdf(options, quiz_file[:-4])
+                            quiz_file = quiz_file[:-4] + "-pdf-fixed.tex"
 
-            # now clean up unless debugging
-            if not options.debugging:
-                for ext in ['4ct', '4tc', 'dvi', 'idv', 'lg', 'log',
-                    'ps', 'pdf', 'tmp', 'xml', 'xref'
-                ]:
-                    if os.path.isfile(quiz_name + '.' + ext):
-                        os.remove(quiz_name + '.' + ext)
+                    # the file exists and is readable so make the quiz
+                    webquiz_makequiz.MakeWebQuiz(
+                        quiz_name, quiz_file, options, settings, metadata
+                    )
 
-                # files created when using pst2pdf
-                if options.pst2pdf:
-                    for file in glob.glob(quiz_name + '-pdf.*'):
-                        os.remove(file)
-                    for file in glob.glob(quiz_name + '-pdf-fixed.*'):
-                        os.remove(file)
-                    for extention in ['.preamble', '.plog', '-tmp.tex',
-                            '-pst.tex', '-fig.tex'
-                    ]:
-                        if os.path.isfile(quiz_name + extention):
-                            os.remove(quiz_name + extention)
-                    if os.path.isdir(os.path.join(quiz_name, quiz_name)):
-                        shutil.rmtree(os.path.join(quiz_name, quiz_name))
+                    # now clean up unless debugging
+                    if not options.debugging and source.suffix != ".xml":
+                        for ext in TEX_CLEANUP_SUFFIXES:
+                            path = Path(quiz_name + "." + ext)
+                            if path.is_file() and path not in previous_files:
+                                path.unlink()
+
+                        # files created when using pst2pdf
+                        if options.pst2pdf:
+                            for file in glob.glob(glob.escape(quiz_name) + "-pdf.*"):
+                                if Path(file) not in previous_files:
+                                    os.remove(file)
+                            for file in glob.glob(glob.escape(quiz_name) + "-pdf-fixed.*"):
+                                if Path(file) not in previous_files:
+                                    os.remove(file)
+                            for extention in [
+                                ".preamble",
+                                ".plog",
+                                "-tmp.tex",
+                                "-pst.tex",
+                                "-fig.tex",
+                            ]:
+                                if (os.path.isfile(quiz_name + extention)
+                                    and Path(quiz_name + extention) not in previous_files):
+                                    os.remove(quiz_name + extention)
+                            if (os.path.isdir(os.path.join(quiz_name, quiz_name))
+                                and Path(quiz_name, quiz_name) not in previous_files):
+                                shutil.rmtree(os.path.join(quiz_name, quiz_name))
 
     except Exception as err:
-
         # there is a small chance that there is an error before the
         # settings.debugging flag has been set
-        webquiz_util.webquiz_error(settings.debugging if 'settings' in globals() else True,
-           f'unknown problem.\n\nIf you think this is a bug please report it by creating an issue at\n    {metadata.repository}\n',
-           err
+        webquiz_util.webquiz_error(
+            settings.debugging if "settings" in globals() else True,
+            f"unknown problem.\n\nIf you think this is a bug please report it by creating an issue at\n    {metadata.repository}\n",
+            err,
         )

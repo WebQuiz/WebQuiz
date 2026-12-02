@@ -1,0 +1,239 @@
+"""Markdown generation, build ordering and preservation of reviewed assets."""
+from contextlib import redirect_stderr, redirect_stdout
+import io
+import os
+from pathlib import Path
+import shutil
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from tools import webquiz_build as docs
+
+
+class DocumentationTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(prefix='webquiz-docs-test-')
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        self.write('latex/webquiz.ini', 'version = 1.2.3-r1\nrepository = github.com/webquiz/release\n'
+                   'copyright = 2004-2025 Example Author\n')
+        self.write('pyproject.toml', '[project]\nrequires-python = ">=3.12"\n')
+        self.write('README.md', docs.BADGES_BEGIN + '\n' + docs.BADGES_END + '\n\nCustom maintainer prose.\n')
+        self.write('doc/README-top.md', '# WebQuiz\n\n## Usage\n')
+        self.write('doc/README-bottom.md', 'Python @PYTHON@. Copyright @COPYRIGHT@.\n')
+        for name in ('english', 'french'):
+            self.write('latex/webquiz-' + name + '.lang', 'language fixture\n')
+        for name in ('blue', 'default'):
+            self.write('css/webquiz-' + name + '.scss', 'theme fixture\n')
+        self.write('webquiz/webquiz.py', '''import sys
+from types import SimpleNamespace
+metadata = SimpleNamespace(version='1.2.3-r1')
+class WebQuizSettings:
+    settings = {'language': {'default': 'english'}, 'marking_api': {'default': ''}, 'version': {}}
+    def __init__(self):
+        raise AssertionError('Documentation must not load personal settings')
+if __name__ == '__main__':
+    print('usage: webquiz.py [SETTINGS]')
+''')
+
+    def write(self, name, text):
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding='utf-8')
+        return path
+
+    def test_generated_markdown_and_man_page_use_defaults_and_real_metadata(self):
+        self.assertTrue(shutil.which('pandoc'), 'Documentation generation tests require Pandoc')
+        docs.generate_sources(self.root)
+        readme = (self.root / 'doc/README.md').read_text()
+        self.assertIn('version-1.2.3--r1-success', readme)
+        self.assertIn('Python-3.12%2B-important', readme)
+        self.assertIn('```text\nusage: webquiz [SETTINGS]\n```', readme)
+        self.assertIn('Python 3.12+.', readme)
+        settings = (self.root / 'doc/webquiz.settings').read_text()
+        self.assertIn('marking-api = \n', settings)
+        self.assertIn('1.2.3-r1', settings)
+        self.assertIn('Custom maintainer prose.', (self.root / 'README.md').read_text())
+        man = (self.root / 'doc/webquiz.1').read_text()
+        self.assertIn('.TH "WEBQUIZ" "1"', man)
+        self.assertNotIn('img.shields.io', man)
+        self.assertFalse(list(self.root.rglob('*.rst')))
+        before = {str(path.relative_to(self.root)): path.read_bytes() for path in self.root.rglob('*') if path.is_file()}
+        times = {str(path.relative_to(self.root)): path.stat().st_mtime_ns for path in self.root.rglob('*') if path.is_file()}
+        docs.generate_sources(self.root)
+        self.assertEqual(times, {str(path.relative_to(self.root)): path.stat().st_mtime_ns for path in self.root.rglob('*') if path.is_file()})
+        self.assertEqual(before, {str(path.relative_to(self.root)): path.read_bytes()
+                                  for path in self.root.rglob('*') if path.is_file()})
+
+    def test_generated_notices_are_preserved_without_entering_help_listings(self):
+        docs.generate_sources(self.root)
+        for suffix in ('usage', 'settings'):
+            source = (self.root / ('doc/webquiz.' + suffix)).read_text()
+            self.assertTrue(source.startswith('# ' + '-' * 78))
+            self.assertIn('This file is part of the WebQuiz system.', source)
+            self.assertIn('GNU General Public License', source)
+            self.assertIn('# WebQuizBodyStart\n', source)
+            self.assertIn('\n# WebQuizBodyEnd\n', source)
+            self.assertNotIn('GNU General Public License', docs.snippet_body(source))
+        for suffix in ('languages', 'themes'):
+            self.assertIn('%     This file is part of the WebQuiz system.',
+                          (self.root / ('doc/webquiz.' + suffix)).read_text())
+        man = (self.root / 'doc/webquiz.1').read_text()
+        self.assertIn('.\\"     Copyright (C) Andrew Mathas', man)
+        self.assertNotIn('# WebQuizBodyStart', (self.root / 'doc/README.md').read_text())
+        self.assertNotIn('GNU General Public License', (self.root / 'doc/README.md').read_text())
+
+    def test_readme_license_notice_precedes_badges_without_entering_usage_or_man_body(self):
+        notice = ('<!--\nWebQuiz unique overview notice.\n'
+                  'Copyright (C) Example Author. GNU General Public License.\n'
+                  'This file is part of the WebQuiz system.\n-->')
+        self.write('doc/README-top.md', notice + '\n\n# WebQuiz\n\n## Usage\n')
+        self.write('doc/README-bottom.md', '<!-- WebQuiz unique bottom notice. GNU General Public License -->\n\nInstallation body.\n')
+        docs.generate_sources(self.root)
+        readme = (self.root / 'doc/README.md').read_text()
+        self.assertTrue(readme.startswith(notice + '\n\n' + docs.BADGES_BEGIN))
+        self.assertEqual(readme.count('unique overview notice'), 1)
+        self.assertNotIn('unique bottom notice', readme)
+        self.assertIn('Installation body.', readme)
+        self.assertEqual(readme.count('This file is part of the WebQuiz system.'), 1)
+        usage = readme.split('```text\n', 1)[1].split('```', 1)[0]
+        self.assertEqual(usage, 'usage: webquiz [SETTINGS]\n')
+        self.assertNotIn('Copyright', usage)
+        self.assertNotIn('GNU General Public License', usage)
+        self.assertNotIn('WebQuizBodyStart', usage)
+        man = (self.root / 'doc/webquiz.1').read_text()
+        self.assertNotIn('unique overview notice', man)
+        self.assertIn('.\\"     Copyright (C) Andrew Mathas', man)
+
+    def test_generated_snippet_ranges_reject_broken_markers_and_accept_old_snippets(self):
+        self.assertEqual(docs.snippet_body('usage: old help\n'), 'usage: old help')
+        self.assertEqual(docs.snippet_body(docs.source_snippet('usage', 'Help', 'actual help\n')),
+                         'actual help')
+        for source in ('# WebQuizBodyStart\nmissing end',
+                       '# WebQuizBodyEnd\n# WebQuizBodyStart',
+                       '# WebQuizBodyStart\n# WebQuizBodyStart\n# WebQuizBodyEnd'):
+            with self.subTest(source=source), self.assertRaises(ValueError):
+                docs.snippet_body(source)
+
+    def test_failed_pandoc_keeps_existing_readme_and_man_page(self):
+        readme = self.write('doc/README.md', 'previous README')
+        man = self.write('doc/webquiz.1', 'previous man page')
+        self.write('doc/webquiz.usage', 'usage')
+        with patch.object(docs, 'run', side_effect=RuntimeError('Pandoc failed')):
+            with self.assertRaisesRegex(RuntimeError, 'Pandoc failed'):
+                docs.generate_readme(self.root)
+        self.assertEqual(readme.read_text(), 'previous README')
+        self.assertEqual(man.read_text(), 'previous man page')
+
+    def test_failed_images_stop_manual_build_without_replacing_references(self):
+        good = self.write('doc/examples/quiz-good.png', 'reviewed reference')
+        with patch.object(docs, 'generate_sources'), patch.object(docs, 'build_themes'), \
+             patch.object(docs, 'build_images', return_value=1), patch.object(docs, 'build_pdf') as pdf:
+            self.assertEqual(docs.main(['--all'], root=self.root), 1)
+        pdf.assert_not_called()
+        self.assertEqual(good.read_text(), 'reviewed reference')
+
+    def test_fast_flag_works_in_any_position_and_aliases_build_images_once(self):
+        for args in (['--all', '--fast', '--images', '--pdf'], ['--fast', '--all', '--images', '--pdf']):
+            with patch.object(docs, 'generate_sources'), patch.object(docs, 'build_themes'), \
+                 patch.object(docs, 'build_images', return_value=0) as images, \
+                 patch.object(docs, 'build_pdf') as pdf, redirect_stdout(io.StringIO()):
+                self.assertEqual(docs.main(args, root=self.root), 0)
+            images.assert_called_once_with(self.root, ['--diff'])
+            pdf.assert_called_once_with(self.root)
+
+    def test_pdf_build_announces_work_and_uses_pdflatex_for_both_manuals(self):
+        for online in (False, True):
+            name = 'webquiz-online-manual' if online else 'webquiz'
+            with self.subTest(online=online), redirect_stdout(io.StringIO()) as output:
+                def run(command, *args):
+                    self.assertIn(f'Building {name}.pdf', output.getvalue())
+                    self.assertIn('several passes', output.getvalue())
+                    self.assertIn('-pdf', command)
+                    self.assertNotIn('-pdfps', command)
+                    self.assertEqual(Path(command[-1]).name, name + '.tex')
+                    build = Path(args[-1])
+                    self.assertNotEqual(build, self.root / 'doc')
+                    for suffix in ('.pdf', '.log', '.fls'):
+                        (build / (name + suffix)).write_text('compiled output')
+                with patch.object(docs, 'run', side_effect=run):
+                    docs.build_pdf(self.root, online=online)
+
+    def test_online_pdf_failure_preserves_previous_pdf_and_html_auxiliary_files(self):
+        pdf = self.write('doc/webquiz-online-manual.pdf', 'previous PDF')
+        log = self.write('doc/webquiz-online-manual.log', 'previous log')
+        aux = self.write('doc/webquiz-online-manual.aux', 'TeX4ht references')
+        with patch.object(docs, 'run', side_effect=RuntimeError('compiler failed')), redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(RuntimeError, 'compiler failed'):
+                docs.build_pdf(self.root, online=True)
+        self.assertEqual(pdf.read_text(), 'previous PDF')
+        self.assertEqual(log.read_text(), 'previous log')
+        self.assertEqual(aux.read_text(), 'TeX4ht references')
+        self.assertFalse(list((self.root / 'doc').glob('.online-pdf-*')))
+
+    def test_main_pdf_failure_preserves_previous_pdf_log_and_auxiliaries(self):
+        old = {suffix: self.write('doc/webquiz' + suffix, 'previous ' + suffix)
+               for suffix in ('.pdf', '.log', '.fls', '.aux')}
+        def fail(command, root, directory):
+            self.assertNotEqual(Path(directory), self.root / 'doc')
+            (Path(directory) / 'webquiz.pdf').write_text('incomplete replacement')
+            raise RuntimeError('compiler failed after page one')
+        with patch.object(docs, 'run', side_effect=fail), redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(RuntimeError, 'after page one'):
+                docs.build_pdf(self.root)
+        for suffix, path in old.items():
+            self.assertEqual(path.read_text(), 'previous ' + suffix)
+        self.assertFalse(list((self.root / 'doc').glob('.webquiz-pdf-*')))
+
+    def test_expected_sources_detect_changes_without_modifying_existing_outputs(self):
+        docs.generate_sources(self.root)
+        before = {path: path.read_bytes() for path in self.root.rglob('*') if path.is_file()}
+        expected = docs.expected_sources(self.root)
+        self.assertEqual(set(expected), {'webquiz.languages', 'webquiz.themes', 'webquiz.usage',
+                                        'webquiz.settings', 'README.md', 'webquiz.1'})
+        for name, text in expected.items():
+            self.assertEqual((self.root / 'doc' / name).read_text(), text)
+        self.assertEqual(before, {path: path.read_bytes() for path in self.root.rglob('*') if path.is_file()})
+
+    def test_generated_help_is_independent_of_the_maintainers_terminal_width(self):
+        self.write('webquiz/webquiz.py', '''import argparse
+parser = argparse.ArgumentParser(description='A longer description that must wrap consistently '
+    'in the generated documentation regardless of the maintainer terminal size.')
+parser.add_argument('--long-option', help='An explanatory help message which is sufficiently '
+    'long to wrap differently on a narrow terminal and a wide terminal.')
+parser.parse_args()
+''')
+        with patch.dict(os.environ, {'COLUMNS': '40'}):
+            narrow = docs.expected_usage(self.root)
+        with patch.dict(os.environ, {'COLUMNS': '120'}):
+            wide = docs.expected_usage(self.root)
+        self.assertEqual(narrow, wide)
+
+    def test_image_audit_excludes_references_and_expands_themes(self):
+        self.write('doc/webquiz.tex', r'\ScreenShot{Quiz}{quiz}\ShowcaseThemes')
+        for name in ('quiz', 'quiz-good', 'quiz-diff', 'theme-blue', 'theme-default'):
+            self.write('doc/examples/' + name + '.png', 'image fixture')
+        with redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(docs.check_examples(self.root), 0)
+        self.assertIn('Missing images: none', output.getvalue())
+        (self.root / 'doc/examples/quiz.png').unlink()
+        with redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(docs.check_examples(self.root), 1)
+        self.assertIn('Missing images: quiz', output.getvalue())
+
+
+class SassCompilerTests(unittest.TestCase):
+    def test_ruby_sass_is_skipped_and_platform_executable_resolution_is_used(self):
+        with patch.object(docs.os, 'get_exec_path', return_value=['ruby-bin', 'dart-bin']), \
+             patch.object(docs.shutil, 'which', side_effect=lambda name, path: path+'/sass' if path in ('ruby-bin','dart-bin') else None), \
+             patch.object(docs.subprocess, 'run', side_effect=[
+                 docs.subprocess.CompletedProcess([],0,'Ruby Sass 3.7',''),
+                 docs.subprocess.CompletedProcess([],0,'1.89.2 compiled with dart2js','')]) as run:
+            self.assertEqual(docs.sass_executable(),'dart-bin/sass')
+        self.assertEqual(run.call_count,2)
+        self.assertTrue(all(call.kwargs['timeout']==5 for call in run.call_args_list))
+
+
+if __name__ == '__main__':
+    unittest.main()

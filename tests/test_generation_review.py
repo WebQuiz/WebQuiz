@@ -1,0 +1,98 @@
+"""Regression cases for CLI precedence and generated quiz files."""
+from contextlib import chdir, redirect_stdout
+from html import unescape
+import io
+import runpy
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'webquiz'))
+import webquiz_makequiz
+import webquiz_record
+import webquiz_util
+from test_review import settings
+
+XML = '''<webquiz><title>Review</title><question><text>One plus one?</text>
+<answer comparison="integer" prompt="true"><text>2</text></answer></question></webquiz>'''
+
+
+class GenerationReviewTests(unittest.TestCase):
+    def test_explicit_rcfile_supplies_defaults_but_cli_flags_win(self):
+        with tempfile.TemporaryDirectory() as temporary, chdir(temporary):
+            Path('quiz.xml').write_text(XML)
+            Path('settings').write_text('engine = lua\nmake4ht = --mode draft\nwebquiz-layout = review_layout\n')
+            custom_layout = SimpleNamespace(write_web_page=lambda quiz: '')
+            for flags, expected in [([], ('lua', '--mode draft', custom_layout.write_web_page)),
+                                    (['--latex', '--make4ht=--mode default', '--webquiz-layout=webquiz_layout'],
+                                     ('latex', '--mode default', __import__('webquiz_layout').write_web_page))]:
+                with patch.object(webquiz_makequiz, 'MakeWebQuiz') as make, \
+                     patch.dict(sys.modules, {'review_layout': custom_layout}), \
+                     patch.object(sys, 'argv', ['webquiz', '--rcfile', 'settings', '--debugging', *flags, 'quiz.xml']), \
+                     redirect_stdout(io.StringIO()):
+                    runpy.run_path(str(ROOT / 'webquiz/webquiz.py'), run_name='__main__')
+                options = make.call_args.args[2]
+                self.assertEqual((options.engine, options.make4ht_options, options.write_web_page), expected)
+
+    def test_xml_conversion_preserves_source_and_unrelated_sidecars(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            source = directory / 'quiz.xml'
+            source.write_text(XML)
+            (directory / 'quiz.pdf').write_bytes(b'author PDF')
+            (directory / 'quiz.log').write_text('unrelated log')
+            result = subprocess.run([sys.executable, str(ROOT / 'webquiz/webquiz.py'), '-qq', str(source)],
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertTrue((directory / 'quiz.html').exists())
+            self.assertTrue(source.exists(), 'The explicitly supplied XML is input, not disposable output')
+            self.assertEqual(source.read_text(), XML)
+            self.assertEqual((directory / 'quiz.pdf').read_bytes(), b'author PDF')
+            self.assertEqual((directory / 'quiz.log').read_text(), 'unrelated log')
+
+    def test_recorder_rejects_changed_question_count_without_modifying_csv(self):
+        first = {'quiz': 'quiz', 'columns': ['Student', 'Q1', 'Total'], 'values': ['Alice', 1, 1]}
+        changed = {'quiz': 'quiz', 'columns': ['Student', 'Q1', 'Q2', 'Total'], 'values': ['Bob', 1, 0, 1]}
+        with tempfile.TemporaryDirectory() as temporary:
+            webquiz_record.record_results(first, temporary)
+            path = Path(temporary) / 'quiz.csv'
+            original = path.read_bytes()
+            with self.assertRaisesRegex(ValueError, 'columns|header'):
+                webquiz_record.record_results(changed, temporary)
+            self.assertEqual(path.read_bytes(), original)
+
+    def test_mathjax_configuration_preserves_queries_and_fragments(self):
+        maker = webquiz_makequiz.MakeWebQuiz.__new__(webquiz_makequiz.MakeWebQuiz)
+        maker.quiz_name = 'quiz'
+        maker.quiz = SimpleNamespace(department='', institution='', theme='default', mathjs=False)
+        maker.metadata = webquiz_util.MetaData(ROOT / 'latex/webquiz.ini')
+        maker.settings = settings()
+        maker.webquiz_url = '/assets'
+        for url, expected in [
+            ('https://example.org/MathJax.js', 'https://example.org/MathJax.js?config=MML_CHTML'),
+            ('https://example.org/MathJax.js?v=2#fragment', 'https://example.org/MathJax.js?v=2&config=MML_CHTML#fragment'),
+            ('https://example.org/MathJax.js?config=custom&v=2', 'https://example.org/MathJax.js?config=custom&v=2'),
+        ]:
+            maker.header = ''
+            maker.settings['mathjax'] = url
+            maker.add_meta_data()
+            self.assertIn('src="' + expected + '"', unescape(maker.header))
+
+    def test_bad_custom_layout_does_not_truncate_existing_page(self):
+        with tempfile.TemporaryDirectory() as temporary, chdir(temporary):
+            Path('quiz.xml').write_text(XML)
+            Path('quiz.html').write_text('previous usable page')
+            options = SimpleNamespace(write_web_page=lambda quiz: (_ for _ in ()).throw(ValueError('bad layout')))
+            with self.assertRaisesRegex(ValueError, 'bad layout'):
+                webquiz_makequiz.MakeWebQuiz('quiz', 'quiz.xml', options, settings(),
+                                            webquiz_util.MetaData(ROOT / 'latex/webquiz.ini'))
+            self.assertEqual(Path('quiz.html').read_text(), 'previous usable page')
+
+
+if __name__ == '__main__':
+    unittest.main()

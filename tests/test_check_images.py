@@ -1,0 +1,971 @@
+"""Regression checks for manual screenshots; no browser or TeX installation needed."""
+import base64
+from contextlib import redirect_stdout, redirect_stderr
+from concurrent.futures import ProcessPoolExecutor
+import importlib.util
+import io
+import json
+import math
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+from specifications import encode_specifications
+
+import numpy
+from PIL import Image
+
+ROOT = Path(__file__).resolve().parents[1]
+SPEC = importlib.util.spec_from_file_location('check_images', ROOT / 'doc/examples/check_images.py')
+check_images = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(check_images)
+
+
+class FakeDriver:
+    def __init__(self):
+        self.events = []
+        self.quit = Mock()
+
+    def set_script_timeout(self, value): self.events.append(('script-timeout', value))
+    def set_page_load_timeout(self, value): self.events.append(('page-timeout', value))
+    def set_window_size(self, *value): self.events.append(('window', value))
+    def get(self, url): self.events.append(('url', url))
+
+    def execute_script(self, script):
+        self.events.append(('js', script))
+        return True
+
+    def execute_async_script(self, script):
+        self.events.append(('render', script))
+        return None
+
+    def execute_cdp_cmd(self, name, args):
+        self.events.append((name, args))
+        if name == 'Page.addScriptToEvaluateOnNewDocument': return {'identifier': 'reset'}
+        if name == 'Page.getLayoutMetrics': return {'cssContentSize': {'width': 700, 'height': 2400}}
+        if name == 'Page.captureScreenshot':
+            buffer = io.BytesIO()
+            Image.new('RGB', (700, 2400), 'blue').save(buffer, format='PNG')
+            return {'data': base64.b64encode(buffer.getvalue()).decode('ascii')}
+        return {}
+
+
+def parallel_capture_fixture(directory, name):
+    """Hold both real worker captures open together to expose transient inputs."""
+    directory = Path(directory)
+    if name == 'answer-number':
+        deadline = time.monotonic() + 10
+        while not (directory / '.render-ready-answer').is_file():
+            if time.monotonic() >= deadline:
+                raise RuntimeError('first capture did not reach its open temporary PNG')
+            time.sleep(0.01)
+    options = check_images.make_parser().parse_args(['--fast', '--update'])
+    options.examples_dir = directory
+    page = check_images.Convert(name, delay=0)
+    driver = FakeDriver()
+    original_command = driver.execute_cdp_cmd
+    def capture_command(command, arguments):
+        if command == 'Page.captureScreenshot':
+            (directory / ('.render-ready-' + name)).touch()
+            deadline = time.monotonic() + 10
+            while len(list(directory.glob('.render-ready-*'))) < 2:
+                if time.monotonic() >= deadline:
+                    raise RuntimeError('parallel capture fixture did not synchronise')
+                time.sleep(0.01)
+        return original_command(command, arguments)
+    driver.execute_cdp_cmd = capture_command
+    with patch.object(check_images, 'create_driver', return_value=driver):
+        return check_images.run_group([page], options)
+
+
+class CheckImagesTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        previous = Path.cwd()
+        os.chdir(self.directory.name)
+        self.addCleanup(os.chdir, previous)
+        Path('quiz.tex').write_text('source')
+        self.options = check_images.make_parser().parse_args([])
+        self.options.quiet = True
+        self.options.examples_dir = Path.cwd()
+
+    def image(self, path, colour='white', size=(100, 100)):
+        Image.new('RGB', size, colour).save(path)
+        return Path(path)
+
+    def render(self, output, options, driver):
+        self.image(output, 'blue')
+
+    def test_dimensions_and_colour_are_compared_without_resizing(self):
+        a = self.image('a.png', (255, 0, 0))
+        b = self.image('b.png', (0, 130, 0))  # approximately the same grey luminance
+        self.assertEqual(check_images.image_difference(a, b), 100)
+        self.image(b, (255, 0, 0), (50, 50))
+        self.assertTrue(math.isinf(check_images.image_difference(a, b)))
+
+    def test_comparison_tolerance_and_percentage_match_atableau(self):
+        a = self.image('a.png', (100, 100, 100))
+        b = self.image('b.png', (108, 100, 100))
+        self.assertEqual(check_images.image_difference(a, b), 0)
+        with Image.open(a) as image:
+            for x in range(6): image.putpixel((x, 0), (109, 100, 100))
+            image.save(b)
+        self.assertAlmostEqual(check_images.image_difference(a, b), 0.06)
+
+    def test_recovered_good_images_are_readable_and_self_compare(self):
+        images = sorted((ROOT / 'doc/examples').glob('*-good.png'))
+        self.assertTrue(images)
+        for image in images:
+            with self.subTest(image=image.name):
+                self.assertEqual(check_images.image_difference(image, image), 0)
+
+    @unittest.skipUnless(shutil.which('magick'), 'ImageMagick is needed for diff integration')
+    def test_real_imagemagick_diff_handles_changed_dimensions_and_marks_red(self):
+        a = self.image('new image.png', 'white', (80, 60))
+        b = self.image('good image.png', 'white', (120, 100))
+        with Image.open(a) as image:
+            image.paste('black', (10, 10, 60, 50)); image.save(a)
+        with Image.open(b) as image:
+            image.paste('black', (10, 10, 30, 50)); image.save(b)
+        output = Path('three panel diff.png')
+        check_images.make_image_diff(a, b, output)
+        with Image.open(output) as image:
+            self.assertGreater(image.width, 3 * 120)
+            pixels = numpy.asarray(image.convert('RGB'))
+            self.assertTrue(numpy.any((pixels[:, :, 0] > 200) &
+                                      (pixels[:, :, 1] < 50) & (pixels[:, :, 2] < 50)))
+
+    def test_build_failure_retains_previous_image_and_never_starts_browser(self):
+        original = self.image('quiz.png').read_bytes()
+        self.options.force = True
+        driver = Mock()
+        with patch.object(check_images, 'run_command', side_effect=subprocess.CalledProcessError(1, ['webquiz'])):
+            with self.assertRaises(subprocess.CalledProcessError):
+                check_images.Convert('quiz').write_image(self.options, driver)
+        driver.assert_not_called()
+        self.assertEqual(Path('quiz.png').read_bytes(), original)
+
+    def test_capture_failure_retains_previous_image_and_cleans_temporary_files(self):
+        original = self.image('quiz.png').read_bytes()
+        self.options.force = self.options.fast = True
+        with patch.object(check_images.Convert, 'selenium', side_effect=RuntimeError('capture failed')):
+            with self.assertRaisesRegex(RuntimeError, 'capture failed'):
+                check_images.Convert('quiz').write_image(self.options, Mock())
+        self.assertEqual(Path('quiz.png').read_bytes(), original)
+        self.assertEqual(list(Path().glob('.quiz-*.png')), [])
+
+    def test_postprocessing_failure_also_retains_previous_image(self):
+        original = self.image('quiz.png').read_bytes()
+        self.options.force = self.options.fast = True
+        with patch.object(check_images.Convert, 'selenium', self.render), \
+             patch.object(check_images, 'run_command', side_effect=subprocess.CalledProcessError(1, ['magick'])):
+            with self.assertRaises(subprocess.CalledProcessError):
+                check_images.Convert('quiz').write_image(self.options, Mock())
+        self.assertEqual(Path('quiz.png').read_bytes(), original)
+
+    def test_capture_waits_without_custom_js_and_captures_full_height(self):
+        driver = FakeDriver()
+        page = check_images.Convert('quiz', delay=3000)
+        with patch.object(check_images.time, 'sleep') as sleep:
+            page.selenium(Path('full.png'), self.options, driver)
+        sleep.assert_called_once_with(3)
+        self.assertEqual(sum(event[0] == 'render' for event in driver.events), 2)
+        self.assertTrue(all('document.fonts.load(' in event[1] for event in driver.events if event[0] == 'render'))
+        capture = next(args for name, args in driver.events if name == 'Page.captureScreenshot')
+        self.assertTrue(capture['captureBeyondViewport'])
+        self.assertEqual(capture['clip']['height'], 2400)
+        with Image.open('full.png') as image: self.assertEqual(image.height, 2400)
+        self.assertEqual(driver.events[-1], ('Page.removeScriptToEvaluateOnNewDocument', {'identifier': 'reset'}))
+
+    def test_quiz_wait_uses_durable_status_and_starts_before_filling_answers(self):
+        driver = FakeDriver()
+        page = check_images.Convert('quiz', Question='1:answer', delay=0)
+        page.selenium(Path('full.png'), self.options, driver)
+        scripts = [event[1] for event in driver.events if event[0] == 'js']
+        self.assertIn('dataset.webquizStatus', scripts[0])
+        self.assertIn("state === 'webquiz_failed'", scripts[0])
+        start = next(i for i, script in enumerate(scripts) if "startQuiz(" in script)
+        answer = next(i for i, script in enumerate(scripts) if 'checkAnswer(1)' in script)
+        self.assertLess(start, answer)
+        driver = FakeDriver()
+        check_images.Convert('quiz', start=False, delay=0).selenium(Path('start.png'), self.options, driver)
+        self.assertFalse(any(event[0] == 'js' and 'startQuiz(' in event[1] for event in driver.events))
+        timed = next(page for page in check_images.pages if page.page == 'timed')
+        self.assertFalse(timed.start)
+        start = next(page for page in check_images.pages if page.page == 'start-page')
+        self.assertFalse(start.start)
+
+    def test_capture_waits_for_authored_index_before_opening_menu(self):
+        Path('quizindex.js').write_text('WQ.quizIndex = [["Quiz", "quiz.html"]];')
+        driver = FakeDriver()
+        page = check_images.Convert('quiz', js='toggleQuizIndexMenu();', delay=0)
+        page.selenium(Path('index.png'), self.options, driver)
+        scripts = [event[1] for event in driver.events if event[0] == 'js']
+        wait = next(i for i, script in enumerate(scripts) if "getElementById('webquiz-quizindex')" in script)
+        opened = next(i for i, script in enumerate(scripts) if script == 'toggleQuizIndexMenu();')
+        self.assertLess(wait, opened)
+        self.assertIn("index?.dataset.webquizLoad === 'failed'", scripts[wait])
+        self.assertIn('Quiz index failed to load:', scripts[wait])
+
+    def test_capture_without_authored_index_does_not_wait_for_one(self):
+        driver = FakeDriver()
+        check_images.Convert('quiz', delay=0).selenium(Path('no-index.png'), self.options, driver)
+        self.assertFalse(any(event[0] == 'js' and 'webquiz-quizindex' in event[1]
+                             for event in driver.events))
+
+    def test_timeout_reports_the_stage_and_page_diagnostics(self):
+        driver = FakeDriver()
+        driver.execute_script = Mock(side_effect=[False, '{"runtime":"undefined","url":"http://localhost/quiz.html"}'])
+        with patch.object(check_images.time, 'monotonic', side_effect=[0, 2]):
+            with self.assertRaisesRegex(TimeoutError, 'quiz initialisation.*runtime.*undefined'):
+                check_images.wait_for(driver, 'return ready;', 1, 'quiz initialisation')
+
+    def test_manual_capture_uses_desktop_layout_above_mobile_breakpoint(self):
+        css = (ROOT / 'css/webquiz.scss').read_text()
+        breakpoints = [int(width) for width in re.findall(r'@media\s*\(max-width:\s*(\d+)px\)', css)]
+        self.assertTrue(breakpoints)
+        self.assertGreater(check_images.Convert('quiz').width, max(breakpoints),
+                           'Manual screenshots should retain the sidebar and copyright label')
+
+    def test_check_only_never_builds_or_starts_a_browser_or_removes_diffs(self):
+        self.image('quiz.png', 'blue')
+        self.image('quiz-good.png', 'blue')
+        diff = self.image('quiz-diff.png', 'red').read_bytes()
+        page = check_images.Convert('quiz')
+        page.record_capture(self.options, page.capture_fingerprint(self.options))
+        before = {p: p.read_bytes() for p in Path().rglob('*') if p.is_file()}
+        self.options.check_only = True
+        with patch.object(check_images, 'run_command') as command, \
+             patch.object(check_images.Convert, 'modified', side_effect=AssertionError('do not rebuild')):
+            driver = Mock()
+            self.assertTrue(check_images.Convert('quiz').write_image(self.options, driver))
+        command.assert_not_called()
+        driver.assert_not_called()
+        self.assertEqual(Path('quiz-diff.png').read_bytes(), diff)
+        self.assertEqual({p: p.read_bytes() for p in Path().rglob('*') if p.is_file()}, before)
+        Path('quiz.png').unlink()
+        page = check_images.Convert('quiz')
+        self.assertFalse(page.write_image(self.options, driver))
+        self.assertIn('missing image', page.issue)
+        driver.assert_not_called()
+
+    def test_matching_images_without_render_provenance_are_not_release_evidence(self):
+        self.image('quiz.png', 'blue')
+        self.image('quiz-good.png', 'blue')
+        self.options.check_only = True
+        page = check_images.Convert('quiz')
+        with patch.object(check_images, 'run_command') as command:
+            driver = Mock()
+            self.assertFalse(page.write_image(self.options, driver))
+        self.assertIn('unverified cached image', page.issue)
+        self.assertIn('./check_release --images', page.issue)
+        command.assert_not_called()
+        driver.assert_not_called()
+        self.assertFalse(page.cache_path(self.options).exists())
+
+    def test_freshness_follows_source_content_even_when_mtime_is_restored(self):
+        self.image('quiz.png', 'blue')
+        self.image('quiz-good.png', 'blue')
+        page = check_images.Convert('quiz')
+        page.record_capture(self.options, page.capture_fingerprint(self.options))
+        self.options.check_only = True
+        self.assertTrue(page.write_image(self.options, Mock()))
+        stamp = Path('quiz.tex').stat()
+        os.utime('quiz.tex', ns=(stamp.st_atime_ns, stamp.st_mtime_ns + 10_000_000_000))
+        self.assertTrue(page.write_image(self.options, Mock()))
+        Path('quiz.tex').write_text('different question with the same old PNG')
+        os.utime('quiz.tex', ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+        with patch.object(check_images, 'run_command') as command:
+            driver = Mock()
+            self.assertFalse(page.write_image(self.options, driver))
+        self.assertIn('stale image', page.issue)
+        command.assert_not_called()
+        driver.assert_not_called()
+
+    def test_fingerprints_cover_shared_inputs_assets_and_visual_settings(self):
+        self.image('quiz.png', 'blue')
+        self.image('quiz-good.png', 'blue')
+        package = Path('package').resolve()
+        files = ['javascript/webquiz.js', 'css/webquiz.scss', 'css/webquiz-default.css',
+                 'webquiz/webquiz_layout.py', 'latex/webquiz.cfg', 'latex/webquiz-english.lang']
+        for name in files:
+            target = package / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text('original')
+        for name in ['included.tex', 'diagram.svg', 'quizindex.js']:
+            Path(name).write_text('original')
+        page = check_images.Convert('quiz')
+        with patch.object(check_images, 'ROOT', package):
+            fingerprint = page.capture_fingerprint(self.options)
+            for target in [*(package / name for name in files), Path('included.tex'),
+                           Path('diagram.svg'), Path('quizindex.js')]:
+                with self.subTest(input=str(target)):
+                    stamp = target.stat()
+                    target.write_text('changed')
+                    os.utime(target, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+                    self.assertNotEqual(page.capture_fingerprint(self.options), fingerprint)
+                    target.write_text('original')
+            self.assertEqual(page.capture_fingerprint(self.options), fingerprint)
+            # Reference approval and unrelated documentation are not rendering inputs.
+            self.image('quiz-good.png', 'red')
+            (package / 'README.md').write_text('new prose')
+            self.assertEqual(page.capture_fingerprint(self.options), fingerprint)
+            self.options.scale = 1
+            self.assertNotEqual(page.capture_fingerprint(self.options), fingerprint)
+            self.options.scale = 2
+            page.width += 1
+            self.assertNotEqual(page.capture_fingerprint(self.options), fingerprint)
+            page.width -= 1
+            page.js += 'gotoQuestion(2);'
+            self.assertNotEqual(page.capture_fingerprint(self.options), fingerprint)
+
+    def test_copying_another_matching_pair_does_not_revalidate_an_old_capture(self):
+        self.image('quiz.png', 'blue')
+        self.image('quiz-good.png', 'blue')
+        page = check_images.Convert('quiz')
+        page.record_capture(self.options, page.capture_fingerprint(self.options))
+        self.image('quiz.png', 'red')
+        self.image('quiz-good.png', 'red')
+        self.options.check_only = True
+        self.assertFalse(page.write_image(self.options, Mock()))
+        self.assertIn('changed since capture', page.issue)
+
+    def test_fast_capture_cannot_certify_a_normal_source_build(self):
+        self.image('quiz.png', 'blue')
+        self.image('quiz-good.png', 'blue')
+        Path('quiz.html').write_text('old generated HTML')
+        page = check_images.Convert('quiz')
+        self.options.fast = True
+        page.record_capture(self.options, page.capture_fingerprint(self.options))
+        self.options.check_only = True
+        self.assertTrue(page.write_image(self.options, Mock()))
+        Path('quiz.html').write_text('different generated HTML')
+        self.assertFalse(page.write_image(self.options, Mock()))
+        Path('quiz.html').write_text('old generated HTML')
+        self.options.fast = False
+        self.assertFalse(page.write_image(self.options, Mock()))
+        self.assertIn('stale image', page.issue)
+
+    @unittest.skipUnless(shutil.which('magick'), 'ImageMagick is needed for render integration')
+    def test_capture_records_provenance_but_a_failed_recapture_keeps_old_evidence(self):
+        self.options.fast = self.options.update = True
+        page = check_images.Convert('quiz')
+        with patch.object(check_images.Convert, 'selenium', self.render):
+            self.assertTrue(page.write_image(self.options, Mock()))
+        self.options.update = False
+        self.options.check_only = True
+        self.assertTrue(page.write_image(self.options, Mock()))
+        cache = page.cache_path(self.options).read_bytes()
+        image = Path('quiz.png').read_bytes()
+        Path('quiz.tex').write_text('changed question')
+        self.options.check_only = False
+        with patch.object(check_images.Convert, 'selenium', side_effect=RuntimeError('capture failed')):
+            with self.assertRaisesRegex(RuntimeError, 'capture failed'):
+                page.write_image(self.options, Mock())
+        self.assertEqual(page.cache_path(self.options).read_bytes(), cache)
+        self.assertEqual(Path('quiz.png').read_bytes(), image)
+        self.options.check_only = True
+        self.assertFalse(page.write_image(self.options, Mock()))
+
+    @unittest.skipUnless(shutil.which('magick'), 'ImageMagick is needed for render integration')
+    def test_isolated_worker_capture_remains_fresh_after_temporary_url_is_removed(self):
+        self.options.fast = self.options.update = True
+        Path('quiz.html').write_text('reused HTML')
+        driver = FakeDriver()
+        page = check_images.Convert('quiz', delay=0)
+        with patch.object(check_images, 'create_driver', return_value=driver):
+            results = check_images.run_group([page], self.options)
+        self.assertEqual(results, [('quiz', True, '')])
+        self.assertFalse(list(Path().glob('wq-capture-*')))
+        self.options.update = False
+        self.options.check_only = True
+        self.assertTrue(page.write_image(self.options, Mock()))
+        driver.quit.assert_called_once()
+
+    @unittest.skipUnless(shutil.which('magick'), 'ImageMagick is needed for render integration')
+    def test_identical_recapture_refreshes_provenance_without_replacing_the_png(self):
+        self.options.fast = self.options.update = True
+        page = check_images.Convert('quiz')
+        with patch.object(check_images.Convert, 'selenium', self.render):
+            self.assertTrue(page.write_image(self.options, Mock()))
+            before = Path('quiz.png').stat()
+            previous_cache = page.cache_path(self.options).read_bytes()
+            Path('quiz.tex').write_text('source changed, but it renders identically')
+            self.options.update = False
+            self.options.force = True
+            self.assertTrue(page.write_image(self.options, Mock()))
+        after = Path('quiz.png').stat()
+        self.assertEqual((before.st_mtime_ns, before.st_ino), (after.st_mtime_ns, after.st_ino))
+        self.assertNotEqual(page.cache_path(self.options).read_bytes(), previous_cache)
+        self.options.force = False
+        self.options.check_only = True
+        self.assertTrue(page.write_image(self.options, Mock()))
+        self.assertFalse(list(Path().glob('.quiz-*.png')))
+
+    @unittest.skipUnless(shutil.which('magick'), 'ImageMagick is needed for render integration')
+    def test_parallel_captures_never_fingerprint_other_workers_temporary_pngs(self):
+        names = ['answer', 'answer-number']
+        for name in names:
+            Path(name + '.tex').write_text('source')
+            Path(name + '.html').write_text('reused HTML')
+        with ProcessPoolExecutor(max_workers=2) as pool:
+            futures = [pool.submit(parallel_capture_fixture, str(Path.cwd()), name) for name in names]
+            results = [future.result(timeout=20) for future in futures]
+        self.assertEqual(results, [[(name, True, '')] for name in names])
+        self.options.fast = self.options.check_only = True
+        for name in names:
+            page = check_images.Convert(name, delay=0)
+            self.assertTrue(page.write_image(self.options, Mock()), page.issue)
+        self.assertFalse(list(Path().glob('.*.png')))
+        self.assertFalse(list(Path('.check-images-cache').glob('*.png')))
+
+    def test_render_errors_propagate_and_remove_storage_reset_hook(self):
+        driver = FakeDriver()
+        driver.execute_async_script = Mock(return_value='Image failed')
+        with self.assertRaisesRegex(RuntimeError, 'Image failed'):
+            check_images.Convert('quiz').selenium(Path('failed.png'), self.options, driver)
+        self.assertEqual(driver.events[-1][0], 'Page.removeScriptToEvaluateOnNewDocument')
+
+    def test_capture_blurs_only_the_card_focused_by_navigation(self):
+        script = check_images.RESTING_CARD_FOCUS
+        result = subprocess.run(['node', '-e', r'''
+const vm = require('node:vm'), assert = require('node:assert/strict');
+const source = require('node:fs').readFileSync(0, 'utf8');
+for (const [id, isCard, tabIndex, expected] of [
+    ['question1', true, '-1', true], ['question-2', true, '-1', true],
+    ['Q1Form', false, '0', false], ['question-label', true, '-1', false],
+    ['question1', true, '0', false], ['question1', false, '-1', false]]) {
+    let blurred = false;
+    const active = {id, matches(selector) {
+        assert.equal(selector, '.question[tabindex="-1"]');
+        return isCard && tabIndex === '-1';
+    }, blur() {blurred = true;}};
+    vm.runInNewContext(source, {document: {activeElement: active}});
+    assert.equal(blurred, expected, id);
+}
+vm.runInNewContext(source, {document: {activeElement: null}});
+'''], input=script, text=True, capture_output=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        driver = FakeDriver()
+        check_images.Convert('quiz', js='gotoQuestion(1);', delay=0).selenium(Path('resting.png'), self.options, driver)
+        commands = [args for name, args in driver.events if name == 'js']
+        self.assertLess(commands.index('gotoQuestion(1);'), commands.index(script))
+
+    def test_browser_diagnostics_are_retained_without_hiding_a_capture_error(self):
+        driver = FakeDriver()
+        original = RuntimeError('Original runtime failed')
+        driver.execute_script = Mock(side_effect=[original, {'runtime': 'undefined'}])
+        driver.get_log = Mock(return_value=[{'message': 'webquiz.js net::ERR_CONNECTION_RESET'}])
+        with self.assertRaises(RuntimeError) as result:
+            check_images.Convert('quiz').selenium(Path('failed.png'), self.options, driver)
+        self.assertIs(result.exception, original)
+        check_images.failure_issue(check_images.Convert('quiz'), original, self.options)
+        log = Path('.check-images-logs/quiz.log').read_text()
+        self.assertIn('Original runtime failed', log)
+        self.assertIn('runtime', log)
+        self.assertIn('net::ERR_CONNECTION_RESET', log)
+        driver.execute_script = Mock(side_effect=original)
+        driver.get_log = Mock(side_effect=RuntimeError('Browser is gone'))
+        command = driver.execute_cdp_cmd
+        def failed_cleanup(name, arguments):
+            if name == 'Page.removeScriptToEvaluateOnNewDocument':
+                raise RuntimeError('Browser closed during cleanup')
+            return command(name, arguments)
+        driver.execute_cdp_cmd = failed_cleanup
+        with self.assertRaises(RuntimeError) as result:
+            check_images.Convert('quiz').selenium(Path('failed.png'), self.options, driver)
+        self.assertIs(result.exception, original)
+
+    def test_theme_patterns_expand_before_selection_without_mutating_definitions(self):
+        for name in ['theme-blue', 'theme-default']: Path(name + '.tex').touch()
+        definition = check_images.Convert('theme-*')
+        jobs = check_images.expand_pages([definition])
+        self.assertEqual([j.page_out for j in jobs if check_images.selected_page(j, ['theme-blue.png'])], ['theme-blue'])
+        self.assertEqual(definition.page, 'theme-*')
+        self.assertEqual(len(check_images.expand_pages([definition])), 2)
+
+    def test_list_does_not_start_browser(self):
+        Path('theme-blue.tex').touch()
+        with patch.object(check_images, 'create_driver') as driver, redirect_stdout(io.StringIO()) as output:
+            result = check_images.main(['--examples-dir', '.', '--list', 'theme-blue'])
+        self.assertEqual(result, 0)
+        self.assertEqual(output.getvalue().strip(), 'theme-blue')
+        driver.assert_not_called()
+
+    def test_references_use_examples_directory_even_when_cwd_differs(self):
+        references = Path('references').resolve()
+        references.mkdir()
+        self.image(references / 'quiz-good.png', 'blue')
+        self.image(references / 'quiz.png', 'blue')
+        (references / 'quiz.tex').write_text('source')
+        self.options.examples_dir = references
+        with patch.object(check_images.Convert, 'modified', return_value=False):
+            self.assertTrue(check_images.Convert('quiz').write_image(self.options, Mock()))
+
+    def test_cli_finds_good_images_from_project_doc_and_examples_directories(self):
+        project = Path('project').resolve()
+        examples = project / 'doc/examples'
+        examples.mkdir(parents=True)
+        script = examples / 'check_images.py'
+        shutil.copyfile(ROOT / 'doc/examples/check_images.py', script)
+        (examples / 'answer-string.tex').touch()
+        reference = self.image(examples / 'answer-string-good.png', 'blue').read_bytes()
+        for directory in [project, project / 'doc', examples]:
+            with self.subTest(directory=directory):
+                result = subprocess.run(
+                    [sys.executable, str(script), '--initialise', 'answer-string'],
+                    cwd=directory, capture_output=True, text=True,
+                    env={**os.environ, 'PYTHONDONTWRITEBYTECODE': '1'},
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual('✓ answer-string', result.stdout.strip())
+                self.assertNotIn('does not exist', result.stdout)
+        self.assertEqual((examples / 'answer-string-good.png').read_bytes(), reference)
+
+    def test_normal_run_checks_cached_images_and_retains_good_reference(self):
+        self.image('quiz.png', 'blue')
+        original = self.image('quiz-good.png', 'red').read_bytes()
+        with patch.object(check_images.Convert, 'modified', return_value=False), redirect_stdout(io.StringIO()):
+            self.assertFalse(check_images.Convert('quiz').write_image(self.options, Mock()))
+        self.assertEqual(Path('quiz-good.png').read_bytes(), original)
+
+    def test_missing_reference_fails_and_legacy_reference_is_supported(self):
+        self.image('quiz.png')
+        page = check_images.Convert('quiz')
+        with patch.object(page, 'modified', return_value=False), redirect_stdout(io.StringIO()):
+            self.assertFalse(page.write_image(self.options, Mock()))
+            shutil.copyfile('quiz.png', 'quiz-test.png')
+            self.assertTrue(page.write_image(self.options, Mock()))
+        self.assertFalse(Path('quiz-good.png').exists())
+
+    @unittest.skipUnless(shutil.which('magick'), 'ImageMagick is needed for render integration')
+    def test_initialise_creates_only_missing_and_update_is_explicit(self):
+        page = check_images.Convert('quiz')
+        self.options.initialise = self.options.fast = True
+        with patch.object(check_images.Convert, 'selenium', self.render):
+            self.assertTrue(page.write_image(self.options, Mock()))
+            original = Path('quiz-good.png').read_bytes()
+            with patch.object(page, 'selenium', side_effect=AssertionError('should retain reference')):
+                self.assertTrue(page.write_image(self.options, Mock()))
+            self.assertEqual(Path('quiz-good.png').read_bytes(), original)
+            self.image('quiz-good.png', 'red')
+            self.options.initialise = False
+            self.options.update = True
+            self.assertTrue(page.write_image(self.options, Mock()))
+        self.assertEqual(check_images.image_difference('quiz.png', 'quiz-good.png'), 0)
+
+    def test_initialise_migrates_legacy_reference_without_replacing_it(self):
+        original = self.image('quiz-test.png', 'red').read_bytes()
+        self.options.initialise = True
+        with patch.object(check_images.Convert, 'selenium', side_effect=AssertionError('legacy is already approved')):
+            self.assertTrue(check_images.Convert('quiz').write_image(self.options, Mock()))
+        self.assertEqual(Path('quiz-good.png').read_bytes(), original)
+        self.assertEqual(Path('quiz-test.png').read_bytes(), original)
+
+    def test_main_returns_failure_and_closes_browser_when_capture_fails(self):
+        self.options.force = True
+        driver = FakeDriver()
+        previous = Path.cwd()
+        def fail(page, options, get_driver):
+            get_driver()
+            raise RuntimeError('capture failed')
+        with patch.object(check_images, 'pages', [check_images.Convert('quiz')]), \
+             patch.object(check_images, 'resolve_driver', return_value={}), \
+             patch.object(check_images, 'create_driver', return_value=driver), \
+             patch.object(check_images.Convert, 'write_image', fail), redirect_stderr(io.StringIO()), redirect_stdout(io.StringIO()):
+            self.assertEqual(check_images.main(['--examples-dir', '.']), 1)
+        driver.quit.assert_called_once()
+        self.assertEqual(Path.cwd(), previous)
+
+    def test_parallel_cli_reports_each_result_and_propagates_failures(self):
+        for name in ['answer', 'answer-string', 'choice-single']:
+            Path(name + '.tex').touch()
+            self.image(name + '.png', 'blue')
+            self.image(name + '-good.png', 'blue' if name != 'answer-string' else 'red')
+        for name in ['answer', 'answer-string', 'choice-single']:
+            page = next(p for p in check_images.pages if p.page == name)
+            page.record_capture(self.options, page.capture_fingerprint(self.options))
+        result = subprocess.run([sys.executable, str(ROOT / 'doc/examples/check_images.py'),
+            '--examples-dir', str(Path.cwd()), '--check-only', '--workers', '2',
+            '^answer$', '^answer-string$', '^choice-single$'], capture_output=True, text=True,
+            env={**os.environ, 'PYTHONDONTWRITEBYTECODE': '1'}, timeout=30)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(set(result.stdout.splitlines()), {
+            '✓ answer', '✗ answer-string: 100.000% pixels changed', '✓ choice-single'})
+        self.assertEqual(result.stderr, '')
+
+    def test_summary_counts_failures_without_printing_individual_images(self):
+        jobs = [check_images.Convert('answer'), check_images.Convert('choice-single')]
+        for failed, expected in ((False, 'all 2 passed'), (True, '1 of 2 failed')):
+            with self.subTest(failed=failed), patch.object(check_images, 'expand_pages', return_value=jobs), \
+                 patch.object(check_images, 'run_group', side_effect=lambda group, options: [
+                     (p.page_out, not (failed and p.page_out == 'answer'), 'private detail') for p in group]), \
+                 redirect_stdout(io.StringIO()) as output:
+                code = check_images.main(['--examples-dir', '.', '--check-only', '--workers', '1', '--summary'])
+            self.assertEqual(code, int(failed))
+            self.assertEqual(output.getvalue(), ('✗' if failed else '✓') + ' Manual images: ' + expected + '\n')
+
+    def test_source_aliases_share_a_group_but_not_other_sources(self):
+        jobs = [check_images.Convert('simple', page_out='simple-html'),
+                check_images.Convert('answer'), check_images.Convert('simple', src='pdf', page_out='simple-pdf')]
+        groups = check_images.group_pages(jobs)
+        self.assertEqual([[p.page_out for p in group] for group in groups],
+                         [['simple-html', 'simple-pdf'], ['answer']])
+
+    def test_capture_explicitly_sets_scale_and_reproducible_state_and_waits_for_svg(self):
+        driver = FakeDriver()
+        check_images.Convert('quiz', delay=0).selenium(Path('quiz.png'), self.options, driver)
+        metrics = next(args for name, args in driver.events if name == 'Emulation.setDeviceMetricsOverride')
+        self.assertEqual(metrics, dict(width=800, height=900, deviceScaleFactor=2, mobile=False))
+        script = next(args['source'] for name, args in driver.events if name == 'Page.addScriptToEvaluateOnNewDocument')
+        self.assertIn('Math.random =', script)
+        self.assertIn('CaptureDate.now', script)
+        self.assertTrue(any(name == 'js' and 'contentDocument' in script for name, script in driver.events))
+
+    def test_capture_resets_scoped_storage_and_repeats_the_random_sequence(self):
+        driver = FakeDriver()
+        check_images.Convert('quiz', delay=0).selenium(Path('quiz.png'), self.options, driver)
+        bootstrap = next(args['source'] for name, args in driver.events
+                         if name == 'Page.addScriptToEvaluateOnNewDocument')
+        result = subprocess.run(['node', '-e', """
+const fs = require('node:fs'), vm = require('node:vm'), assert = require('node:assert/strict');
+const source = fs.readFileSync(0, 'utf8');
+function capture() {
+    const data = new Map([['quiz','old'], ['/doc/quiz.html:quiz','saved'], ['other','keep']]);
+    const storage = {removeItem: key => data.delete(key)};
+    const page = {localStorage: storage, sessionStorage: storage, Date,
+                  location: {pathname: '/doc/quiz.html'}, Math: Object.create(Math)};
+    page.window = page;
+    vm.runInNewContext(source, page);
+    assert.deepEqual([...data], [['other','keep']]);
+    return [page.Math.random(), page.Math.random(), page.Math.random()];
+}
+assert.deepEqual(capture(), capture());
+"""], input=bootstrap, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_compact_reports_colour_only_on_terminal(self):
+        stream = io.StringIO()
+        with patch.object(check_images.shutil, 'get_terminal_size', return_value=os.terminal_size((80, 24))):
+            check_images.report_image('quiz', False, 'dimensions changed', stream=stream)
+            self.assertEqual(stream.getvalue(), '✗ quiz: dimensions changed\n')
+            stream.isatty = lambda: True
+            check_images.report_image('quiz', True, stream=stream)
+            reset = '\033[0m\033[39m\033[49m'
+            self.assertIn('\033[1;38;2;34;139;34m✓' + reset + ' quiz', stream.getvalue())
+            before = stream.getvalue()
+            check_images.report_image('quiet pass', True, quiet=True, stream=stream)
+            self.assertEqual(stream.getvalue(), before)
+            check_images.report_image('failed', False, '\033[31mNested error', quiet=True, stream=stream)
+            self.assertNotIn('\033[31mNested', stream.getvalue())
+            self.assertIn('\033[1;31m✗' + reset + ' failed: Nested error', stream.getvalue())
+            self.assertTrue(stream.getvalue().endswith('Nested error' + reset + '\n'))
+
+    def test_reports_reset_every_terminal_line_and_discard_nested_styles(self):
+        stream = io.StringIO()
+        stream.isatty = lambda: True
+        reset = '\033[0m\033[39m\033[49m'
+        with patch.object(check_images.shutil, 'get_terminal_size', return_value=os.terminal_size((32, 24))):
+            check_images.report_image('failed', False,
+                '\033[90mThe grey diagnostic is too long for the terminal\033[31m', stream=stream)
+            check_images.report_image('\033[90mpassed', True, stream=stream)
+        lines = stream.getvalue().splitlines()
+        self.assertGreater(len(lines), 3)
+        self.assertTrue(all(line.startswith(reset) and line.endswith(reset) for line in lines))
+        self.assertNotIn('\033[90m', stream.getvalue())
+        self.assertNotIn('\033[31m', stream.getvalue())
+        self.assertEqual(stream.getvalue().count('\033[1;31m'), 1)
+        self.assertEqual(stream.getvalue().count('\033[1;38;2;34;139;34m'), 1)
+        self.assertEqual(re.sub(r'\x1b\[[0-?]*[ -/]*[@-~]', '', lines[-1]), '✓ passed')
+
+    def test_long_report_uses_heading_and_indented_details_within_terminal_width(self):
+        stream = io.StringIO()
+        name = 'quiz-with-a-very-long-unbroken-filename-' + 'x' * 48 + '.png'
+        issue = 'dimensions changed from 700x900 to 720x940; inspect the generated comparison image'
+        with patch.object(check_images.shutil, 'get_terminal_size', return_value=os.terminal_size((28, 24))):
+            check_images.report_image(name, False, issue, stream=stream)
+        lines = stream.getvalue().splitlines()
+        self.assertTrue(all(len(line) <= 27 for line in lines), lines)
+        self.assertTrue(lines[0].startswith('✗ '))
+        self.assertTrue(all(line.startswith('    ') for line in lines[1:]))
+        # The source name is retained in full, even when it cannot fit its heading.
+        flattened = ''.join(lines[0][2:].split())
+        index = 1
+        while len(flattened) < len(name):
+            flattened += lines[index].strip()
+            index += 1
+        self.assertEqual(flattened, name)
+        self.assertEqual(' '.join(line.strip() for line in lines[index:]), issue)
+
+    def test_reports_strip_osc_titles_and_links_without_losing_visible_names(self):
+        stream = io.StringIO()
+        name = '\033]8;;https://example.invalid\033\\quiz\033]8;;\033\\'
+        issue = '\033]0;hidden title\007dimensions changed'
+        with patch.object(check_images.shutil, 'get_terminal_size', return_value=os.terminal_size((80, 24))):
+            check_images.report_image(name, False, issue, stream=stream)
+        self.assertEqual(stream.getvalue(), '✗ quiz: dimensions changed\n')
+
+    def test_worker_isolates_inputs_preserves_environment_and_records_failure(self):
+        previous = Path.cwd()
+        old_env = os.environ.copy()
+        Path('quiz.html').write_text('stale')
+        Path('quizindex.js').write_text('index')
+        def fail(page, options, get_driver):
+            self.assertNotEqual(Path.cwd(), previous)
+            self.assertEqual(Path('quiz.tex').read_text(), 'source')
+            self.assertFalse(Path('quiz.html').exists())
+            self.assertIn(str(check_images.ROOT / 'latex'), os.environ['TEXINPUTS'])
+            Path('quizindex.js').write_text('changed only in isolated job')
+            raise RuntimeError('capture failed')
+        self.options.force = True
+        with patch.object(check_images.Convert, 'write_image', fail):
+            results = check_images.run_group([check_images.Convert('quiz')], self.options)
+        self.assertFalse(results[0][1])
+        self.assertIn('capture failed', results[0][2])
+        self.assertIn('capture failed', Path('.check-images-logs/quiz.log').read_text())
+        self.assertEqual(Path('quizindex.js').read_text(), 'index')
+        self.assertEqual(Path.cwd(), previous)
+        self.assertEqual(dict(os.environ), old_env)
+        self.assertFalse(list(Path().glob('wq-capture-*')))
+
+    def test_input_strings_are_escaped_and_random_fixture_uses_public_ordering(self):
+        page = check_images.Convert('quiz', Question="1:l'école: française")
+        self.assertIn('l\'\\u00e9cole: fran\\u00e7aise', page.js)
+        random = next(page for page in check_images.pages if page.page == 'random')
+        self.assertIn('WQ.setQuestionOrder([4,3,2,1])', random.js)
+        self.assertNotIn('questionOrder=', random.js)
+
+
+    def test_registry_covers_maintained_quiz_examples(self):
+        examples = ROOT / 'doc/examples'
+        covered = {page.page for page in check_images.expand_pages(check_images.pages, examples)}
+        maintained = set()
+        for source in examples.glob('*.tex'):
+            # An old interactive debugging probe and generated PSTricks fragments
+            # are not standalone manual examples, even when they use webquiz.cls.
+            if source.stem == 'breadcrumbs-user' or source.stem.startswith('pst2pdf-fig-'):
+                continue
+            if re.search('\\\\documentclass\\s*(?:\\[[^\\]]*\\]\\s*)?\\{webquiz\\}',
+                         source.read_text(encoding='utf-8')):
+                maintained.add(source.stem)
+        self.assertTrue(maintained)
+        self.assertFalse(maintained - covered, 'Missing screenshot definitions: ' +
+                         ', '.join(sorted(maintained - covered)))
+        self.assertIn('external-marking', covered)
+
+    def test_external_capture_selects_source_question_without_submitting(self):
+        page = next(page for page in check_images.pages if page.page == 'external-marking')
+        self.assertTrue(page.start)
+        self.assertIn('gotoSourceQuestion(1)', page.js)
+        self.assertNotIn('gotoQuestion(', page.js)
+        self.assertNotIn('submitQuiz(', page.js)
+        result = subprocess.run([sys.executable, str(ROOT / 'doc/examples/check_images.py'),
+            '--examples-dir', str(ROOT / 'doc/examples'), '--list', 'external-marking'],
+            capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), 'external-marking')
+        self.assertFalse((ROOT / 'doc/examples/makeimages.py').exists())
+
+    def test_capture_keys_stay_outside_served_directory_and_are_always_cleaned(self):
+        keys = []
+        def render(page, options, get_driver):
+            config = Path('capture.webquizrc').read_text()
+            value = next(line.split('=', 1)[1].strip() for line in config.splitlines()
+                         if line.startswith('api-directory'))
+            private = Path(json.loads(value))
+            self.assertTrue(private.is_dir())
+            self.assertFalse(private.resolve().is_relative_to(self.options.examples_dir.resolve()))
+            (private / 'quiz.json').write_text('private model answer')
+            keys.append(private)
+            return True
+        self.options.force = True
+        self.options.cleaning = False
+        with patch.object(check_images.Convert, 'write_image', render):
+            result = check_images.run_group([check_images.Convert('quiz')], self.options)
+        self.assertEqual(result, [('quiz', True, '')])
+        self.assertTrue(keys)
+        self.assertTrue(all(not path.exists() for path in keys))
+
+    def test_seed_copies_shared_and_nested_author_inputs_without_stale_products(self):
+        files = {'shared.tex': 'Shared question', 'parts/question.tex': 'Nested input',
+                 'figures/diagram.png': 'PNG input', 'figures/drawing.svg': 'SVG input',
+                 'figures/photo.webp': 'WebP input', 'data/table.dat': 'Author data',
+                 'figures/printable.pdf': 'Authored PDF', 'quizindex.js': 'Index script',
+                 'quiz.html': 'Stale page', 'quiz.pdf': 'Generated PDF',
+                 'quiz.aux': 'Stale references', 'quiz0x.svg': 'Generated diagram',
+                 'pst2pdf-fig-1.tex': 'Generated fragment', 'quiz-good.png': 'Reference',
+                 'quiz.png': 'Cached screenshot', 'quiz/wq-quiz.js': 'Generated data',
+                 'quiz/assets/part.tex': 'Authored input in matching subdirectory',
+                 'quiz/diagram.png': 'Authored diagram in matching subdirectory',
+                 'quiz/image-' + 'a' * 64 + '.svg': 'Generated immutable diagram',
+                 'quiz/quiz.css': 'Generated stylesheet', 'quiz/quizindex.js': 'Copied index',
+                 'keys/quiz.json': 'Private answer key', '.check-images-cache/quiz.json': 'Cache'}
+        for name, text in files.items():
+            path = Path(name)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            check_images.seed_workspace(directory, [check_images.Convert('quiz')], self.options,
+                                        directory / 'private')
+            for name in ('quiz.tex', 'shared.tex', 'parts/question.tex', 'figures/diagram.png',
+                         'figures/drawing.svg', 'figures/photo.webp', 'data/table.dat',
+                         'figures/printable.pdf', 'quizindex.js', 'quiz/assets/part.tex', 'quiz/diagram.png'):
+                self.assertEqual((directory / name).read_bytes(), Path(name).read_bytes())
+            for name in set(files) - {'shared.tex', 'parts/question.tex', 'figures/diagram.png',
+                                     'figures/drawing.svg', 'figures/photo.webp', 'data/table.dat',
+                                     'figures/printable.pdf', 'quizindex.js', 'quiz/assets/part.tex', 'quiz/diagram.png'}:
+                self.assertFalse((directory / name).exists(), name)
+            page = check_images.Convert('quiz')
+            previous = page.capture_fingerprint(self.options)
+            Path('parts/question.tex').write_text('Changed shared question')
+            self.assertNotEqual(page.capture_fingerprint(self.options), previous)
+
+    @unittest.skipUnless(shutil.which('make4ht') and shutil.which('magick'), 'TeX/ImageMagick are required')
+    def test_native_capture_overrides_document_directories_and_builds_shared_inputs(self):
+        index = 'WQ.quizIndex = [["Quiz list", "quiz.html"]];\n'
+        Path('quizindex.js').write_text(index)
+        Path('quiz/assets').mkdir(parents=True)
+        Path('figures').mkdir()
+        self.image('quiz/diagram.png', 'black', (20, 10))
+        Path('figures/drawing.svg').write_text('<svg xmlns="http://www.w3.org/2000/svg"/>')
+        Path('quiz/assets/part.tex').write_text(r'\begin{question}Private word. '
+            r'\includegraphics[width=1cm]{quiz/diagram.png}\answer{private-secret}\end{question}')
+        Path('quiz.tex').write_text(r'\documentclass[markingmode=grade,markingapi={/api},'
+            r'apidirectory={keys},webdirectory={redirected}]{webquiz}'
+            r'\usepackage{graphicx}\title{Private capture}\begin{document}'
+            r'\input{quiz/assets/part.tex}\end{document}')
+        self.options.force = self.options.update = True
+        self.options.cleaning = False
+        commands = []
+        native_command = check_images.run_command
+        def run(command):
+            commands.append(command)
+            return native_command(command)
+        def render(page, output, options, driver):
+            self.assertTrue((options.capture_directory / 'quiz.html').is_file())
+            self.assertEqual((options.capture_directory / 'quizindex.js').read_text(), index)
+            self.assertTrue(Path('figures/drawing.svg').is_file())
+            self.assertFalse(Path.cwd().is_relative_to(self.options.examples_dir))
+            self.assertFalse(Path('redirected').exists())
+            self.assertFalse(Path('keys').exists())
+            self.assertFalse(list(Path.cwd().rglob('*.json')))
+            private = list(options.private_keys.glob('*.json'))
+            self.assertTrue(private)
+            self.assertTrue(any('private-secret' in path.read_text() for path in private))
+            self.assertFalse(list(options.capture_directory.rglob('*.tex')))
+            self.assertFalse(list(options.capture_directory.rglob('*.xml')))
+            self.assertFalse(list(options.capture_directory.rglob('*.json')))
+            self.assertFalse(any('private-secret' in path.read_text(errors='replace')
+                                 for path in options.capture_directory.rglob('*') if path.is_file()))
+            self.image(output, 'blue')
+        with patch.object(check_images, 'run_command', side_effect=run), \
+             patch.object(check_images, 'create_driver', return_value=FakeDriver()), \
+             patch.object(check_images.Convert, 'selenium', render):
+            results = check_images.run_group([check_images.Convert('quiz', delay=0)], self.options)
+        self.assertEqual(results, [('quiz', True, '')], results)
+        command = next(command for command in commands if '--latex' in command)
+        self.assertIn('--api-directory', command)
+        self.assertIn('--web-directory', command)
+        self.assertFalse(Path(command[command.index('--api-directory') + 1]).exists())
+        self.assertEqual(Path('quiz/quizindex.js').read_text(), index)
+        self.assertIn('index.src = "quiz/quizindex.js"', Path('quiz.html').read_text())
+        self.assertFalse(any('private-secret' in path.read_text(errors='replace')
+                             for path in Path.cwd().rglob('*.js')))
+
+    def test_encrypted_reader_needs_the_key_from_its_matching_html(self):
+        resources = Path('quiz')
+        resources.mkdir()
+        model = {'markingMode': 'store', 'feedback': True, 'questions': [None,
+                 {'type': 'input', 'comparison': 'string', 'answer': 'réponse privée'}]}
+        first = encode_specifications(model)
+        source = resources / 'wq-quiz.js'
+        source.write_text(first, encoding='ascii')
+        with self.assertRaises((OSError, ValueError)):
+            check_images.read_specifications(source)
+        first_html = '<meta name="webquiz-data-key" content="' + first.key + '">'
+        Path('quiz.html').write_text(first_html)
+        self.assertEqual(check_images.read_specifications(source), model)
+        Path('cached.html').write_text(first_html)
+        second = encode_specifications(model)
+        Path('quiz.html').write_text('<meta name="webquiz-data-key" content="' + second.key + '">')
+        with self.assertRaises(ValueError):
+            check_images.read_specifications(source)
+        self.assertEqual(check_images.read_specifications(source, html_path=Path('cached.html')), model)
+        self.assertNotIn(first.key, source.read_text())
+        self.assertNotIn('réponse', source.read_text())
+
+    def test_publication_keeps_an_encrypted_capture_paired_with_its_html_key(self):
+        data = {'markingMode': 'store', 'questions': [None,
+                {'type': 'input', 'comparison': 'string', 'answer': 'protected model'}]}
+        script = encode_specifications(data)
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            (directory / 'quiz').mkdir()
+            (directory / 'quiz/wq-quiz.js').write_text(script)
+            (directory / 'quiz.html').write_text('<meta name="webquiz-data-key" content="' + script.key + '">')
+            check_images.publish_quiz(check_images.Convert('quiz'), directory, Path.cwd())
+        self.assertEqual(check_images.read_specifications(Path('quiz/wq-quiz.js')), data)
+        self.assertIn(script.key, Path('quiz.html').read_text())
+        self.assertNotIn(script.key, Path('quiz/wq-quiz.js').read_text())
+
+    def publication_fixture(self, directory):
+        resources = directory / 'quiz'
+        resources.mkdir(parents=True)
+        data = {'markingMode': 'grade', 'externalMarking': True, 'feedback': False,
+                'questions': [None, {'type': 'input'}]}
+        encoded = encode_specifications(data)
+        (resources / 'wq-quiz.js').write_text(encoded)
+        (directory / 'quiz.html').write_text('new public questions')
+        return resources
+
+    def test_publication_excludes_private_answer_keys(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            self.publication_fixture(directory)
+            private = directory / '.webquiz-private'
+            private.mkdir()
+            (private / 'quiz.json').write_text('private answers')
+            check_images.publish_quiz(check_images.Convert('quiz'), directory, Path.cwd())
+        self.assertEqual(Path('quiz.html').read_text(), 'new public questions')
+        self.assertFalse(list(Path('quiz').glob('*.json')))
+        self.assertFalse(Path('.webquiz-private').exists())
+
+    def test_external_publication_rejects_previous_browser_answer_files(self):
+        Path('quiz').mkdir()
+        old = encode_specifications({'questions': [None,
+            {'type': 'input', 'answer': 'old secret'}]})
+        Path('quiz/wq-old.js').write_text(old)
+        Path('quiz.html').write_text('old public questions')
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            self.publication_fixture(directory)
+            with self.assertRaisesRegex(ValueError, 'clean public quiz directory'):
+                check_images.publish_quiz(check_images.Convert('quiz'), directory, Path.cwd())
+        self.assertEqual(Path('quiz.html').read_text(), 'old public questions')
+        self.assertEqual(Path('quiz/wq-old.js').read_text(), old)
+        self.assertFalse(Path('quiz/wq-quiz.js').exists())
+
+    def test_external_publication_retains_safe_earlier_external_versions(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            resources = self.publication_fixture(directory)
+            Path('quiz').mkdir()
+            old = (resources / 'wq-quiz.js').read_text()
+            Path('quiz/wq-old.js').write_text(old)
+            check_images.publish_quiz(check_images.Convert('quiz'), directory, Path.cwd())
+        self.assertEqual(Path('quiz/wq-old.js').read_text(), old)
+        self.assertEqual(Path('quiz.html').read_text(), 'new public questions')
+
+
+if __name__ == '__main__':
+    unittest.main()

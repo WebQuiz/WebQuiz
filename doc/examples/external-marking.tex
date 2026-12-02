@@ -1,0 +1,21 @@
+\documentclass[external marking,shuffle all,
+  markingapi={/cgi-bin/webquiz_record.py}]{webquiz}
+\title{External marking example}
+\begin{document}
+  \begin{discussion}[Before you start]
+    Responses to this example are sent to the configured marking server.
+    The quiz author must install that receiver and its private answer key.
+  \end{discussion}
+  \begin{question}
+    What is six times seven?
+    \answer[integer]{42}
+  \end{question}
+  \begin{question}
+    Which of the following numbers are prime?
+    \begin{choice}[multiple]
+      \correct $2$
+      \incorrect $4$
+      \correct $5$
+    \end{choice}
+  \end{question}
+\end{document}

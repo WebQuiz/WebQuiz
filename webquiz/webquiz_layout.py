@@ -1,6 +1,6 @@
 r'''
 -----------------------------------------------------------------------------
-    webquiz_local | default layout of webquiz quiz pages.
+    webquiz_layout | default layout of WebQuiz quiz pages.
 -----------------------------------------------------------------------------
 
     Copyright (C) Andrew Mathas, University of Sydney
@@ -16,7 +16,9 @@ r'''
 
 # -*- encoding: utf-8 -*-
 
+from html import escape
 from webquiz_templates import no_script
+from webquiz_util import html_direction
 
 # If you want to create a new version of this file to change the
 # quiz web page layout then the following "dictionary" of code variables
@@ -42,32 +44,39 @@ from webquiz_templates import no_script
 
 def write_web_page(quiz):
   return quiz_page.format(
+    menustyle=escape(getattr(quiz.quiz,"menu_style","auto"),quote=True),
+    layout=escape(getattr(quiz.quiz, "layout", "wide"), quote=True),
+    skip_question=escape(quiz.language.get("skip_question", "Skip to question")),
+    loading=escape(quiz.language.get("loading", "Loading quiz…")),
     breadcrumbs=quiz.breadcrumbs,      # bread crumb constructed above
-    lang=quiz.language['html_lang'],   # sets the HTML langauge tag
+    direction=html_direction(quiz.language),
+    lang=escape(quiz.language['html_lang'], quote=True),   # sets the HTML langauge tag
     no_script=no_script,               # error when javascript is not enabled
     preamble=quiz.header+quiz.css,     # header material
     quiz_header=quiz.quiz_header,      # quiz title + navigation arrows
     quiz_questions=quiz.quiz_questions,# html for quiz
     side_menu=quiz.side_menu,          # navigation menu for quiz
-    title=quiz.quiz.title,             # page title
+    title=escape(quiz.quiz.title, quote=False),             # page title
     webquiz_init=quiz.webquiz_init     # initialising webquiz javascript by calling WebQuizInt
   )
 
 
 quiz_page = r'''<!DOCTYPE HTML>
-<html lang="{lang}">
+<html lang="{lang}" dir="{direction}" data-webquiz-layout="{layout}" data-webquiz-menu="{menustyle}">
 <head>
   <title> {title} </title>
   {preamble}
 </head>
 <body>
+  <a class="skip-link" href="#quiz-main">{skip_question}</a>
   {no_script}{breadcrumbs}
   <div class="quiz-page">
     {side_menu}
-    <div class="quiz-questions">
+    <main id="quiz-main" class="quiz-questions" tabindex="-1">
+      <p id="webquiz-loading" role="status">{loading}</p>
       {quiz_header}
       {quiz_questions}
-    </div>
+    </main>
   </div>
   {webquiz_init}
 </body>

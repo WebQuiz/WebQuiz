@@ -1,0 +1,694 @@
+"""Maintainer commands and release gates, using isolated fixtures and no upload."""
+import contextlib
+from contextlib import redirect_stderr, redirect_stdout
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[1]
+spec = importlib.util.spec_from_file_location('webquiz_setup', ROOT / 'setup.py')
+build = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(build)
+
+
+class SetupTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.metadata = dict(program='webquiz', version='1.2.3', authors='Example Author',
+                             author_email='example@example.invalid', description='A quiz',
+                             license='GPL', url='https://example.invalid',
+                             copyright='2004-2020 Example Author', release_date='2 November 2020 CET')
+        for source, _ in build.STATIC_FILES:
+            self.write(source, 'Release fixture\n')
+        for name in ['latex/webquiz.cls', 'latex/webquiz.cfg',
+                     'latex/webquiz-doc.code.tex', 'latex/webquiz-ini.code.tex', 'latex/webquiz-english.lang',
+                     'css/webquiz.scss', 'css/webquiz-default.scss', 'css/webquiz-default.css',
+                     'doc/examples/example.tex', 'doc/examples/example.png', 'doc/examples/ctanLion.jpg']:
+            self.write(name, 'Release fixture\n')
+        # A leftover legacy make4ht build file must not enter the archive.
+        self.write('latex/webquiz.mk4', '-- obsolete build file\n')
+        self.write('doc/examples/example-good.png', 'Reference; do not ship\n')
+        self.write('doc/examples/example-diff.png', 'Diff; do not ship\n')
+        self.write('doc/examples/pst2pdf-fig-1234.tex', 'Compiler output; do not ship\n')
+        self.write_ini()
+        self.write('CHANGES.md', '# WebQuiz Changes\n\n## Version 1.2.3\n\nA fix.\n')
+        self.write('doc/README-top.md', 'Top\n')
+        self.write('doc/webquiz.usage', 'webquiz [SETTINGS]\n')
+        self.write('doc/README-bottom.md', 'Bottom\n')
+        self.write('doc/README.md', 'Top\nwebquiz <SETTINGS>\nBottom\n')
+        self.write('doc/webquiz.languages', r'\newcommand\WebQuizLanguages{English}' + '\n')
+        self.write('doc/webquiz.themes', r'\newcommand\WebQuizThemes{default}' + '\n')
+        for name in ('webquiz', 'webquiz-online-manual'):
+            self.write('doc/' + name + '.log', 'Output written on manual.pdf (1 page).\n')
+        self.write('setup.py', '# setup fixture\n')
+        for name in build.RUNTIME_SCRIPTS:
+            self.write('webquiz/' + name, '# runtime fixture\n')
+        self.write('webquiz/webquiz.py', '''from types import SimpleNamespace
+metadata = SimpleNamespace(version='1.2.3')
+class WebQuizSettings:
+    settings = {'language': {'default': 'english'}, 'version': {}}
+if __name__ == '__main__':
+    print('usage: webquiz.py [SETTINGS]')
+''')
+        self.write('webquiz/webquiz_console.py', 'def main():\n    pass\n')
+        self.write('webquiz/webquiz_experimental.py', '# developer-only module; do not ship\n')
+        self.write('doc/examples/check_images.py', '# screenshot fixture\n')
+        self.write('javascript/webquiz.js', 'console.log("fixture");\n')
+        self.write('pyproject.toml', '''[project]
+name = "webquiz"
+version = "1.2.3"
+requires-python = ">=3.12"
+license = {text = "GPL-3.0-or-later"}
+[project.scripts]
+webquiz = "webquiz.webquiz_console:main"
+''')
+        self.write('doc/README.md', build.docs.expected_readme(self.root))
+        self.write('README.md', build.docs.badges(self.root) + '\n\n# WebQuiz\n')
+        build.docs.generate_sources(self.root)
+        self.write('tests/test_smoke.py', 'import unittest\nclass Smoke(unittest.TestCase):\n'
+                                         '    def test_example(self): self.assertEqual(2+2, 4)\n')
+        self.newer = time.time_ns() + 1_000_000_000
+        for name in ['doc/webquiz.pdf', 'doc/webquiz-online-manual.pdf',
+                     'doc/webquiz.log', 'doc/webquiz-online-manual.log', 'css/webquiz-default.css']:
+            os.utime(self.root / name, ns=(self.newer, self.newer))
+        cdn = patch.object(build, 'check_cdn', return_value='Published assets and browser passed')
+        self.cdn_check = cdn.start()
+        self.addCleanup(cdn.stop)
+        self.real_checked = build.run_checked
+        def checked(command, directory=build.ROOT):
+            if command[0] == 'git':
+                return ''
+            if command[0] == 'pdfinfo':
+                return 'Title: WebQuiz - 1.2.3\nPages: 1\n'
+            if command[0] == 'node':
+                return ''
+            if command[:2] == [sys.executable, 'doc/examples/check_images.py']:
+                return 'Images checked\n'
+            return self.real_checked(command, directory)
+        patcher = patch.object(build, 'run_checked', side_effect=checked)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def write(self, name, text):
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding='utf-8')
+        return path
+
+    def write_ini(self):
+        self.write('latex/webquiz.ini', ''.join(f'{key.replace("_", " ")} = {value}\n'
+                                               for key, value in self.metadata.items()))
+
+    def checks(self, **kwargs):
+        with contextlib.redirect_stdout(io.StringIO()):
+            return build.check_release(self.root, **kwargs)
+
+    def assert_failure(self, label):
+        failures = self.checks(skip_tests=True)
+        self.assertTrue(any(message.startswith(label + ':') for message in failures), failures)
+
+    def test_ready_release_checks_tests_and_packages_required_files(self):
+        self.assertEqual(self.checks(), [])
+        with contextlib.redirect_stdout(io.StringIO()):
+            archive = build.build_ctan_package(self.root)
+        with zipfile.ZipFile(archive) as package:
+            self.assertEqual(package.testzip(), None)
+            names = package.namelist()
+            self.assertEqual(len(names), len(set(names)))
+            for name in ['README.md', 'CHANGES.md', 'CONTRIBUTORS.md', 'latex/webquiz.cfg', 'scripts/webquiz.dtd',
+                         'scripts/www/javascript/webquiz.js', 'scripts/www/css/webquiz-default.css',
+                         'doc/webquiz-online-manual.tex']:
+                self.assertIn('webquiz/' + name, names)
+            self.assertNotIn('webquiz/README', names)
+            self.assertNotIn('webquiz/script/www/webquiz.js', names)
+            self.assertNotIn('webquiz/latex/webquiz.mk4', names)
+            self.assertNotIn('webquiz/doc/examples/pst2pdf-fig-1234.tex', names)
+            self.assertTrue((self.root / 'doc/examples/pst2pdf-fig-1234.tex').is_file())
+            runtime = {name for name in names if name.startswith('webquiz/scripts/')
+                       and '/' not in name.removeprefix('webquiz/scripts/') and name.endswith('.py')}
+            self.assertEqual(runtime, {'webquiz/scripts/' + name for name in build.RUNTIME_SCRIPTS})
+            self.assertNotIn('webquiz/scripts/webquiz_console.py', names)
+            self.assertNotIn('webquiz/scripts/webquiz_experimental.py', names)
+            self.assertFalse(any(name.endswith('.rst') for name in names))
+            self.assertFalse(any(name.endswith(('-good.png', '-test.png', '-diff.png')) for name in names))
+            link = package.getinfo('webquiz/scripts/webquiz')
+            self.assertTrue(stat.S_ISLNK(link.external_attr >> 16))
+            self.assertEqual(package.read(link), b'webquiz.py')
+        self.assertIn('file=webquiz-1.2.3.zip\n', (self.root / 'webquiz.ctan').read_text())
+
+    def test_online_cdn_failure_blocks_release_and_offline_checks_can_skip_it(self):
+        self.cdn_check.side_effect = ValueError('old published JavaScript')
+        self.assert_failure('Published CDN assets and browser')
+        self.cdn_check.reset_mock()
+        self.assertEqual(self.checks(skip_tests=True, skip_cdn=True), [])
+        self.cdn_check.assert_not_called()
+        with patch.object(build, 'build_ctan_package') as package, redirect_stdout(io.StringIO()):
+            self.assertFalse(build.release(self.root, skip_tests=True))
+        package.assert_not_called()
+
+    def test_check_only_is_read_only_and_preserves_previous_archive(self):
+        self.write('webquiz-1.2.3.zip', 'previous archive')
+        before = {p: p.read_bytes() for p in self.root.rglob('*') if p.is_file()}
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertTrue(build.release(self.root, check_only=True, skip_tests=True))
+        self.assertEqual({p: p.read_bytes() for p in self.root.rglob('*') if p.is_file()}, before)
+
+    def test_all_failures_are_reported_and_release_is_blocked(self):
+        self.metadata['version'] = '1.2.3-r1'
+        self.metadata['copyright'] = '2004-2019'
+        self.write_ini()
+        self.write('webquiz-1.2.3-r1.zip', 'previous')
+        failures = self.checks(skip_tests=True)
+        self.assertTrue(any(f.startswith('Release version:') for f in failures))
+        self.assertTrue(any(f.startswith('Copyright year:') for f in failures))
+        with patch.object(build, 'build_ctan_package') as package, contextlib.redirect_stdout(io.StringIO()):
+            self.assertFalse(build.release(self.root, skip_tests=True))
+        package.assert_not_called()
+        self.assertEqual((self.root / 'webquiz-1.2.3-r1.zip').read_text(), 'previous')
+
+    def test_invalid_and_future_release_dates_are_rejected(self):
+        for date in ['not a date', '1 January 2999 UTC']:
+            self.metadata['release_date'] = date
+            self.write_ini()
+            self.assert_failure('Release date')
+
+    def test_metadata_parser_handles_equals_and_rejects_duplicate_keys(self):
+        self.metadata['description'] = 'Quiz = questions'
+        self.write_ini()
+        self.assertEqual(build.read_metadata(self.root)['description'], 'Quiz = questions')
+        with (self.root / 'latex/webquiz.ini').open('a') as ini:
+            ini.write('version = 9.9.9\n')
+        self.assert_failure('INI metadata')
+
+    def test_changelog_and_python_version_must_match(self):
+        self.write('CHANGES.md', '## Version 1.2.2\n')
+        self.assert_failure('Changelog')
+        path = self.root / 'pyproject.toml'
+        path.write_text(path.read_text().replace('1.2.3', '9.9.9'))
+        self.assert_failure('Python package metadata')
+
+    def test_git_failure_counts_files_without_listing_names(self):
+        checked = build.run_checked
+        status = ' M changed.py\n?? new-directory/one.py\n?? new-directory/two.py\n'
+        def run(command, directory=build.ROOT):
+            if command[0] == 'git':
+                self.assertIn('--untracked-files=all', command)
+                return status
+            return checked(command, directory)
+        with patch.object(build, 'run_checked', side_effect=run), redirect_stdout(io.StringIO()) as output:
+            failures = build.check_release(self.root, skip_tests=True)
+        self.assertEqual(failures, ['Git working tree: 3 uncommitted files'])
+        self.assertIn('✗ Git working tree: 3 uncommitted files', output.getvalue())
+        self.assertNotIn('changed.py', output.getvalue())
+        self.assertNotIn('new-directory', output.getvalue())
+
+    def test_stale_manual_reports_rebuild_without_listing_inputs(self):
+        os.utime(self.root / 'doc/webquiz.tex', ns=(self.newer + 1, self.newer + 1))
+        with redirect_stdout(io.StringIO()) as output:
+            failures = build.check_release(self.root, skip_tests=True)
+        self.assertEqual(failures, ['Manual webquiz: PDF needs rebuilding; run ./check_release --manual'])
+        self.assertNotIn('doc/webquiz.tex', output.getvalue())
+        self.assertIn('./check_release --manual', output.getvalue())
+
+    def test_example_and_language_listings_make_the_manual_stale(self):
+        for filename in ('doc/examples/example.tex', 'latex/webquiz-english.lang'):
+            with self.subTest(filename=filename):
+                path = self.root / filename
+                old = path.stat().st_mtime_ns
+                os.utime(path, ns=(self.newer + 1, self.newer + 1))
+                self.assert_failure('Manual webquiz')
+                os.utime(path, ns=(old, old))
+
+    def test_recorder_tracks_local_inputs_with_spaces_and_ignores_outputs(self):
+        source = self.write('notes with spaces/source.tex', 'Included listing')
+        output = self.write('doc/private-build/temporary.tex', 'Generated scratch')
+        self.write('doc/webquiz.fls',
+            'PWD ' + str(self.root / 'doc/private-build') + '\n'
+            'INPUT ../../notes with spaces/source.tex\n'
+            'INPUT temporary.tex\nOUTPUT temporary.tex\n')
+        os.utime(output, ns=(self.newer + 2, self.newer + 2))
+        self.assertEqual(self.checks(skip_tests=True), [])
+        os.utime(source, ns=(self.newer + 1, self.newer + 1))
+        self.assert_failure('Manual webquiz')
+
+    def test_recorder_resolves_inputs_from_a_removed_private_build_directory(self):
+        source = self.write('doc/included-code.txt', 'Source listing')
+        self.write('doc/webquiz-online-manual.fls',
+            'PWD ' + str(self.root / 'doc/deleted-private-build') + '\n'
+            'INPUT ../included-code.txt\n')
+        os.utime(source, ns=(self.newer + 1, self.newer + 1))
+        self.assert_failure('Manual webquiz-online-manual')
+
+    def test_recorder_tracks_an_included_pdf_figure(self):
+        source = self.write('doc/figures/diagram.pdf', 'Included PDF figure')
+        self.write('doc/webquiz.fls', 'PWD ' + str(self.root / 'doc') + '\nINPUT figures/diagram.pdf\n')
+        os.utime(source, ns=(self.newer + 1, self.newer + 1))
+        self.assert_failure('Manual webquiz')
+
+    def test_recorder_does_not_depend_on_system_tex_timestamps(self):
+        with tempfile.TemporaryDirectory(prefix='webquiz-system-tex-') as directory:
+            system = Path(directory) / 'article.cls'
+            system.write_text('Installed TeX style')
+            os.utime(system, ns=(self.newer + 1, self.newer + 1))
+            self.write('doc/webquiz.fls', 'PWD ' + str(self.root / 'doc') + '\nINPUT ' + str(system) + '\n')
+            self.assertEqual(self.checks(skip_tests=True), [])
+
+    def test_subprocess_diagnostics_preserve_stdout_stderr_order(self):
+        code = ("import sys; print('first heading', flush=True); "
+                "print('first error', file=sys.stderr, flush=True); "
+                "print('second heading', flush=True); "
+                "print('second error', file=sys.stderr, flush=True); sys.exit(1)")
+        with self.assertRaises(ValueError) as result:
+            self.real_checked([sys.executable, '-c', code], self.root)
+        self.assertEqual(str(result.exception).splitlines(),
+                         ['first heading', 'first error', 'second heading', 'second error'])
+
+    def test_missing_dtd_configuration_or_runtime_blocks_packaging(self):
+        for filename in ['webquiz/webquiz.dtd', 'latex/webquiz.cfg', 'webquiz/webquiz.py']:
+            with self.subTest(filename=filename):
+                path = self.root / filename
+                contents = path.read_bytes()
+                path.unlink()
+                self.assert_failure('Package files')
+                with self.assertRaises(FileNotFoundError):
+                    build.build_ctan_package(self.root)
+                path.write_bytes(contents)
+
+    def test_stale_css_and_documentation_are_reported(self):
+        os.utime(self.root / 'css/webquiz.scss', ns=(self.newer + 1, self.newer + 1))
+        self.assert_failure('CSS themes')
+        self.write('doc/README.md', 'stale generated README\n')
+        self.assert_failure('Generated documentation')
+
+    def test_generated_help_defaults_and_manpage_are_checked_against_current_sources(self):
+        source = self.root / 'webquiz/webquiz.py'
+        original = source.read_text()
+        for old, new, filename in [('usage: webquiz.py [SETTINGS]', 'usage: webquiz.py --new-option', 'webquiz.usage'),
+                                   ("'english'", "'french'", 'webquiz.settings')]:
+            with self.subTest(changed=filename):
+                source.write_text(original.replace(old, new))
+                before = {p: p.read_bytes() for p in self.root.rglob('*') if p.is_file()}
+                failures = self.checks(skip_tests=True, skip_cdn=True)
+                self.assertTrue(any(message.startswith('Generated documentation:') and filename in message
+                                    for message in failures), failures)
+                self.assertEqual(before, {p: p.read_bytes() for p in self.root.rglob('*') if p.is_file()})
+                source.write_text(original)
+        for filename in ('webquiz.usage', 'webquiz.settings', 'webquiz.1'):
+            with self.subTest(stale=filename):
+                path = self.root / 'doc' / filename
+                text = path.read_text()
+                path.write_text('old generated content\n')
+                self.assert_failure('Generated documentation')
+                path.write_text(text)
+
+    def test_stale_manuals_and_unresolved_latex_diagnostics_are_reported(self):
+        self.write('doc/webquiz-online-manual.log', '! Undefined control sequence.\n')
+        os.utime(self.root / 'doc/webquiz-online-manual.log', ns=(self.newer, self.newer))
+        self.assert_failure('Manual webquiz-online-manual')
+        os.utime(self.root / 'doc/webquiz.tex', ns=(self.newer + 1, self.newer + 1))
+        self.assert_failure('Manual webquiz')
+
+    def test_optional_minification_keeps_one_public_license_notice(self):
+        notice = '/*! WebQuiz fixture. Copyright (C) Example Author. GNU General Public License. */'
+        self.write('javascript/webquiz.js', notice + '\nconsole.log("source");\n')
+        for keep_notice in (False, True):
+            with self.subTest(minifier_preserves_notice=keep_notice):
+                def minify(command, directory):
+                    if command[0] == 'uglifyjs':
+                        output = Path(command[command.index('--output') + 1])
+                        output.write_text((notice + '\n' if keep_notice else '') + 'console.log("minified");')
+                    elif command[0] == 'node':
+                        self.assertIn(notice, Path(command[-1]).read_text())
+                    else:
+                        self.fail('Unexpected packaging command: ' + repr(command))
+                with patch.object(build, 'run_checked', side_effect=minify), redirect_stdout(io.StringIO()):
+                    archive = build.build_ctan_package(self.root, minify=True)
+                with zipfile.ZipFile(archive) as package:
+                    output = package.read('webquiz/scripts/www/javascript/webquiz.js').decode()
+                self.assertTrue(output.startswith(notice))
+                self.assertEqual(output.count(notice), 1)
+                self.assertIn('console.log("minified");', output)
+
+    def test_failed_minifier_preserves_previous_release(self):
+        archive = self.write('webquiz-1.2.3.zip', 'previous archive')
+        config = self.write('webquiz.ctan', 'previous configuration')
+        with patch.object(build, 'run_checked', side_effect=ValueError('minifier failed')):
+            with self.assertRaisesRegex(ValueError, 'minifier failed'):
+                build.build_ctan_package(self.root, minify=True)
+        self.assertEqual(archive.read_text(), 'previous archive')
+        self.assertEqual(config.read_text(), 'previous configuration')
+        self.assertEqual(list(self.root.glob('.ctan-*')), [])
+
+    def test_packaging_never_uploads_and_force_is_explicit(self):
+        self.metadata['version'] = '1.2.3-r1'
+        self.write_ini()
+        with patch.object(build, 'build_ctan_package') as package, contextlib.redirect_stdout(io.StringIO()):
+            self.assertTrue(build.release(self.root, force=True, skip_tests=True))
+        package.assert_called_once_with(self.root, minify=False)
+
+    def test_no_test_discovery_or_test_failures_are_not_success(self):
+        real_run = subprocess.run
+        def captured_run(command, **options):
+            return real_run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **options)
+        with patch.object(build.subprocess, 'run', side_effect=captured_run), redirect_stdout(io.StringIO()):
+            self.write('tests/test_smoke.py', 'import unittest\n')
+            with self.assertRaisesRegex(ValueError, 'no tests discovered'):
+                build.run_tests(self.root)
+            self.write('tests/test_smoke.py', 'raise RuntimeError("failed test import")\n')
+            with self.assertRaisesRegex(ValueError, '1 failing tests'):
+                build.run_tests(self.root)
+
+    def test_test_run_preamble_does_not_create_an_unsummarised_test(self):
+        self.write('tests/test_smoke.py', 'import unittest\n')
+        with redirect_stdout(io.StringIO()) as output:
+            def run(command, **options):
+                self.assertNotIn('Running regression tests', output.getvalue())
+                self.assertNotIn('builds may take', output.getvalue())
+                Path(command[command.index('--report')+1]).write_text(json.dumps({'tests':1,'failures':0,'groups':1}))
+                return subprocess.CompletedProcess(command, 0)
+            with patch.object(build.subprocess, 'run', side_effect=run):
+                self.assertIn('OK', build.run_tests(self.root))
+
+    def test_existing_links_are_idempotent_and_backups_are_preserved(self):
+        source = self.write('source', 'new')
+        target = self.write('destination', 'old')
+        self.write('destination-orig', 'older')
+        with contextlib.redirect_stdout(io.StringIO()):
+            build.install_link(source, target, ask=lambda message: 'yes')
+            build.install_link(source, target, ask=lambda message: self.fail('link already correct'))
+        self.assertTrue(target.is_symlink())
+        self.assertEqual((self.root / 'destination-orig').read_text(), 'older')
+        self.assertEqual((self.root / 'destination-orig-2').read_text(), 'old')
+
+    def test_failed_link_creation_restores_original_file(self):
+        source = self.write('source', 'new')
+        target = self.write('destination', 'old')
+        with patch.object(Path, 'symlink_to', side_effect=OSError('cannot create link')):
+            with self.assertRaisesRegex(OSError, 'cannot create link'):
+                build.install_link(source, target, ask=lambda message: 'y')
+        self.assertEqual(target.read_text(), 'old')
+
+    def test_console_entry_point_executes_script_and_restores_import_path(self):
+        spec = importlib.util.spec_from_file_location('webquiz_entry', ROOT / 'webquiz/webquiz_console.py')
+        entry = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(entry)
+        original_path = sys.path[:]
+        with patch.object(entry.runpy, 'run_path') as run:
+            entry.main()
+        run.assert_called_once_with(str(ROOT / 'webquiz/webquiz.py'), run_name='__main__')
+        self.assertEqual(sys.path, original_path)
+
+
+class PythonPackagingTests(unittest.TestCase):
+    def test_package_paths_are_relative_and_caller_directory_is_restored(self):
+        calls = []
+        def setup(**options):
+            calls.append((Path.cwd(), options))
+        with tempfile.TemporaryDirectory() as temporary, contextlib.chdir(temporary):
+            caller = Path.cwd()
+            with patch('setuptools.setup', side_effect=setup), \
+                    patch('setuptools.find_packages', return_value=['webquiz']):
+                self.assertEqual(build.main(['egg_info']), 0)
+            self.assertEqual(Path.cwd(), caller)
+            self.assertEqual(calls[0][0], ROOT)
+            self.assertEqual(calls[0][1]['package_dir'], {'': '.'})
+            self.assertEqual(calls[0][1]['packages'], ['webquiz'])
+            with patch('setuptools.setup', side_effect=RuntimeError('metadata failure')), \
+                    patch('setuptools.find_packages', return_value=['webquiz']), \
+                    self.assertRaisesRegex(RuntimeError, 'metadata failure'):
+                build.main(['egg_info'])
+            self.assertEqual(Path.cwd(), caller)
+
+
+class ReleaseOptionsTests(unittest.TestCase):
+    def test_report_uses_symbols_and_no_ansi_when_redirected(self):
+        stream = io.StringIO()
+        build.report('heading', 'Release checks', stream=stream)
+        build.report('success', 'Python syntax', stream=stream)
+        build.report('failure', 'Images changed\nReview the diff', stream=stream)
+        build.report('warning', 'Forced build', stream=stream)
+        build.report('skip', 'Tests skipped', stream=stream)
+        output = stream.getvalue()
+        self.assertIn('✓ Python syntax', output)
+        self.assertIn('✗ Images changed\n    Review the diff', output)
+        self.assertIn('! Forced build', output)
+        self.assertIn('- Tests skipped', output)
+        self.assertNotIn('SUCCESS', output)
+        self.assertNotIn('FAILURE', output)
+        self.assertNotIn('\033[', output)
+
+    def test_report_uses_forest_green_and_resets_terminal_colours(self):
+        class Terminal(io.StringIO):
+            def isatty(self):
+                return True
+        stream = Terminal()
+        build.report('success', 'Python syntax', stream=stream)
+        build.report('failure', 'Images changed', stream=stream)
+        self.assertIn('\033[1;38;2;34;139;34m✓\033[0m\033[39m\033[49m Python syntax', stream.getvalue())
+        self.assertIn('\033[1;31m✗\033[0m\033[39m\033[49m Images changed', stream.getvalue())
+        stream.seek(0)
+        stream.truncate()
+        build.report('failure', '\033[31mNested tool error', stream=stream)
+        build.report('success', 'Passed', stream=stream)
+        self.assertNotIn('\033[31mNested', stream.getvalue())
+        self.assertIn('\033[1;31m✗\033[0m\033[39m\033[49m Nested tool error', stream.getvalue())
+        self.assertIn('\033[1;38;2;34;139;34m✓\033[0m\033[39m\033[49m Passed', stream.getvalue())
+        self.assertTrue(stream.getvalue().endswith('Passed\033[0m\033[39m\033[49m\n'))
+        class AsciiStream(io.StringIO):
+            encoding = 'ascii'
+        stream = AsciiStream()
+        build.report('success', 'Passed', stream=stream)
+        build.report('failure', 'Failed', stream=stream)
+        self.assertEqual(stream.getvalue(), '  + Passed\n  x Failed\n')
+
+    def test_long_results_wrap_below_their_heading_within_terminal_width(self):
+        stream = io.StringIO()
+        path = '/a/very/long/path/' + 'quiz-' * 20 + '.tex'
+        message = 'Manual checks: PDF is older than ' + path + '; rebuild it.'
+        with patch.object(build.shutil, 'get_terminal_size', return_value=os.terminal_size((48, 24))):
+            build.report('failure', message, stream=stream)
+        lines = stream.getvalue().splitlines()
+        self.assertEqual(lines[0], '  ✗ Manual checks')
+        self.assertTrue(all(line.startswith('    ') for line in lines[1:]))
+        self.assertTrue(all(len(line) <= 47 for line in lines))
+        self.assertIn(''.join(path.split()), ''.join(stream.getvalue().split()))
+
+    def test_explicit_heading_and_nested_diagnostics_keep_their_indentation(self):
+        stream = io.StringIO()
+        details = ('Checking assets at https://example.invalid/releases/1.2.3\n'
+                   '✗ javascript/webquiz.js: published content differs from the checkout; '
+                   'publish matching assets under a fresh tag or commit\n'
+                   '  Expected: abcdef0123456789')
+        with patch.object(build.shutil, 'get_terminal_size', return_value=os.terminal_size((48, 24))):
+            build.report('failure', 'Published CDN assets and browser', details=details, stream=stream)
+        lines = stream.getvalue().splitlines()
+        self.assertEqual(lines[0], '  ✗ Published CDN assets and browser')
+        self.assertTrue(all(len(line) <= 47 for line in lines))
+        child = next(index for index, line in enumerate(lines) if line.startswith('    ✗ javascript/'))
+        self.assertTrue(lines[child + 1].startswith('      '))
+        self.assertEqual(lines[-1], '      Expected: abcdef0123456789')
+
+    def test_child_results_keep_equal_indent_and_long_explicit_heading_wraps(self):
+        stream = io.StringIO()
+        with patch.object(build.shutil, 'get_terminal_size', return_value=os.terminal_size((28, 24))):
+            build.report('failure', 'Published CDN assets and browser', details='  ✗ one\n  ✗ two', stream=stream)
+        lines = stream.getvalue().splitlines()
+        self.assertTrue(all(len(line) <= 27 for line in lines))
+        self.assertEqual(lines[-2:], ['    ✗ one', '    ✗ two'])
+        self.assertTrue(lines[1].startswith('    '))
+
+    def test_long_free_form_messages_get_a_short_heading(self):
+        stream = io.StringIO()
+        message = 'A failure without a label ' + 'many details ' * 12
+        with patch.object(build.shutil, 'get_terminal_size', return_value=os.terminal_size((40, 24))):
+            build.report('failure', message, stream=stream)
+        lines = stream.getvalue().splitlines()
+        self.assertEqual(lines[0], '  ✗ Check failed')
+        self.assertTrue(all(len(line) < 40 for line in lines))
+        self.assertTrue(all(line.startswith('    ') for line in lines[1:]))
+
+    def test_nested_grey_and_hyperlink_styles_cannot_leak_between_lines(self):
+        class Terminal(io.StringIO):
+            def isatty(self):
+                return True
+        stream = Terminal()
+        reset = '\033[0m\033[39m\033[49m'
+        message = ('PDF check: \033[2;90mMuted child output\n' + 'extra details ' * 8 + '\x9b90m' +
+                   '\033]8;;https://example.invalid\033\\link\033]8;;\033\\')
+        with patch.object(build.shutil, 'get_terminal_size', return_value=os.terminal_size((45, 24))):
+            build.report('failure', message, stream=stream)
+            build.report('success', 'Passed', color_text=True, stream=stream)
+            build.report('progress', 'Next check', stream=stream)
+        output = stream.getvalue()
+        self.assertNotIn('\033[2;90m', output)
+        self.assertNotIn('\033]8', output)
+        self.assertNotIn('\x9b90m', output)
+        for line in output.splitlines():
+            self.assertTrue(line.startswith(reset), repr(line))
+            self.assertTrue(line.endswith(reset), repr(line))
+        self.assertIn(reset + '  …' + reset + ' Next check' + reset, output)
+
+    def test_cdn_shortcut_checks_preview_without_packaging(self):
+        with patch.object(build, 'check_cdn', return_value='assets and browser passed') as cdn,              patch.object(build, 'release') as release, redirect_stdout(io.StringIO()):
+            self.assertEqual(build.main(['release', '--check-cdn', '--cdn-url', 'https://host/commit']), 0)
+        cdn.assert_called_once_with(ROOT, 'https://host/commit')
+        release.assert_not_called()
+
+    def test_cdn_preview_and_skip_options_cannot_leak_into_an_unintended_action(self):
+        for arguments in (['--cdn-url', 'https://host'], ['--skip-cdn'], ['--check-cdn', '-i'],
+                          ['--check-cdn', '--check-only'], ['--check-cdn', '--skip-tests']):
+            with self.subTest(arguments=arguments), redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as failure:
+                    build.main(['release', *arguments])
+                self.assertEqual(failure.exception.code, 2)
+        with patch.object(build, 'release', return_value=True) as release:
+            self.assertEqual(build.main(['release', '--check-only', '--skip-cdn']), 0)
+        self.assertTrue(release.call_args.kwargs['skip_cdn'])
+
+    def test_images_flag_rebuilds_with_diffs_and_never_packages(self):
+        for flag in ['-i', '--images']:
+            with self.subTest(flag=flag), \
+                 patch.object(build.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0)) as run, \
+                 patch.object(build, 'release') as release, \
+                 contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(build.main(['release', flag]), 0)
+                run.assert_called_once_with(['uv', 'run', '--script', str(ROOT / 'doc/examples/check_images.py'), '--force', '--diff', '--summary'],
+                                            cwd=ROOT, check=False)
+                release.assert_not_called()
+
+    def test_combined_images_tests_runs_tests_even_when_images_differ(self):
+        with patch.object(build.subprocess, 'run', return_value=subprocess.CompletedProcess([], 1)), \
+             patch.object(build, 'run_tests', return_value='Ran 57 tests; OK') as tests, \
+             patch.object(build, 'release') as release, contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(build.main(['release', '-it']), 1)
+        tests.assert_called_once_with()
+        release.assert_not_called()
+        self.assertNotIn('✗ Image generation/comparison', output.getvalue()) # child prints its own summary
+        self.assertIn('✗ Some checks failed.', output.getvalue())
+        self.assertNotIn('✓ All tests passed.', output.getvalue())
+        self.assertEqual(output.getvalue().count('Test outcome'), 1)
+
+    def test_manual_and_images_only_rebuild_images_once(self):
+        with patch.object(build.docs, 'main', return_value=0) as manual, \
+             patch.object(build.docs, 'build_images') as images, \
+             patch.object(build, 'release') as release, contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(build.main(['release', '-mi']), 0)
+        manual.assert_called_once_with(['--all', '--quiet'], root=ROOT)
+        images.assert_not_called()
+        release.assert_not_called()
+
+    def test_pdf_generated_and_themes_shortcuts_share_the_python_builder(self):
+        with patch.object(build.docs, 'generate_sources') as sources, \
+             patch.object(build.docs, 'build_themes') as themes, \
+             patch.object(build.docs, 'build_pdf') as pdf, \
+             patch.object(build.docs, 'build_images') as images, \
+             patch.object(build, 'release') as release, contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(build.main(['release', '-gbp']), 0)
+        sources.assert_called_once_with(ROOT)
+        themes.assert_called_once_with(ROOT)
+        pdf.assert_called_once_with(ROOT)
+        images.assert_not_called()
+        release.assert_not_called()
+
+    def test_direct_docs_and_images_commands_forward_their_options(self):
+        with patch.object(build.docs, 'main', return_value=0) as docs:
+            self.assertEqual(build.main(['docs', '--generated']), 0)
+        docs.assert_called_once_with(['--generated'], root=ROOT)
+        with patch.object(build.docs, 'build_images', return_value=1) as images:
+            self.assertEqual(build.main(['images', '--workers', '2', 'french']), 1)
+        images.assert_called_once_with(ROOT, ['--workers', '2', 'french'])
+
+    def test_images_cannot_be_mixed_with_packaging_options(self):
+        for flag in ['--check-only', '--force', '--skip-tests', '--minify']:
+            with self.subTest(flag=flag), patch.object(build.subprocess, 'run') as run, \
+                 contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as error:
+                    build.main(['release', '-i', flag])
+                self.assertEqual(error.exception.code, 2)
+                run.assert_not_called()
+
+    def test_setup_can_load_build_helpers_with_an_isolated_python_path(self):
+        with tempfile.TemporaryDirectory() as directory:
+            result = subprocess.run([sys.executable, '-I', str(ROOT / 'setup.py'), 'release', '--help'],
+                                    cwd=directory, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('-i, --images', result.stdout)
+
+    def test_check_release_wrapper_forwards_options_from_another_directory(self):
+        for name in ('check_release',):
+            with self.subTest(wrapper=name), tempfile.TemporaryDirectory() as directory:
+                result = subprocess.run(['sh', str(ROOT / name), '--help'], cwd=directory,
+                                        text=True, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('-i, --images', result.stdout)
+            self.assertIn('-p, --pdf', result.stdout)
+
+
+
+class CompactReportTests(unittest.TestCase):
+    def test_headings_have_only_a_leading_separator(self):
+        output = io.StringIO()
+        build.report('heading', 'Running prerelease checks for WebQuiz', stream=output)
+        build.report('heading', 'Release metadata', stream=output)
+        build.report('success', 'Metadata', stream=output)
+        self.assertEqual(output.getvalue(), '\nRunning prerelease checks for WebQuiz\n\nRelease metadata\n  ✓ Metadata\n')
+
+    def test_failed_release_has_one_outcome_heading_for_summary_and_archive(self):
+        with patch.object(build, 'check_release', return_value=['a failure']), \
+             patch.object(build, 'build_ctan_package') as package, redirect_stdout(io.StringIO()) as output:
+            self.assertFalse(build.release())
+        self.assertEqual(output.getvalue().count('Test outcome'),1)
+        self.assertIn('\nTest outcome\n  ✗ 1 release check(s) failed.\n  ✗ Archive not created.',output.getvalue())
+        package.assert_not_called()
+
+    def test_cdn_rows_are_single_lines_and_details_stay_in_the_log(self):
+        rows=[dict(name='CDN css/webquiz-blue.css',passed=True,summary='matches checkout',detail='exact'),
+              dict(name='CDN javascript/webquiz.js',passed=False,summary='differs from checkout',detail='SHA256 local abc, remote def; publish matching assets'),
+              dict(name='CDN browser',passed=False,summary='not run (asset verification failed)',detail='Requires exact assets')]
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary)
+            def run(command,**options):
+                report=Path(command[command.index('--report')+1])
+                report.write_text(json.dumps({'results':rows}))
+                return subprocess.CompletedProcess(command,1,'verbose subprocess output\n','')
+            with patch.object(build.subprocess,'run',side_effect=run), redirect_stdout(io.StringIO()) as output:
+                self.assertIsNotNone(build.run_cdn_checks(root))
+            self.assertEqual(output.getvalue().splitlines(),[
+                '  ✓ CDN css/webquiz-blue.css: matches checkout',
+                '  ✗ CDN javascript/webquiz.js: differs from checkout',
+                '  ✗ CDN browser: not run (asset verification failed)'])
+            log=(root/'tests/.check-test-logs/published-web-assets.log').read_text()
+            self.assertIn('SHA256 local abc',log)
+            self.assertIn('verbose subprocess output',log)
+
+    def test_cdn_fails_cleanly_if_no_structured_report_is_created(self):
+        with tempfile.TemporaryDirectory() as temporary, \
+             patch.object(build.subprocess,'run',return_value=subprocess.CompletedProcess([],1,'uv failed','')), \
+             redirect_stdout(io.StringIO()) as output:
+            self.assertIsNotNone(build.run_cdn_checks(Path(temporary)))
+        self.assertEqual(len(output.getvalue().splitlines()),2)
+        self.assertIn('CDN browser: not run',output.getvalue())
+
+    def test_compact_rows_do_not_wrap_even_at_narrow_terminal_widths(self):
+        output=io.StringIO()
+        with patch.object(build.shutil,'get_terminal_size',return_value=os.terminal_size((35,24))):
+            build.report('failure','CDN javascript/webquiz.js: '+ 'long diagnostic '*12,stream=output,single_line=True)
+        self.assertEqual(len(output.getvalue().splitlines()),1)
+        self.assertLessEqual(len(output.getvalue().strip('\n')),34)
+
+
+if __name__ == '__main__':
+    unittest.main()

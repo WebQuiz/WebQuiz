@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 r'''
 ------------------------------------------------------------------------------
-    webquiz_util | utilty functions 
+    webquiz_util | utility functions
 ------------------------------------------------------------------------------
     Copyright (C) Andrew Mathas, University of Sydney
 
@@ -16,11 +16,18 @@ r'''
 
 import os
 import re
+import json
+import shlex
 import subprocess
 import shutil
 import stat
 import sys
 import traceback
+import hashlib
+import importlib
+from importlib.machinery import SourceFileLoader
+from importlib.util import module_from_spec, spec_from_loader
+from pathlib import Path
 
 # ---------------------------------------------------------------------------------------
 # Return the full path for a file in the webquiz directory
@@ -30,7 +37,8 @@ def shell_command(cmd):
     r'''
     Short-cut for shell commands
     '''
-    return subprocess.check_output(cmd, stderr=subprocess.STDOUT, shell=True).decode('ascii').strip()
+    return os.fsdecode(subprocess.check_output(
+        shlex.split(cmd) if isinstance(cmd, str) else cmd, stderr=subprocess.STDOUT)).strip()
 
 def kpsewhich(search):
     r'''
@@ -38,9 +46,34 @@ def kpsewhich(search):
 
     usage: kpsewhich('-var-value=TEXMFLOCAL')
     '''
-    return subprocess.check_output('kpsewhich ' + search, shell=True).decode('ascii').strip()
+    arguments = shlex.split(search) if search.startswith('-') else [search]
+    return os.fsdecode(subprocess.check_output(['kpsewhich', *arguments])).strip()
+
+def script_json(value):
+    """A JSON literal safe inside an HTML script element."""
+    return json.dumps(value, ensure_ascii=True).replace('<', r'\u003c').replace('&', r'\u0026')
+
 
 # ---------------------------------------------------------------------------------------
+def html_direction(language):
+    """Arabic interface variants use an explicit right-to-left document base."""
+    return 'rtl' if language.get('html_lang', '').lower().split('-')[0] == 'ar' else 'ltr'
+
+
+def isolate_math(fragment):
+    """Keep ordinary LaTeX mathematics LTR in RTL pages and deferred feedback.
+
+    Preserve authored direction attributes, including deliberately RTL math.
+    Quoted attribute values may contain > and must not truncate the tag.
+    """
+    tag = re.compile(r"<math\b((?:\"[^\"]*\"|'[^']*'|[^'\">])*)>", re.IGNORECASE)
+    def replace(match):
+        if re.search(r'(?:^|\s)dir\s*=', match[1], re.IGNORECASE):
+            return match[0]
+        return '<math dir="ltr"' + match[1] + '>'
+    return tag.sub(replace, fragment)
+
+
 class MetaData(dict):
     r"""
     A dummy class for reading, accessing and storing key-value pairs from
@@ -57,10 +90,10 @@ class MetaData(dict):
         # add attributes from **args
         for key in args:
             setattr(self, key, args[key])
-        with open(filename, 'r') as meta:
+        with open(filename, 'r', encoding='utf-8') as meta:
             for line in meta:
                 if '=' in line:
-                    key, val = line.strip().split('=')
+                    key, val = line.strip().split('=', 1)
                     if key.strip() != '':
                         self.__setitem__(key.strip().lower().replace(' ', '_'),
                                          val.strip())
@@ -86,13 +119,16 @@ def webquiz_error(debugging, msg, err=None):
 
     if err is not None:
         trace = traceback.extract_tb(sys.exc_info()[2])
-        filename, lineno, fn, text = trace[-1]
-        print(f'File: {filename}, line number: {lineno}\nError {err} in {fn}: {text}')
+        if trace:
+            filename, lineno, fn, text = trace[-1]
+            print(f'File: {filename}, line number: {lineno}\nError {err} in {fn}: {text}')
+        else:
+            print(f'Error: {err}')
 
     if debugging and err is not None:
-        raise
+        raise err
 
-    if hasattr(err, 'errno'):
+    if isinstance(getattr(err, 'errno', None), int) and err.errno != 0:
         sys.exit(err.errno)
 
     sys.exit(1)
@@ -130,34 +166,75 @@ def copytree(src, dst, symlinks=False, ignore=None):
 
 ###############################################################################
 ## shortcuts for running commands
-environ = os.environ.copy()
+def normalise_formatter_name(name):
+    """Expand a formatter path without stripping its meaningful extension."""
+    return os.path.expanduser(name.strip())
+
+
+def load_formatter(name):
+    """Load an importable module or a Python file, with or without .py."""
+    name = normalise_formatter_name(name)
+    if not name:
+        raise ValueError('formatter name must not be empty')
+    path = Path(name)
+    if path.is_file() or path.suffix == '.py' or '/' in name or '\\' in name:
+        if not path.is_file() and path.suffix != '.py':
+            path = Path(str(path) + '.py')
+        path = path.resolve(strict=True)
+        module_name = '_webquiz_formatter_' + hashlib.sha256(os.fsencode(path)).hexdigest()[:16]
+        spec = spec_from_loader(module_name, SourceFileLoader(module_name, str(path)))
+        module = module_from_spec(spec)
+        old_path = sys.path[:]
+        previous = sys.modules.get(module_name)
+        try:
+            sys.modules[module_name] = module
+            sys.path.insert(0, str(path.parent))
+            spec.loader.exec_module(module)
+        except BaseException:
+            if previous is None:
+                sys.modules.pop(module_name, None)
+            else:
+                sys.modules[module_name] = previous
+            raise
+        finally:
+            sys.path[:] = old_path
+    else:
+        module = importlib.import_module(name)
+    formatter = getattr(module, 'write_web_page', None)
+    if not callable(formatter):
+        raise ValueError(f'{name!r} must define a callable write_web_page')
+    return formatter
+
+
+def _arguments(cmd, shell):
+    return shlex.split(cmd) if isinstance(cmd, str) and not shell else cmd
+
 
 def run(cmd, shell=False):
-    r'''
-    Run commands with output to stdout and errors to stderr
-    '''
-    if shell:
-        return subprocess.run(cmd, env=environ, shell=True, stdout=subprocess.PIPE)
-    else:
-        return subprocess.run(cmd.split(), env=environ, stdout=subprocess.PIPE)
+    """Display tool output in ordinary mode and retain it for diagnostics."""
+    result = subprocess.run(_arguments(cmd, shell), shell=shell, stdout=subprocess.PIPE)
+    _show_command_output(result.stdout)
+    return result
+
 
 def quiet_run(cmd, shell=False):
-    r'''
-    Run commands with ignoring and sending errors to stderr
-    '''
-    if shell:
-        return subprocess.run(cmd, env=environ, stdout=open(os.devnull, 'wb'), shell=True)
-    else:
-        return subprocess.run(cmd.split(), env=environ, stdout=open(os.devnull, 'wb'))
+    """Suppress successful tool chatter, retaining stdout on failure."""
+    result = subprocess.run(_arguments(cmd, shell), shell=shell, stdout=subprocess.PIPE)
+    if result.returncode:
+        _show_command_output(result.stdout)
+    return result
+
+
+def _show_command_output(output):
+    if output:
+        print(output.decode(errors='replace') if isinstance(output, bytes) else output,
+              end='', flush=True)
+
 
 def silent_run(cmd, shell=False):
-    r'''
-    Run commands ignoring all output and errors
-    '''
-    if shell:
-        return subprocess.run(cmd, env=environ, stdout=open(os.devnull, 'wb'), stderr=open(os.devnull, 'wb'), shell=True)
-    else:
-        return subprocess.run(cmd.split(), env=environ, stdout=open(os.devnull, 'wb'), stderr=open(os.devnull, 'wb'))
+    """Run a command without output."""
+    return subprocess.run(_arguments(cmd, shell), shell=shell, stdout=subprocess.DEVNULL,
+                          stderr=subprocess.DEVNULL)
 
 ###############################################################################
 ## coloured text
@@ -189,92 +266,26 @@ class ColouredText():
         return f'\033[{self.colours[colour.lower()]}m{text}\033[0m'
 
 ###############################################################################
-def webquiz_diagnostics(metadata):
-    r'''
-    Print webquiz diagnostics, which includes:
-        - webquiz version
-        - python version
-        - TeX installation data
-        - Make4ht version
-        - WebQuiz Settings
-    '''
+def webquiz_diagnostics(metadata, settings=None):
+    """Report this installation without requiring a webserver or network access."""
     import platform
-    import requests
 
-    # a dictionary of the current requirements for webquiz
-    requirements = {
-      # 'luaxml':  '0.1m',
-        'make4ht': 'v0.3e',
-        'python':  '3.9',
-        'webquiz': '6.0.0'
-    }
-    version = { 
-        'make4ht': 'not installed',
-        'python':  'not installed',
-        'webquiz': '6not installed',
-        'webquiz': metadata.version
-    }  # will store the version info for each requirement
+    def version(command):
+        try:
+            result = subprocess.run(command, capture_output=True, text=True,
+                                    errors='replace', timeout=10)
+            lines = (result.stdout or result.stderr).strip().splitlines()
+            return lines[0] if lines else f'command exited with status {result.returncode}'
+        except (OSError, subprocess.TimeoutExpired) as error:
+            return f'unavailable ({error})'
 
-    # for printing red and green diagnostic messages
-    c = ColouredText()
-
-    # check for a local webserver
-    r = requests.get('http://localhost')
-    webserver = c.textcolour('green', 'OK')  if r.ok else c.textcolour('red', 'FAILED')
-
-    # find python version
-    version['python'] = platform.python_version()
-
-    # find make4ht version
-    try:
-        version['make4ht'] = run('make4ht --version').stdout.decode().strip().split()[-1]
-
-    except subprocess.CalledProcessError:
-        pass
-
-    # find the luaxml version...need to find luaxml.tex and read the version from there
-    try:
-        luaxml = shell_command('texdoc -ilM luaxml')
-    except subprocess.CalledProcessError:
-        pass
-
-    luaxml_tex = None
-    for bit in luaxml.split('\t'):
-        if bit.endswith('/luaxml.pdf'):
-            luaxml_tex = f'{bit[:-4]}.tex'
-            break
-
-    # check the installed version of luaxml
-    if luaxml_tex is not None and os.path.isfile(luaxml_tex):
-        with open(luaxml_tex) as lxml:
-            luaxml = lxml.read()
-        search = re.search(r'\\version{([0-9][^}]*)}', luaxml)
-        if search is not None and len(search.groups()) == 1:
-            version['luaxml'] = search.groups()[0]
-
-    # get information about the TeX installation
-    tex_version = run('pdflatex --version').stdout.decode().replace('\n', '\n    ')
-    tex_version = tex_version.split('\n')
-    tex_version = '\n'.join(tex_version[l] for l in [0,1,9,10,11])
-
-    # check the webquiz settings
-    webquiz_settings = run('webquiz --settings').stdout.decode().replace('\n', '\n    ')
-    if webquiz_settings.startswith('Please initialise'):
-        webquiz_settings = 'Not initialised'
-    version['webquiz'] = run('webquiz --version').stdout.decode().strip()
-    print(f'''
-WebQuiz diagnostics
--------------------
-System:    {platform.uname().system} version {platform.uname().release}
-Webserver: {webserver}
-
-WebQuiz:   {version["webquiz"]}
-Make4ht:   {version["make4ht"]:<6}   (expects > {requirements["make4ht"]})
-Python:    {version["python"]:<6}   (expects > {requirements["python"]})
-TeX installation:
-    {tex_version}
-
-WebQuiz settings:
-    {webquiz_settings}
-''')
-
+    print('WebQuiz diagnostics\n-------------------')
+    print(f'System:  {platform.system()} {platform.release()}')
+    print(f'WebQuiz: {metadata.version}')
+    print(f'Python:  {platform.python_version()} ({sys.executable})')
+    print(f'Kpsewhich: {version(["kpsewhich", "--version"])}')
+    print(f'Make4ht: {version(["make4ht", "--version"])}')
+    print(f'TeX:     {version(["pdflatex", "--version"])}')
+    if settings is not None:
+        print()
+        settings.list_settings()
