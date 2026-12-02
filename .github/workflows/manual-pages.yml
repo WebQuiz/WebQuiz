@@ -24,7 +24,8 @@ concurrency:
 
 jobs:
   build:
-    runs-on: ubuntu-24.04
+    # Ubuntu 24.04's make4ht predates the required --build-dir option.
+    runs-on: ubuntu-26.04
     timeout-minutes: 25
     steps:
       - name: Check out the release or requested source
@@ -56,7 +57,7 @@ jobs:
 
   deploy:
     needs: build
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
       pages: write
