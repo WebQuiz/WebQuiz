@@ -37,13 +37,30 @@ class Resources(HTMLParser):
     def __init__(self):
         super().__init__()
         self.urls = []
+        self.math_stack = []
 
     def handle_starttag(self, tag, attributes):
+        if tag == 'math' or self.math_stack:
+            self.math_stack.append(tag)
         values = dict(attributes)
         if tag in ('script', 'img', 'source') and values.get('src'):
             self.urls.append(values['src'])
         if tag == 'link' and values.get('rel') in ('stylesheet', 'icon'):
             self.urls.append(values['href'])
+
+    def handle_endtag(self, tag):
+        if tag in self.math_stack:
+            while self.math_stack.pop() != tag:
+                pass
+
+    def handle_startendtag(self, tag, attributes):
+        self.handle_starttag(tag, attributes)
+        self.handle_endtag(tag)
+
+    def handle_data(self, text):
+        tokens = {'mi', 'mn', 'mo', 'mtext', 'ms', 'annotation', 'annotation-xml', 'csymbol'}
+        if self.math_stack and self.math_stack[-1] not in tokens and text.strip():
+            raise ValueError('Invalid MathML text outside a token element: ' + text.strip()[:80])
 
 
 def validate_site(site):
@@ -75,7 +92,7 @@ def validate_site(site):
             raise ValueError('Unexpected file in Pages output: ' + str(path.relative_to(site)))
 
 
-def build_site(root=ROOT, output=None):
+def build_site(root=ROOT, output=None, *, verbose=False):
     root = Path(root).resolve()
     output = Path(output or root / 'build/pages').resolve()
     # Rebuild only directories belonging to this tool, never arbitrary source trees.
@@ -104,8 +121,10 @@ def build_site(root=ROOT, output=None):
                    '--webquiz-layout', 'webquiz_layout', '--make4ht', '',
                    '--web-directory', str(site), MANUAL + '.tex']
         try:
-            subprocess.run(command, cwd=work, env=docs.build_environment(root), check=True,
-                           capture_output=True, text=True, errors='replace', timeout=600)
+            result = subprocess.run(command, cwd=work, env=docs.build_environment(root), check=True,
+                                    capture_output=True, text=True, errors='replace', timeout=600)
+            if verbose:
+                print(result.stdout + result.stderr, flush=True)
         except subprocess.CalledProcessError as error:
             raise RuntimeError('Manual conversion failed:\n' +
                                (error.stdout + error.stderr)[-9000:]) from error
@@ -147,10 +166,11 @@ def build_site(root=ROOT, output=None):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, help='static site directory (default: build/pages)')
+    parser.add_argument('--verbose', action='store_true', help='show TeX4ht conversion diagnostics')
     options = parser.parse_args(argv)
     print('Building the interactive manual; TeX4ht may take a few minutes…', flush=True)
     try:
-        output = build_site(output=options.output)
+        output = build_site(output=options.output, verbose=options.verbose)
     except (OSError, ValueError, RuntimeError) as error:
         parser.exit(1, str(error) + '\n')
     print('Pages site ready: ' + str(output))

@@ -39,7 +39,8 @@ class PagesTests(unittest.TestCase):
         (site / (pages.MANUAL + '.html')).write_text(
             '<meta name="webquiz-data-version" content="' + 'a' * 64 + '">'
             '<script src="./_assets/javascript/webquiz.js"></script>'
-            '<link rel="stylesheet" href="./_assets/css/webquiz-default.css">')
+            '<link rel="stylesheet" href="./_assets/css/webquiz-default.css">'
+            '<math><mi>x</mi><mo>+</mo><mn>2</mn></math>')
 
     def test_build_contains_portable_assets_data_and_index_and_rebuilds_cleanly(self):
         with patch.object(pages.subprocess, 'run', side_effect=self.compile):
@@ -73,10 +74,13 @@ class PagesTests(unittest.TestCase):
                 (site / 'private.json').write_text('answers')
             elif self.fault == 'missing data':
                 next((site / pages.MANUAL).glob('wq-*.js')).unlink()
+            elif self.fault == 'mathml':
+                path = site / (pages.MANUAL + '.html')
+                path.write_text(path.read_text() + '<math><mrow>x + 2</mrow></math>')
             else:
                 path = site / (pages.MANUAL + '.html')
                 path.write_text(path.read_text().replace('./_assets/javascript/webquiz.js', self.fault))
-        for self.fault in ('source', 'missing data', 'http://localhost/runtime.js',
+        for self.fault in ('source', 'missing data', 'mathml', 'http://localhost/runtime.js',
                            '/_assets/javascript/webquiz.js', '../runtime.js', 'missing.js'):
             with self.subTest(fault=self.fault), patch.object(pages.subprocess, 'run', side_effect=bad):
                 with self.assertRaises(ValueError):

@@ -49,7 +49,7 @@ jobs:
             texlive-pictures texlive-extra-utils texlive-plain-generic \
             cm-super-minimal dvisvgm ghostscript
       - name: Build the interactive manual with matching web assets
-        run: python3 -B tools/webquiz_pages.py
+        run: python3 -B tools/webquiz_pages.py --verbose
       - name: Upload the website
         uses: actions/upload-pages-artifact@v3
         with:
