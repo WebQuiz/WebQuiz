@@ -1,4 +1,20 @@
+# --------------------------------------------------------------------------
+#   webquiz-dutch.lang | Dutch translations for the WebQuiz interface
+# --------------------------------------------------------------------------
+#
+#   Copyright (C) Andrew Mathas, University of Sydney
+#
+#   Distributed under the terms of the GNU General Public License (GPL)
+#                 http://www.gnu.org/licenses/
+#
+#   This file is part of the WebQuiz system.
+#
+#   <Andrew.Mathas@sydney.edu.au>
+# --------------------------------------------------------------------------
+
+# WebQuizBodyStart
 html_lang           = nl
+copyright label     = Auteursrecht
 answer              = Antwoord
 check answer        = Antwoord controleren
 choice              = Keuze {}:
@@ -33,3 +49,20 @@ results not saved   = Uw quiz is afgerond, maar de resultaten zijn niet opgeslag
 marking failed      = De beoordelingsserver heeft niet bevestigd dat de resultaten zijn opgeslagen
 quiz load failed    = De quiz kon niet worden geladen. Vernieuw de pagina of neem contact op met de maker van de quiz.
 runtime load failed = Het WebQuiz-programma kon niet worden geladen. Controleer uw verbinding of vraag de maker van de quiz om het adres en de versie van de WebQuiz-bestanden te controleren.
+math load failed    = Numerieke antwoorden kunnen niet worden nagekeken. Herlaad de pagina of neem contact op met de auteur van de quiz.
+request timed out   = Het verzoek duurde te lang. Probeer het opnieuw.
+assessment notice            = Deze quiz bewaart uw antwoorden, uw identificatie en de voortgang van uw poging in deze browser. Op een gedeeld apparaat kan iemand anders uw poging mogelijk voortzetten.
+assessment submission notice = Bij het indienen worden uw identificatie en resultaten of antwoorden naar de beoordelingsdienst van de quizorganisator gestuurd. Vraag de organisator naar het gebruik en de bewaartermijn.
+leave quiz                   = Quiz verlaten
+responses ready              = Quiz voltooid. Uw antwoorden kunnen worden ingediend.
+responses saved              = Uw antwoorden zijn opgeslagen door de beoordelingsdienst.
+crypto unavailable  = Deze quiz vereist HTTPS en een browser die Web Crypto ondersteunt. Open het HTTPS-adres of neem contact op met de maker van de quiz.
+loading              = Quiz laden…
+skip question        = Naar de vraag
+progress             = Vraag {current} van {total}; {answered} beantwoord
+answered             = beantwoord
+retry                = Opnieuw proberen
+download answers     = Mijn antwoorden downloaden
+submission failed    = Uw antwoorden konden niet worden opgeslagen. Probeer het opnieuw of download een kopie.
+
+# WebQuizBodyEnd

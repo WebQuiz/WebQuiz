@@ -1,5 +1,5 @@
 % -----------------------------------------------------------------------
-%   webquiz-ini.sty | read the webquiz.ini file into pgfkeys
+%   webquiz-ini.code.tex | read webquiz.ini into an expl3 property list
 % -----------------------------------------------------------------------
 %
 %   Copyright (C) Andrew Mathas, University of Sydney
@@ -7,46 +7,58 @@
 %   Distributed under the terms of the GNU General Public License (GPL)
 %               http://www.gnu.org/licenses/
 %
-%   This file is part of the webquiz system.
+%   This file is part of the WebQuiz system.
 %
 %   <Andrew.Mathas@sydney.edu.au>
 % ----------------------------------------------------------------------
 
-%% Read the webquiz.ini file into \pgfkeys for later use so that we
-%% don't need to hard-code version information. We allow unknown keys so
-%% that we can slurp in all of the information in the file into
-%% \pgfkeys{/webquiz}
-\RequirePackage{pgfkeys}
-\pgfkeys{/webquiz/.is family, /webquiz,
-  % allow arbitrary unknown keys and set with \pgfkeyssetvalue
-  .unknown/.code={\pgfkeyssetvalue{\pgfkeyscurrentpath/\pgfkeyscurrentname}{#1}},
-}
-\newcommand\webquiz[1]{\pgfkeysvalueof{/webquiz/#1}}
+% LaTeX file identification requires a numeric date. The readable ini date
+% can include a time zone, and a prerelease version can contain a dash.
+% Passing that text directly to \ProvidesClass confuses LaTeX's date parser.
+\ExplSyntaxOn
 
-% split input line into key-value pairs -- necessary as commas can appear in the value
-\RequirePackage{xparse}
-% \AddIniFileKeyValue{key=value} - take a single argument and split it on =
-\NewDocumentCommand{\AddIniFileKeyValue}{ >{\SplitList{=}} m }{%
-  \AddIniFileValue #1%
-}
-% put a key-value pair into \pgfkeys{/webquiz}
-% \AddIniFile{key}{value}  - note that value may contain commas
-\newcommand\AddIniFileValue[2]{\expandafter\pgfkeys\expandafter{/webquiz,#1={#2}}}
+\prop_new:N \l__WebQuiz_prop
 
-% read the webquiz.ini file into \pgfkeys{/webquiz}
-\newread\inifile% file handler
-\def\apar{\par}% \ifx\par won't work but \ifx\apar will
-\newcommand\AddEntry[1]{\expandafter\pgfkeys\expandafter{/webquiz, #1}}
-\openin\inifile=webquiz.ini% open file for reading
-\loop\unless\ifeof\inifile% loop until end of file
-  \read\inifile to \iniline% read line from file
-  \ifx\iniline\apar% test for, and ignore, \par
-  \else%
-    \ifx\iniline\empty\relax% skip over empty lines/comments
-    \else\expandafter\AddIniFileKeyValue\expandafter{\iniline}
-    \fi%
-  \fi%
-\repeat% end of file reading loop
-\closein\inifile% close input file
+\cs_new_protected:Npn \__WebQuiz_read_line:w #1 = #2 \q_stop
+{
+  \prop_put:Nxx \l__WebQuiz_prop { \tl_trim_spaces:n {#1} } { \tl_trim_spaces:n {#2} }
+}
+
+\ior_new:N \l__WebQuiz_ior
+\ior_open:Nn \l__WebQuiz_ior { webquiz.ini }
+\ior_str_map_inline:Nn \l__WebQuiz_ior
+{
+  \tl_if_in:nnT {#1} { = } { \__WebQuiz_read_line:w #1 \q_stop }
+}
+\ior_close:N \l__WebQuiz_ior
+
+\NewExpandableDocumentCommand\WebQuizIni{m}{ \prop_item:Nn \l__WebQuiz_prop {#1} }
+
+\tl_set:Nx \l_tmpa_tl { \WebQuizIni{release~date} }
+\exp_args:NnV \regex_extract_once:nnNTF
+  { \A \s* (\d{4}) [-/] (\d{2}) [-/] (\d{2}) } \l_tmpa_tl \l_tmpa_seq
+  {
+    \cs_gset:Npx \WebQuizReleaseDate
+      { \seq_item:Nn \l_tmpa_seq {2} / \seq_item:Nn \l_tmpa_seq {3} / \seq_item:Nn \l_tmpa_seq {4} }
+  }
+  {
+    \exp_args:NnV \regex_extract_once:nnNTF
+      { \A \s* (\d{1,2}) \s+ ([A-Za-z]+) \s+ (\d{4}) } \l_tmpa_tl \l_tmpa_seq
+      {
+        \cs_gset:Npx \WebQuizReleaseDate
+          {
+            \seq_item:Nn \l_tmpa_seq {4} /
+            \exp_args:Nf \str_case:nnF { \seq_item:Nn \l_tmpa_seq {3} }
+              { {January}{01} {February}{02} {March}{03} {April}{04}
+                {May}{05} {June}{06} {July}{07} {August}{08}
+                {September}{09} {October}{10} {November}{11} {December}{12} }
+              {00} /
+            \int_compare:nNnT { \seq_item:Nn \l_tmpa_seq {2} } < {10} {0}
+            \seq_item:Nn \l_tmpa_seq {2}
+          }
+      }
+      { \PackageError{webquiz}{Invalid~release~date~in~webquiz.ini}{Use~YYYY-MM-DD~or~day~Month~year.} }
+  }
+\ExplSyntaxOff
 
 \endinput

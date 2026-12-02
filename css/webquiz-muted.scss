@@ -1,6 +1,6 @@
-/*
+/*!
  * -----------------------------------------------------------------------
- *   webquiz-muted.css | colour specifications for dark theme
+ *   webquiz-muted.css | colour specifications for muted theme
  * -----------------------------------------------------------------------
  *
  *   Copyright (C) Andrew Mathas, University of Sydney
@@ -14,65 +14,18 @@
  * ----------------------------------------------------------------------
  */
 
-// sass variables for the colours used in the quizzes
+// Soft stone and taupe, with quiet outlined controls.
+@use "sass:color";
+$theme-Text:             #3e3d3a;
+$theme-BackGround:       #f8f7f3;
+$theme-Heading:          #655f55;
+$theme-Surface:          #e3e0d8;
+$theme-Highlight:        #a8a08e;
 
-  $Text:           #373737;
-  $BackGround:     #F4F4F4;
-  $LinkColor:       blue;
-
-  $Heading:        #C0B283;
-  $Subheading:     #bd960f;
-
-  $QuestionPart:   lighten($Heading, 8%);
-
-  $ButtonBG:       #DCD0C0;
-  $ButtonBorder:   darken($ButtonBG, 40%);
-  $ButtonHover:    #ba6513;
-  $ButtonSelected: #bd7209;
-
-  $Dazzle:         #261868;
-
-  $FeedbackBG:     $ButtonBG;
-  $FeedbackBorder: darken($FeedbackBG, 40%);
-  $FeedbackText:   lighten($FeedbackBG, 20%);
-
-  $SideMenuText:   #655d41;
-
-  $WarningBG:      #E37222;
-  $WarningBorder:  darken($WarningBG, 60%);
-  $WarningFG:      lighten($WarningBG, 90%);
-
-  $BreadCrumbBG:   darken($Heading, 50%);
-  $BreadCrumbFG:   darken($BackGround, 30%);
-  @function breadcrumb-step($step) {
-    @return lighten($BreadCrumbBG, ($step*5%));
-  }
-
-  $DropDownFG:     #804000;
-
-  $Copyright:      $BreadCrumbBG;
-  $School:         lighten($Copyright, 10%);
-
-  $ListMarker:    '\027A3';
-
-  $HeadingFont: Verdana, Arial, Helvetica, sans-serif;
-
-  $AnsweredButtonBG:  #FFF8DC;
-  $AnsweredButtonFG:  blue;
-
-  $BlankButtonBG:  #FFF8DC;
-  $BlankButtonFG:  black;
-
-  $CrossButtonBot: slateblue;
-  $CrossButtonFG:  red;
-  $CrossButtonTop: white;
-
-  $StarButtonBot: green;
-  $StarButtonFG:  yellow;
-  $StarButtonTop: yellow;
-
-  $TickButtonBot: yellow;
-  $TickButtonFG:  green;
-  $TickButtonTop: red;
-
-@import "webquiz";
+@use "webquiz" as * with (
+    $Text: $theme-Text,
+    $BackGround: $theme-BackGround,
+    $Heading: $theme-Heading,
+    $Surface: $theme-Surface,
+    $Highlight: $theme-Highlight
+);

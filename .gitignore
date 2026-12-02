@@ -1,3 +1,4 @@
+.sass-cache
 *.html
 bin/*
 css/*.css.map
@@ -16,11 +17,12 @@ doc/examples/quiz-page-*.tex
 doc/examples/quizindex.js
 doc/examples/theme-*.tex
 doc/makedoc-*
-doc/README.rst
+doc/webquiz-online-manual*x.svg
+doc/webquiz-online-manual.pdf
 doc/webquiz-online-manual/
 doc/webquiz.1
+doc/webquiz.pdf
 doc/webquiz.languages
-doc/webquiz.rst
 doc/webquiz.settings
 doc/webquiz.themes
 doc/webquiz.usage
@@ -28,6 +30,19 @@ install/*
 javascript/webquiz-min.js
 latex/ls-R
 tests/*.output
-tests/*/
 webquiz-*.zip
 webquiz-*/
+
+# Approved reference images belong in version control.
+!doc/examples/*-good.png
+
+/webquiz.ctan
+
+# Local submissions saved by the optional CGI results recorder.
+/webquiz/results/
+
+# Generated private answer keys must never enter public assets or source control.
+.webquiz-private/
+
+# Detailed regression diagnostics, generated only on failure.
+/tests/.check-test-logs/

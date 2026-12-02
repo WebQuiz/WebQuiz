@@ -1,8 +1,26 @@
+<!--
+============================================================================
+  WebQuiz | Package README installation and licence information
+============================================================================
+  Copyright (C) Andrew Mathas, University of Sydney
+
+  Distributed under the terms of the GNU General Public License (GPL),
+  version 3 or later. https://www.gnu.org/licenses/
+
+  This file is part of the WebQuiz system.
+  <Andrew.Mathas@sydney.edu.au>
+============================================================================
+-->
+
 ## Installation
 
 Install WebQuiz with your TeX distribution's package manager. You need Python
-@PYTHON@ and a LaTeX distribution including TeX4ht and
+@PYTHON@ and LaTeX 2020-10-01 or later, including TeX4ht and
 [make4ht](https://ctan.org/pkg/make4ht).
+
+The converter uses only Python's standard library. Its AES implementation is
+bundled with WebQuiz, so no additional Python packages or encryption tools need
+to be installed.
 
 Generated quizzes use the WebQuiz CSS and JavaScript from a CDN by default.
 Upload the generated HTML and its resource directory together to your web host.
@@ -46,14 +64,41 @@ The optional `pst2pdf` path additionally needs `pst2pdf`, `dvips`, Ghostscript a
 ## Documentation and development
 
 - [Package documentation on CTAN](https://ctan.org/pkg/webquiz)
-- [Development repository](https://github.com/webquiz/release)
-- [Issue tracker](https://github.com/webquiz/release/issues)
+- [Development repository](https://github.com/WebQuiz/WebQuiz)
+- [Issue tracker](https://github.com/WebQuiz/WebQuiz/issues)
 
-The [repository README](https://github.com/webquiz/release#maintainer-commands)
+The [repository README](https://github.com/WebQuiz/WebQuiz#maintainer-commands)
 describes maintainer commands, screenshot testing and checkout development.
-These tools require the source checkout rather than the installed CTAN layout. Quizzes run in the browser; no quiz-marking server is required.
-Answers and feedback are obfuscated to discourage casual inspection. Browser-side
-quiz data remains accessible to anyone who examines the page's code.
+These tools require the source checkout rather than the installed CTAN layout.
+Ordinary quizzes run in the browser without a marking server.
+Browser-marked answers and feedback are encrypted with AES-256-GCM. Each build
+has a fresh random key in its matching HTML page, separately from the
+`wq-*.js` data file. The data file alone cannot be decrypted without that key;
+the complete working page still allows its answers to be recovered. These
+quizzes require HTTPS and Web Crypto support, with localhost allowed for local
+previews. The page can be moved to another directory without changing its key.
+The new runtime rejects older unreleased data files: rebuild those quizzes.
+Successful builds remove obsolete generated hashed data files locally. Open
+pages check their HTML every minute while visible and when returning to the
+tab, and reload if its embedded quiz revision has changed. This is independent
+of the WebQuiz software version and needs no separate version file. Failed
+checks leave a loaded quiz running. For a manual upload, copy resources before
+HTML, then remove obsolete hashed data from the web server. Saved progress is restored only if the quiz
+specification is unchanged.
+
+For server marking, use `markingmode=grade` and `markingapi={URL}` class
+options. This omits answers from public data and writes private `QUIZ.json`
+and versioned `QUIZ-VERSION.json` files for the receiver. Keep these outside
+publicly accessible directories. `--web-directory` and `--api-directory`
+select public and private destinations; corresponding rc settings and class
+options are described in the manual. Install the sample receiver with
+`webquiz_grading.py` and `webquiz_config.py`, and configure it using `--rcfile`,
+`--api-directory`, `--results-directory` and, optionally, `--marking-mode`.
+The receiver chooses the results destination using its own CLI or rc settings;
+quiz conversion does not set it. The sample CGI receiver uses Unix file locking
+(`fcntl`) and needs a Unix-like server; this requirement does not apply to the
+computer used to create quizzes. Static hosting alone cannot run the receiver. Neither mode authenticates
+students or enforces a single attempt per person.
 
 ## Authors and licence
 

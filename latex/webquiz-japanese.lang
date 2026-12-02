@@ -1,4 +1,20 @@
+# --------------------------------------------------------------------------
+#   webquiz-japanese.lang | Japanese translations for the WebQuiz interface
+# --------------------------------------------------------------------------
+#
+#   Copyright (C) Andrew Mathas, University of Sydney
+#
+#   Distributed under the terms of the GNU General Public License (GPL)
+#                 http://www.gnu.org/licenses/
+#
+#   This file is part of the WebQuiz system.
+#
+#   <Andrew.Mathas@sydney.edu.au>
+# --------------------------------------------------------------------------
+
+# WebQuizBodyStart
 html_lang           = ja
+copyright label     = 著作権
 answer              = 回答
 check answer        = 回答を確認する
 choice              = 選択肢 {} は
@@ -33,3 +49,20 @@ results not saved   = クイズは終了しましたが、結果は保存され�
 marking failed      = 採点サーバーから結果の保存を確認できませんでした
 quiz load failed    = クイズを読み込めませんでした。ページを再読み込みするか、クイズの作成者にお問い合わせください。
 runtime load failed = WebQuizプログラムを読み込めませんでした。接続を確認するか、クイズの作成者にWebQuizファイルのアドレスとバージョンの確認を依頼してください。
+math load failed    = 数値回答を採点できません。ページを再読み込みするか、クイズの作成者に連絡してください。
+request timed out   = リクエストがタイムアウトしました。もう一度お試しください。
+assessment notice            = このクイズは、回答、識別情報、受験状況をこのブラウザーに保存します。共用端末では、他の人があなたの受験を再開できる場合があります。
+assessment submission notice = 提出すると、識別情報と成績または回答がクイズ主催者の採点サービスに送信されます。利用目的と保存期間については主催者にお問い合わせください。
+leave quiz                   = クイズを終了
+responses ready              = クイズが終了しました。回答を提出できます。
+responses saved              = 採点サービスに回答が保存されました。
+crypto unavailable  = このクイズにはHTTPSとWeb Crypto対応のブラウザーが必要です。HTTPSのアドレスを開くか、クイズの作成者にお問い合わせください。
+loading              = クイズを読み込み中…
+skip question        = 問題へ移動
+progress             = 問題 {current} / {total}；回答済み {answered}
+answered             = 回答済み
+retry                = 再試行
+download answers     = 自分の回答をダウンロード
+submission failed    = 回答を保存できませんでした。再試行するか、コピーをダウンロードしてください。
+
+# WebQuizBodyEnd

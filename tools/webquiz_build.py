@@ -1,12 +1,30 @@
+#!/usr/bin/env python3
+# ------------------------------------------------------------------------------
+#     webquiz_build.py | Shared WebQuiz documentation and theme builds
+# ------------------------------------------------------------------------------
+#     Copyright (C) Andrew Mathas, University of Sydney
+#
+#     Distributed under the terms of the GNU General Public License (GPL),
+#     version 3 or any later version.
+#                   https://www.gnu.org/licenses/
+#
+#     This file is part of the WebQuiz system.
+#
+#     <Andrew.Mathas@sydney.edu.au>
+# ------------------------------------------------------------------------------
+#
+
 """Documentation builds shared by setup.py and the standalone doc/makedoc command.
 
 Build dependencies stay here; the quiz converter does not import this module.
 """
+
 import argparse
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -16,6 +34,45 @@ from urllib.parse import quote
 ROOT = Path(__file__).resolve().parents[1]
 BADGES_BEGIN = '<!-- BEGIN WEBQUIZ BADGES -->'
 BADGES_END = '<!-- END WEBQUIZ BADGES -->'
+
+
+def source_header(filename, description, prefix):
+    """Identify generated public files without changing their rendered content."""
+    lines = [
+        '-' * 78,
+        f'    {filename} | {description}',
+        '-' * 78,
+        '    Copyright (C) Andrew Mathas, University of Sydney',
+        '',
+        '    Distributed under the terms of the GNU General Public License (GPL),',
+        '    version 3 or any later version.',
+        '                  https://www.gnu.org/licenses/',
+        '',
+        '    This file is part of the WebQuiz system.',
+        '',
+        '    <Andrew.Mathas@sydney.edu.au>',
+        '-' * 78,
+    ]
+    return '\n'.join(prefix + (' ' + line if line else '') for line in lines) + '\n'
+
+
+def source_snippet(filename, description, content):
+    return (source_header(filename, description, '#') + '\n# WebQuizBodyStart\n'
+            + content.rstrip() + '\n# WebQuizBodyEnd\n')
+
+
+def snippet_body(text):
+    """Read marked generated content while still accepting older plain snippets."""
+    start, end = '# WebQuizBodyStart', '# WebQuizBodyEnd'
+    lines = text.splitlines()
+    if start not in lines and end not in lines:
+        return text.rstrip()
+    if lines.count(start) != 1 or lines.count(end) != 1:
+        raise ValueError('Generated snippet needs exactly one body range')
+    first, last = lines.index(start), lines.index(end)
+    if first >= last:
+        raise ValueError('Generated snippet body markers are reversed')
+    return '\n'.join(lines[first + 1:last]).rstrip()
 
 
 def metadata(root):
@@ -39,7 +96,7 @@ def badges(root):
     version = quote(values['version'].replace('-', '--'), safe='')
     python = python_requirement(root)
     python_url = quote(python, safe='')
-    repository = 'https://' + values.get('repository', 'github.com/webquiz/release').removeprefix('https://')
+    repository = 'https://' + values.get('repository', 'github.com/WebQuiz/WebQuiz').removeprefix('https://')
     return '\n'.join([
         BADGES_BEGIN,
         f'[![Checkout version](https://img.shields.io/badge/version-{version}-success)]({repository})',
@@ -51,14 +108,26 @@ def badges(root):
     ])
 
 
-def expected_readme(root):
+def expected_readme(root, usage=None):
     root = Path(root)
     top = (root / 'doc/README-top.md').read_text(encoding='utf-8').rstrip()
     bottom = (root / 'doc/README-bottom.md').read_text(encoding='utf-8').rstrip()
     for key, value in {'PYTHON': python_requirement(root), 'COPYRIGHT': metadata(root)['copyright']}.items():
         bottom = bottom.replace('@' + key + '@', value)
-    usage = (root / 'doc/webquiz.usage').read_text(encoding='utf-8').rstrip()
-    return badges(root) + '\n\n' + top + '\n\n```text\n' + usage + '\n```\n\n' + bottom + '\n'
+    if usage is None:
+        usage = (root / 'doc/webquiz.usage').read_text(encoding='utf-8')
+    usage = snippet_body(usage)
+    notice = ''
+    first_comment = re.match(r'\A(<!--[\s\S]*?-->)\s*', top)
+    if first_comment and all(value in first_comment[1] for value in
+                             ('WebQuiz', 'GNU General Public License')):
+        notice = first_comment[1] + '\n\n'
+        top = top[first_comment.end():]
+    bottom_comment = re.match(r'\A(<!--[\s\S]*?-->)\s*', bottom)
+    if bottom_comment and all(value in bottom_comment[1] for value in
+                              ('WebQuiz', 'GNU General Public License')):
+        bottom = bottom[bottom_comment.end():]
+    return notice + badges(root) + '\n\n' + top + '\n\n```text\n' + usage + '\n```\n\n' + bottom + '\n'
 
 
 def atomic_write(path, text):
@@ -87,7 +156,10 @@ def refresh_badges(root):
 
 
 def build_environment(root):
-    return {**os.environ, 'TEXINPUTS': str(Path(root) / 'latex') + os.pathsep + os.environ.get('TEXINPUTS', '') + os.pathsep}
+    root = Path(root).resolve()
+    paths = [str(root / 'latex'), str(root / 'doc'), os.environ.get('TEXINPUTS', ''), '']
+    return {**os.environ, 'TEXINPUTS': os.pathsep.join(paths), 'PYTHONDONTWRITEBYTECODE': '1',
+            'COLUMNS': '80', 'NO_COLOR': '1'}
 
 
 def run(command, root=ROOT, cwd=None):
@@ -100,7 +172,7 @@ def run(command, root=ROOT, cwd=None):
 
 
 def image_command(root, arguments):
-    return ['uv', 'run', '--script', str(Path(root) / 'doc/examples/makeimages.py'), *arguments]
+    return ['uv', 'run', '--script', str(Path(root) / 'doc/examples/check_images.py'), *arguments]
 
 
 def build_images(root=ROOT, arguments=()):
@@ -113,8 +185,9 @@ def build_images(root=ROOT, arguments=()):
         return 1
 
 
-def generate_lists(root):
+def expected_lists(root):
     root = Path(root)
+    outputs = {}
     for name, macro, pattern, prefix, title in [
         ('languages', 'WebQuizLanguages', 'latex/webquiz-*.lang', 'webquiz-', True),
         ('themes', 'WebQuizThemes', 'css/webquiz-*.scss', 'webquiz-', False),
@@ -125,24 +198,39 @@ def generate_lists(root):
         if title:
             names = [name.capitalize() for name in names]
         values = ', '.join(names[:-1]) + ',, ' + names[-1] if len(names) > 1 else names[0]
-        atomic_write(root / ('doc/webquiz.' + name),
-                     '% Generated from ' + pattern + '; do not edit.\n' +
-                     '\\newcommand\\' + macro + '{' + values + '}\n')
+        outputs['webquiz.' + name] = (
+            source_header('webquiz.' + name, 'Generated WebQuiz ' + name + ' list', '%') +
+            '% Generated from ' + pattern + '; do not edit.\n' +
+            '\\newcommand\\' + macro + '{' + values + '}\n')
+    return outputs
+
+
+def generate_lists(root):
+    for name, text in expected_lists(root).items():
+        atomic_write(Path(root) / 'doc' / name, text)
+
+
+def expected_usage(root):
+    result = run([sys.executable, Path(root) / 'webquiz/webquiz.py', '--help'], root)
+    return source_snippet('webquiz.usage', 'Generated WebQuiz command-line help',
+                          result.stdout.replace('webquiz.py', 'webquiz'))
 
 
 def generate_usage(root):
-    result = run([sys.executable, Path(root) / 'webquiz/webquiz.py', '--help'], root)
-    atomic_write(Path(root) / 'doc/webquiz.usage', result.stdout.replace('webquiz.py', 'webquiz'))
+    atomic_write(Path(root) / 'doc/webquiz.usage', expected_usage(root))
 
 
 def default_settings(root):
     # Read class defaults without constructing settings, so personal rc files
     # (including private marking APIs) cannot leak into the published manual.
     code = '''import importlib.util, json, sys
+from pathlib import Path
 sys.path.insert(0, sys.argv[1])
 spec = importlib.util.spec_from_file_location('webquiz_cli', sys.argv[1] + '/webquiz.py')
 module = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(module)
+# Read the source directly: cached bytecode can be older than an edit that
+# preserves the file's length and timestamp granularity.
+exec(compile(Path(spec.origin).read_text(encoding='utf-8'), spec.origin, 'exec'), module.__dict__)
 print(json.dumps({key.replace('_', '-'): item.get('default', module.metadata.version if key == 'version' else '')
                   for key, item in module.WebQuizSettings.settings.items()}))
 '''
@@ -150,17 +238,19 @@ print(json.dumps({key.replace('_', '-'): item.get('default', module.metadata.ver
     return json.loads(result.stdout)
 
 
-def generate_settings(root):
+def expected_settings(root):
     values = default_settings(root)
     width = max(map(len, values))
-    atomic_write(Path(root) / 'doc/webquiz.settings', 'WebQuiz default settings\n' +
-                 '\n'.join(key.ljust(width) + ' = ' + str(values[key]) for key in sorted(values)) + '\n')
+    return source_snippet('webquiz.settings', 'Generated WebQuiz default settings',
+        'WebQuiz default settings\n' + '\n'.join(
+            key.ljust(width) + ' = ' + str(values[key]) for key in sorted(values)))
 
 
-def generate_readme(root):
-    root = Path(root)
-    refresh_badges(root)
-    text = expected_readme(root)
+def generate_settings(root):
+    atomic_write(Path(root) / 'doc/webquiz.settings', expected_settings(root))
+
+
+def expected_manpage(root, text):
     # Feed Pandoc the body only: web badge images do not belong in a Unix man page.
     body = text.split(BADGES_END, 1)[1].lstrip()
     with tempfile.TemporaryDirectory(prefix='webquiz-manpage-') as directory:
@@ -170,7 +260,34 @@ def generate_readme(root):
         run(['pandoc', '-f', 'gfm', '-s', '-t', 'man', '--metadata=title:WEBQUIZ',
              '--metadata=section:1', source, '-o', output], root)
         # Publish only after conversion succeeds, retaining any previous man page.
-        atomic_write(root / 'doc/webquiz.1', output.read_text(encoding='utf-8'))
+        text_man = output.read_text(encoding='utf-8')
+        first, separator, rest = text_man.partition('\n')
+        notice = source_header('webquiz.1', 'WebQuiz command-line manual', r'.\"')
+        # Keep the roff preprocessor hint on the first line when Pandoc emits it.
+        if first.startswith("'") and separator:
+            text_man = first + separator + notice + rest
+        else:
+            text_man = notice + text_man
+        return text_man
+
+
+def expected_sources(root=ROOT):
+    """Derive every generated documentation file without editing the checkout."""
+    outputs = expected_lists(root)
+    outputs['webquiz.usage'] = expected_usage(root)
+    outputs['webquiz.settings'] = expected_settings(root)
+    outputs['README.md'] = expected_readme(root, usage=outputs['webquiz.usage'])
+    outputs['webquiz.1'] = expected_manpage(root, outputs['README.md'])
+    return outputs
+
+
+def generate_readme(root):
+    root = Path(root)
+    text = expected_readme(root)
+    text_man = expected_manpage(root, text)
+    # All conversions must succeed before any existing output is replaced.
+    refresh_badges(root)
+    atomic_write(root / 'doc/webquiz.1', text_man)
     atomic_write(root / 'doc/README.md', text)
 
 
@@ -181,14 +298,34 @@ def generate_sources(root=ROOT):
     generate_readme(root)
 
 
+def sass_executable():
+    """Prefer Dart Sass, including conventional pnpm locations after PATH."""
+    directories = os.get_exec_path() + [str(Path.home()/'Library/pnpm'),
+                                      str(Path.home()/'.local/share/pnpm')]
+    candidates = [shutil.which('sass', path=folder) for folder in directories]
+    for candidate in dict.fromkeys(candidates):
+        if candidate is None:
+            continue
+        try:
+            version = subprocess.run([candidate, '--version'], capture_output=True,
+                                     text=True, timeout=5)
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if version.returncode == 0 and 'Ruby' not in version.stdout:
+            return candidate
+    return None
+
+
 def build_themes(root=ROOT):
     root = Path(root)
-    help_text = run(['sass', '--help'], root).stdout
-    map_option = '--sourcemap=none' if '--sourcemap' in help_text else '--no-source-map'
+    compiler = sass_executable()
+    if compiler is None:
+        raise RuntimeError('Dart Sass is required to build themes; install it with pnpm add -g sass')
+    map_option = '--no-source-map'
     for source in sorted((root / 'css').glob('webquiz-*.scss')):
         with tempfile.TemporaryDirectory(prefix='webquiz-sass-') as directory:
             css = Path(directory) / source.with_suffix('.css').name
-            run(['sass', '--style', 'compressed', map_option, source, css], root)
+            run([compiler, '--style', 'compressed', map_option, source, css], root)
             atomic_write(source.with_suffix('.css'), css.read_text(encoding='utf-8'))
         example = root / 'doc/examples' / ('theme-' + source.stem.removeprefix('webquiz-') + '.tex')
         if not example.exists():
@@ -199,8 +336,25 @@ def build_themes(root=ROOT):
 
 def build_pdf(root=ROOT, online=False):
     name = 'webquiz-online-manual' if online else 'webquiz'
-    run(['latexmk', '-pdfps' if online else '-pdf', '-interaction=nonstopmode', '-halt-on-error', name + '.tex'],
-        root, Path(root) / 'doc')
+    print(f'Building {name}.pdf\n    LaTeX may need several passes…', flush=True)
+    doc = Path(root).resolve() / 'doc'
+    command = ['latexmk', '-pdf', '-interaction=nonstopmode', '-halt-on-error']
+    if (doc / '.latexmkrc').is_file():
+        command.extend(['-r', doc / '.latexmkrc'])
+    # TeX4ht references and failed printable builds must never modify the
+    # working manual. Resolve source-relative inputs through TEXINPUTS and
+    # keep every compiler output in the private build directory.
+    with tempfile.TemporaryDirectory(prefix='.' + name + '-pdf-', dir=doc) as directory:
+        build = Path(directory)
+        run([*command, doc / (name + '.tex')], root, build)
+        outputs = [(build / (name + suffix), doc / (name + suffix))
+                   for suffix in ('.log', '.fls', '.pdf')]
+        for output, _ in outputs:
+            if output.suffix != '.fls' and not output.is_file():
+                raise RuntimeError('Manual build did not produce ' + output.name)
+        for output, destination in outputs:
+            if output.is_file():
+                output.replace(destination)
 
 
 def check_examples(root=ROOT):

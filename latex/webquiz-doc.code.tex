@@ -1,4 +1,5 @@
 %-----------------------------------------------------------------------------
+%  webquiz-doc.code.tex | Shared code for the WebQuiz documentation
 %  Copyright (C) 2004-2025 Andrew Mathas, University of Sydney
 %
 %  Distributed under the terms of the GNU General Public License (GPL)
@@ -19,7 +20,7 @@
 \RequirePackage{enumitem}
 \setlist[itemize]{nosep}
 \setlist[description]{
-    font=\sffamily\bfseries\color{Brown},
+    font=\sffamily\bfseries\color{WebQuizDocAccent},
     labelwidth=\textwidth,
     leftmargin=2em
 }
@@ -28,6 +29,47 @@
 
 \RequirePackage{xspace}
 \RequirePackage[svgnames]{xcolor}
+
+% Shared documentation palette: warm browns and restrained syntax accents.
+\definecolor{WebQuizDocInk}{HTML}{43362D}
+\definecolor{WebQuizDocAccent}{HTML}{79543D}
+\definecolor{WebQuizDocRule}{HTML}{B39B86}
+\definecolor{WebQuizDocPaper}{HTML}{FAF7F2}
+\definecolor{WebQuizDocTitleTop}{HTML}{F4EDE4}
+\definecolor{WebQuizDocTitleBottom}{HTML}{E6DACB}
+\definecolor{WebQuizDocCode}{HTML}{4B6475}
+\definecolor{WebQuizDocValue}{HTML}{566548}
+\definecolor{WebQuizDocComment}{HTML}{786B5F}
+\definecolor{WebQuizDocString}{HTML}{87563D}
+\definecolor{WebQuizDocWarning}{HTML}{8B493E}
+
+% Option lists keep their ordinary \item[key=value,...] source syntax.
+% Use this formatter only for the settings description, leaving general
+% description labels alone. Each colour change stays within the label.
+\ExplSyntaxOn
+\seq_new:N \l__webquiz_doc_option_label_seq
+\tl_new:N \l__webquiz_doc_option_name_tl
+\tl_new:N \l__webquiz_doc_option_values_tl
+\clist_new:N \l__webquiz_doc_option_values_clist
+\NewDocumentCommand\WebQuizOptionLabel{m}
+  {
+    \group_begin:
+      \seq_set_split:Nnn \l__webquiz_doc_option_label_seq {=} {#1}
+      \seq_pop_left:NN \l__webquiz_doc_option_label_seq \l__webquiz_doc_option_name_tl
+      \sffamily\bfseries
+      \textcolor{WebQuizDocAccent}{\l__webquiz_doc_option_name_tl}
+      \seq_if_empty:NF \l__webquiz_doc_option_label_seq
+        {
+          \tl_set:Nx \l__webquiz_doc_option_values_tl
+            {\seq_use:Nn \l__webquiz_doc_option_label_seq {=}}
+          \clist_set:NV \l__webquiz_doc_option_values_clist \l__webquiz_doc_option_values_tl
+          \textcolor{WebQuizDocValue}
+            {\mdseries\,=\,\clist_use:Nn \l__webquiz_doc_option_values_clist {,~}}
+        }
+    \group_end:
+  }
+\ExplSyntaxOff
+
 
 \usepackage{hologo}
 \newcommand\TeXfht{\href{https://www.ctan.org/tex4ht}{\hologo{TeX4ht}}\xspace}
@@ -46,7 +88,7 @@
 \RequirePackage{listings}
 \lstset{%
     % Basic design
-    backgroundcolor=\color{LightYellow!50!White},
+    backgroundcolor=\color{WebQuizDocPaper},
     basicstyle={\small\ttfamily},
     boxpos=c, % centered
     % frame
@@ -54,11 +96,11 @@
     frame=l,
     framerule=0.5mm,
     rulesep=10mm,
-    rulecolor=\color{Peru},
+    rulecolor=\color{WebQuizDocRule},
     breaklines=true,
     % colours for keywords etc
-    commentstyle=\color{DarkRed},
-    keywordstyle=\color{MediumBlue},
+    commentstyle=\color{WebQuizDocComment},
+    keywordstyle=\color{WebQuizDocCode},
     linewidth=14cm,
     basewidth  = {.5em,0.5em},
     numbers=none,
@@ -67,22 +109,24 @@
     xleftmargin=10mm,
     classoffset=1,
     % Code design
-    keywordstyle={[1]\color{Blue}\bfseries},
-    keywordstyle={[2]\color{ForestGreen}},
-    keywordstyle={[3]\color{LimeGreen}},
-    keywordstyle={[4]\color{DarkBlue}},
-    commentstyle=\color{BurlyWood}\ttfamily,
-    stringstyle=\color{Coral},
+    keywordstyle={[1]\color{WebQuizDocCode}\bfseries},
+    keywordstyle={[2]\color{WebQuizDocAccent}},
+    keywordstyle={[3]\color{WebQuizDocValue}},
+    keywordstyle={[4]\color{WebQuizDocInk}},
+    commentstyle=\color{WebQuizDocComment}\ttfamily,
+    stringstyle=\color{WebQuizDocString},
     tabsize=4,
     showtabs=false,
     showspaces=false,
     showstringspaces=false,
     inputencoding=utf8,
     extendedchars=true,
-    literate={á}{{\'a}}1 {é}{{\'e}}1 {í}{{\'i}}1 {ó}{{\'o}}1 {ú}{{\'u}}1
+    literate={’}{{\textquoteright}}1 {‘}{{\textquoteleft}}1
+      {“}{{\textquotedblleft}}1 {”}{{\textquotedblright}}1
+      {á}{{\'a}}1 {é}{{\'e}}1 {í}{{\'i}}1 {ó}{{\'o}}1 {ú}{{\'u}}1
       {Á}{{\'A}}1 {É}{{\'E}}1 {Í}{{\'I}}1 {Ó}{{\'O}}1 {Ú}{{\'U}}1
       {à}{{\`a}}1 {è}{{\`e}}1 {ì}{{\`i}}1 {ò}{{\`o}}1 {ù}{{\`u}}1
-      {À}{{\`A}}1 {È}{{\'E}}1 {Ì}{{\`I}}1 {Ò}{{\`O}}1 {Ù}{{\`U}}1
+      {À}{{\`A}}1 {È}{{\`E}}1 {Ì}{{\`I}}1 {Ò}{{\`O}}1 {Ù}{{\`U}}1
       {ä}{{\"a}}1 {ë}{{\"e}}1 {ï}{{\"i}}1 {ö}{{\"o}}1 {ü}{{\"u}}1
       {Ä}{{\"A}}1 {Ë}{{\"E}}1 {Ï}{{\"I}}1 {Ö}{{\"O}}1 {Ü}{{\"U}}1
       {â}{{\^a}}1 {ê}{{\^e}}1 {î}{{\^i}}1 {ô}{{\^o}}1 {û}{{\^u}}1
@@ -100,7 +144,7 @@
 }
 \lstdefinestyle{latexcode}{
   language=[LaTeX]TeX,
-  texcsstyle=*\bfseries\color{DodgerBlue},
+  texcsstyle=*\bfseries\color{WebQuizDocCode},
   classoffset=1,
   morekeywords={UnitCode,UnitName,UnitURL,QuizzesURL,BreadCrumbs,BreadCrumb,Department,DepartmentURL,
                 includegraphics,DeclareGraphicsExtensions,DisplayAsImage,thechoice,quiz,
@@ -110,16 +154,19 @@
   morekeywords={quizindex, discussion, question, multiple, single, columns, choice},
   classoffset=3,
   alsoletter=2,
-  morekeywords={theme, language, hide side menu, pst2pdf, timed, tikz, fixed order, random order,
-                show side menu, one page, separate pages, english, french, integer, complex,
-                number, string, lowercase, pspicture},
+  morekeywords={theme, language, hidesidemenu, showsidemenu, pst2pdf, tikz, fixedorder,
+                onepage, separatepages, english, french, integer, complex,
+                number, significant, string, lowercase, pspicture, feedback, nofeedback,
+                randomised, randomquestions, randomparts, randomorder, time,
+                markingmode, markingapi, webdirectory, apidirectory, grade, store,
+                submit, nosubmit},
   classoffset=4,
   morekeywords={tikzset, foreach, draw, filldraw, Configure, NewConfigure, csdef, csletcs, csuse,
                 Picture, EndPicture, psplotThreeD, pstThreeDCoor, RequirePackage, DeclareGraphicsExtensions},
 }
 \lstnewenvironment{latexcode}{\lstset{style=latexcode}}{}
 \NewDocumentCommand\LaTeXCode{v}{\lstinline[style=latexcode]|#1|}
-\NewDocumentCommand\InputLatexCode{ O{examples/} m}{\lstinputlisting[style=latexcode]{#1#2}}
+\NewDocumentCommand\InputLatexCode{ O{examples/} m}{\lstinputlisting[style=latexcode,rangeprefix={\%\ },linerange={WebQuizBodyStart-WebQuizBodyEnd},includerangemarker=false]{#1#2}}
 
 \lstdefinestyle{bashcode}{
   language=bash,
@@ -131,7 +178,7 @@
 }
 \lstnewenvironment{bashcode}{\lstset{style=bashcode}}{}
 \NewDocumentCommand\BashCode{v}{\lstinline[style=bashcode]|#1|}
-\newcommand\InputBashCode[1]{\lstinputlisting[style=bashcode]{#1}}
+\newcommand\InputBashCode[1]{\lstinputlisting[style=bashcode,rangeprefix={\#\ },linerange={WebQuizBodyStart-WebQuizBodyEnd},includerangemarker=false]{#1}}
 
 
 
@@ -155,14 +202,14 @@
 \lstnewenvironment{htmlcode}{\lstset{style=htmlcode}}{}
 \NewDocumentCommand\HTMLCode{v}{\lstinline[style=htmlcode]|#1|}
 
-\newcommand\DefaultValue[1]{\textcolor{ForestGreen}{\texttt{#1}}}
+\newcommand\DefaultValue[1]{\textcolor{WebQuizDocValue}{\texttt{#1}}}
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 \RequirePackage{tcolorbox}
 \tcbuselibrary{skins}
 \NewDocumentCommand\ScreenShot{ O{0.7} m O{examples/} m }{%
   \begin{center}
     \begin{tcolorbox}[width=#1\textwidth, title=#2, arc=3mm,
-      colframe=Peru,
+      colframe=WebQuizDocRule,
       boxrule=0.2mm,
       colback=white,
       halign=center,
@@ -170,7 +217,7 @@
       attach boxed title to bottom right={yshift=3mm, xshift=-3mm},
       fonttitle=\footnotesize,
       boxed title style={size=fbox, colback=white, arc=2mm},
-      coltitle=Peru,
+      coltitle=WebQuizDocAccent,
     ] \includegraphics[width=\textwidth]{#3#4}
     \end{tcolorbox}
   \end{center}%

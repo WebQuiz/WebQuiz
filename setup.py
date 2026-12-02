@@ -1,439 +1,775 @@
-# -*- encoding: utf-8 -*-
+#!/usr/bin/env python3
+# ------------------------------------------------------------------------------
+#     setup.py | WebQuiz maintainer commands and CTAN packaging
+# ------------------------------------------------------------------------------
+#     Copyright (C) Andrew Mathas, University of Sydney
+#
+#     Distributed under the terms of the GNU General Public License (GPL),
+#     version 3 or any later version.
+#                   https://www.gnu.org/licenses/
+#
+#     This file is part of the WebQuiz system.
+#
+#     <Andrew.Mathas@sydney.edu.au>
+# ------------------------------------------------------------------------------
+#
 
-r'''
------------------------------------------------------------------------------------------
-    setup | webquiz setuptools configuration
------------------------------------------------------------------------------------------
-    Copyright (C) Andrew Mathas, University of Sydney
+"""WebQuiz maintainer commands: docs, images, develop, release, and ctan.
 
-    Distributed under the terms of the GNU General Public License (GPL)
-                  http://www.gnu.org/licenses/
+release runs prerelease checks before packaging. ctan packages existing files
+without uploading them. Other commands retain the setuptools interface.
+Copyright (C) Andrew Mathas, University of Sydney. Distributed under the GPL.
+"""
 
-    This file is part of the WebQuiz system.
-
-    <Andrew.Mathas@sydney.edu.au>
------------------------------------------------------------------------------------------
-'''
-
-# python setup.py ctan    --> create zip file for upload to ctan
-# python setup.py develop --> set up links etc for code development
-
-import glob
+import argparse
+import ast
+import datetime
 import os
-import subprocess
+from pathlib import Path
+import re
 import shutil
+import stat
+import subprocess
 import sys
-import time
+import tempfile
+import textwrap
 import zipfile
+from contextlib import chdir
 
-from setuptools import setup, find_packages, Command
-from webquiz.webquiz_util import kpsewhich, MetaData
-
-
-external_programs = [
-  'gsed,',
-  'mogrify_,',
-  'pandoc_,',
-  'sass_,',
-  'uglifyjs_',
-  'and',
-  'uv_',
-]
-
-if sys.version_info.major<3:
-    print('Aborting! Setup requires python3')
-    sys.exit(1)
-
-class MetaData(dict):
-    r"""
-    A dummy class for reading and storing key-value pairs that are read from a file
-    """
-    def __init__(self, filename):
-        with open(filename,'r') as meta:
-            for line in meta:
-                key, val = line.split('=')
-                if len(key.strip())>0:
-                    setattr(self, key.strip().lower(), val.strip())
-
-settings = MetaData('latex/webquiz.ini')
-
-class WebQuizDevelop(Command):
-    r"""
-    Custom develop command to install development version of WebQuiz.
-    """
-
-    description = 'Setup links for latex files and web files for code development'
-    user_options = []
-
-    def ask(self, message, default):
-        r'''
-        Prompt the user for input using the message `message` and with default
-        `default` and return the result.
-        '''
-        value = input('\n{}{}[{}] '.format(message, '\n' if len(message+default)>50 else ' ', default)).strip()
-        return default if value=='' else value
-
-    def run(self):
-        r'''
-        Install links for the latex files, executable and web files
-        '''
-        texmfdist = kpsewhich('-var-value TEXMFDIST')
-        tex_dir = os.path.join(texmfdist,'tex', 'latex', 'webquiz')
-        doc_dir = os.path.join(texmfdist,'doc', 'latex', 'webquiz')
-        cwd = os.path.dirname(os.path.realpath(__file__))
-
-        try:
-            # add a link to the latex files
-            tex_dir = self.ask('Install links to latex files in directory', tex_dir)
-            if os.path.exists(tex_dir):
-                replace = self.ask(f'The directory {tex_dir} already exists.\nReplace this directory with a symbolic link? (Y/n)', 'Y')
-                if replace.upper().strip()=='Y':
-                    os.rename(tex_dir, tex_dir+'-orig')
-                    os.symlink(os.path.join(cwd,'latex'), tex_dir)
-                else:
-                    print('Tex files not installed as directory already exists')
-            else:
-                os.symlink(os.path.join(cwd,'latex'), tex_dir)
-
-                # update the tex search paths if not installed in home directory
-                subprocess.call(f'mktexlsr {tex_dir}/', shell=True)
-
-            # add a link to the doc files
-            doc_dir = self.ask('Install links to doc files in directory', doc_dir)
-            if os.path.exists(doc_dir):
-                replace = self.ask(f'The directory {doc_dir} already exists.\nReplace this directory with a symbolic link? (Y/n)', 'Y')
-                if replace.upper().strip()=='Y':
-                    os.rename(doc_dir, doc_dir+'-orig')
-                    os.symlink(os.path.join(cwd,'doc'), doc_dir)
-                else:
-                    print('Doc files not installed as directory already exists')
-            else:
-                os.symlink(os.path.join(cwd,'doc'), doc_dir)
-
-            # add a link to webquiz.py
-            texbin = os.path.dirname(subprocess.check_output('which pdflatex', shell=True).decode().split()[-1])
-            bindir = self.ask('Directory for executable', texbin)
-            webquiz = os.path.join(bindir, 'webquiz')
-
-            if os.path.exists(webquiz):
-                replace = self.ask(f'The executable {webquiz} already exists.\nReplace this with a symbolic link? (Y/n)', 'Y')
-                if replace.upper().strip()=='Y':
-                    os.rename(webquiz, webquiz+'-orig')
-                    os.symlink(os.path.join(cwd,'webquiz','webquiz.py'), webquiz)
-                else:
-                    print('Not installing executable as executable already exists')
-            else:
-                os.symlink(os.path.join(cwd,'webquiz','webquiz.py'), webquiz)
-
-            print(f'You still need to install: {", ".join(f"{p}" for p in external_programs)}\n')
-            print('To build the WebQuiz css files run the bash script doc/makedoc -t')
-            print('To build the WebQuiz documentation run the bash script doc/makedoc --all')
-
-        except PermissionError as err:
-            print('Insufficient permissions. Try running using sudo')
-            raise err
-
-        except OSError as err:
-            print('There was a problem copying files or adding links')
-            raise err
-
-    def initialize_options(self):
-        pass
-
-    def finalize_options(self):
-        pass
-
-# "Magic" bitmasks for adding symlinks to zip files
-SYMLINK_TYPE  = 0xA
-SYMLINK_PERM  = 0o755
-SYMLINK_ISDIR = 0x10
-SYMLINK_MAGIC = (SYMLINK_TYPE << 28) | (SYMLINK_PERM << 16)
-
-assert SYMLINK_MAGIC == 0xA1ED0000, 'Bit math is askew'
-
-class WebQuizCtan(Command):
-    r"""
-    Create zip file for submission to ctan/texlive.
-    """
-
-    description = 'Build and publish the package.'
-    user_options = []
-
-    ctan_data = {
-        'contribution' : settings.program,
-             'version' : settings.version,
-                'name' : settings.authors,
-               'email' : settings.author_email,
-             'summary' : settings.description,
-           'directory' : '/macros/latex/contrib/webquiz',
-            'announce' : settings.description,
-               'notes' : 'See README file in webquiz',
-             'license' : 'free',
-         'freeversion' : 'gpl',
-    }
-
-    @staticmethod
-    def status(s):
-        """Prints things in bold."""
-        print(f'\033[1m{s}\033[0m')
-
-    def initialize_options(self):
-        pass
-
-    def finalize_options(self):
-        pass
-
-    def ask(self, message, default):
-        r'''
-        Prompt the user for input using the message `message` and with default
-        `default` and return the result.
-        '''
-        value = input('\n{}{}[{}] '.format(message, '\n' if len(message+default)>50 else ' ', default)).strip()
-        return default if value=='' else value
-
-    def run(self):
-        # write the zip file for uploading to ctan
-        self.zipfile = f'webquiz-{settings.version}.zip'
-        self.ctan_data['file'] = self.zipfile
-        self.write_zip_file()
-
-        # upload the zip file to ctan using ctanupload
-        subprocess.call('ctanupload -v {options}'.format(
-                options = ' '.join('--{}="{}"'.format(key, val) for key,val in self.ctan_data.items())
-            ),
-            shell=True
-        )
-
-    def shell_command(self, cmd, quiet=False):
-        r'''
-        Run the system command `cmd` and print any output to stdout indented
-        by two spaces.
-        '''
-        if not quiet:
-            print(f'Executing {cmd}')
-        subprocess.call(cmd, shell=True)
-
-    def update_copyright(self):
-        r'''
-        Make sure that the end dates on the copyright notices are correct as
-        given by the copyright line in webquiz.ini
-        '''
-        copy = 'Copyright (C) '+settings.copyright[:9]
-        print('Updating the copyright dates')
-        for file in [ 'latex/webquiz-doc.code.tex',
-                      'latex/webquiz.ini',
-                      'doc/credits.tex',
-                      'doc/webquiz-online-manual.tex',
-                      'doc/webquiz.tex',
-                      'doc/README-bottom',
-                      'README.rst'
-                    ]:
-            self.shell_command(f"sed -i.bak 's@Copyright (C) 2004-20[0-9][0-9]@{copy}@' {file}", quiet=True)
-
-    def build_distribution(self):
-        r'''
-        Rebuilds the documentation files and css for inclusion in the zip file:
-            - doc/webquiz-manual.tex
-            - doc/webquiz.tex
-            - css/webquiz-*.css
-        to ensure that they are correct for the ctan upload. We need to make
-        webquiz-manual.pdf first because it is included in webquiz.pdf.
-        '''
-        # update the copyright notices in list of known files
-        self.update_copyright()
-
-        # auto generate all of the data used in the manual and build the manuals
-        makedoc = input('Run makedoc [N/yes]? ')
-        if makedoc.lower() == 'yes':
-            self.shell_command('doc/makedoc --all --fast')
-
-        try:
-            os.remove('javasript/webquiz-min.js')
-
-        except FileNotFoundError:
-            pass
-
-        except OSError as err:
-            print(f'Something went wrong: {error}')
-            pass
-
-        # minify the javascript code
-        print('Minifying webquiz.js')
-        self.shell_command('uglifyjs --output javascript/webquiz-min.js --compress sequences=true,conditionals=true,booleans=true  javascript/webquiz.js ', quiet=True)
-
-    def write_zip_file(self):
-        r'''
-        Create a zip file for webquiz that can be uploaded to ctan. To do
-        this we use the zipfile module to write the zopfile with all files in
-        their expected places.
-        '''
-        # if the zip file for ctan already exists then delete it
-        try:
-            os.remove(self.zipfile)
-            os.remove('doc/README')
-            shutil.rmtree('doc/www', ignore_errors=True)
-
-        except OSError:
-            pass
-
-        self.build_distribution()
-
-        # save the files as a TDS (Tex directory standard) zip file
-        with zipfile.ZipFile(self.zipfile, 'w', zipfile.ZIP_DEFLATED) as zip_file:
-
-            # now add the files: the target is assume to be a directory
-            # unless it contains a '.', in which case we change the filename
-            for (src, target) in [
-                ('doc/README.rst',                   './README.rst'),
-                ('latex/webquiz.c*',                 'latex'),
-                ('latex/webquiz-*.code.tex',         'latex'),
-                ('latex/webquiz.ini',                'latex'),
-                ('latex/webquiz-*.lang',             'latex'),
-                ('CHANGES.rst',                      'scripts'),
-                ('LICENCE',                          'scripts'),
-                ('webquiz/README-scripts',           'scripts'),
-                ('webquiz/webquiz*.py',              'scripts'),
-                ('webquiz/webquiz.bat',              'scripts'),
-                ('css/webquiz-*.css',                'script/www'),
-                ('javascript/webquiz-min.js',        'script/www/webquiz.js'),
-                ('doc/examples/README-www-examples', 'script/www/README.examples'),
-                ('doc/README-doc',                   'doc'),
-                ('doc/webquiz.tex',                  'doc'),
-                ('doc/webquiz.pdf',                  'doc'),
-                ('doc/webquiz.1',                    'doc'),
-                ('doc/webquiz-online-manual.pdf',    'doc'),
-                ('doc/webquiz.languages',            'doc'),
-                ('doc/webquiz.settings',             'doc'),
-                ('doc/webquiz.themes',               'doc'),
-                ('doc/webquiz.usage',                'doc'),
-                ('doc/webquiz-online-manual.tex',    'doc'),
-                ('doc/examples/*.png',               'doc/examples'),
-                ('doc/examples/README-examples',     'doc/examples'),
-                ('doc/examples/*.tex',               'doc/examples'),
-                ('doc/examples/ctanLion.jpg',        'doc/examples'),
-            ]:
-                for file in glob.glob(src):
-                    if '.' in target:
-                        # take filename from target
-                        zip_file.write(file, os.path.join('webquiz', target))
-                    else:
-                        # copy file to the directory specified by target
-                        zip_file.write(file, os.path.join('webquiz', target, file.split('/')[-1]))
-
-            # this very much a hack...is there a more elegant way to construct
-            # these links in the zip file?
-            if os.path.isdir('symlinks'):
-                shutil.rmtree('symlinks')
-            os.mkdir('symlinks')
-            os.chdir('symlinks')
-            try:
-                for (src, target, link) in [
-                        ('doc/README.rst', 'README', 'README.rst'),
-                        ('webquiz/webquiz.py', 'scripts/webquiz', 'webquiz.py'),
-                        ('doc/webquiz-online-manual.tex', 'doc/webquiz-online-manual.tex', 'www/doc/webquiz-online-manual.tex')
-                    ]:
-                    if '/' in target:
-                        os.makedirs(os.path.dirname(target), exist_ok=True)
-                    target_file = os.path.abspath(os.path.join(
-                                    os.path.dirname(target),
-                                    os.path.dirname(link),
-                                    os.path.basename(link)
-                                )
-                    )
-                    if '/' in target_file:
-                        os.makedirs(os.path.dirname(target_file), exist_ok=True)
-                    if os.path.isdir(os.path.join('..',src)):
-                        os.makedirs(os.path.join('..',src), exist_ok=True)
-                    else:
-                        shutil.copyfile(os.path.join('..',src), target_file)
-                    os.symlink(link, target)
-                    self.add_sym_link_to_zipfile(target, os.path.join('webquiz',target), zip_file)
-            except:
-                raise
-            os.chdir('..')
-            shutil.rmtree('symlinks')
-
-    def add_sym_link_to_zipfile(self, link, zippath, zip_file):
-        r'''
-            Code from
-                https://learning-python.com/cgi/showcode.py?name=ziptools/ziptools/ziptools/zipsymlinks.py
-            to add a sym-link `link` to the file `file` in the zip file `zipfile`.
-
-            'filepath' is the (possibly-prefixed and absolute) path to the link file.
-            'zippath'  is the (relative or absolute) path to record in the zip itself.
-            'zipfile'  is the ZipFile object used to format the created zip file.
-        '''
-        assert os.path.islink(link)
-        linkpath = os.readlink(link)                # str of link itself
-
-        # 0 is windows, 3 is unix (e.g., mac, linux) [and 1 is Amiga!]
-        createsystem = 0 if sys.platform.startswith('win') else 3
-
-        # else time defaults in zip_file to Jan 1, 1980
-        linkstat = os.lstat(link)                   # stat of link itself
-        origtime = linkstat.st_mtime                # mtime of link itself
-        ziptime  = time.localtime(origtime)[0:6]    # first 6 tuple items
-
-        # zip mandates '/' separators in the zip_file
-        if not zippath:                             # pass None to equate
-            zippath = link
-        zippath = os.path.splitdrive(zippath)[1]    # drop Windows drive, unc
-        zippath = os.path.normpath(zippath)         # drop '.', double slash...
-        zippath = zippath.lstrip(os.sep)            # drop leading slash(es)
-        zippath = zippath.replace(os.sep, '/')      # no-op if unix or simple
-
-        newinfo = zipfile.ZipInfo()                 # new zip entry's info
-        newinfo.filename      = zippath
-        newinfo.date_time     = ziptime
-        newinfo.create_system = createsystem        # woefully undocumented
-        newinfo.compress_type = zip_file.compression# use the file's default
-        newinfo.external_attr = SYMLINK_MAGIC       # type plus permissions
-
-        if os.path.isdir(link):                     # symlink to dir?
-            newinfo.external_attr |= SYMLINK_ISDIR  # DOS directory-link flag
-
-        zip_file.writestr(newinfo, linkpath)         # add to the new zip_file
-
-
-
-#----------------------------------------------------------------------------------------
-setup(name             = settings.program,
-      version          = settings.version,
-      description      = settings.description,
-      long_description = open('README.rst').read(),
-      long_description_content_type='text/rst',
-      url              = settings.url,
-      author           = settings.authors,
-      author_email     = settings.author_email,
-
-      keywords         = 'web quizzes, latex, mathematics',
-
-      packages=find_packages(),
-      include_package_data=True,
-      package_data     = {'webfiles' : ['/']},
-
-      cmdclass         = {'ctan': WebQuizCtan, 'develop': WebQuizDevelop},
-
-      provides         = 'webquiz',
-      entry_points     = { 'console_scripts': [ 'webquiz=webquiz.webquiz:main' ], },
-
-      license          = settings.license,
-
-      classifiers      = [
-        'Development Status :: 5 - Production/Stable',
-        'Environment :: Console',
-        'Environment :: Web Environment',
-        'Intended Audience :: Education',
-        'Intended Audience :: Information Technology',
-        'Intended Audience :: Science/Research',
-        'License :: GNU General Public License v3 or later (GPLv3+)',
-        'Operating System :: OS Independent',
-        'Programming Language :: Python :: 3',
-        'Topic :: Education :: Testing',
-        'Topic :: Internet :: WWW/HTTP',
-        'Topic :: Scientific/Engineering',
-        'Topic :: Text Processing :: Markup :: HTML',
-        'Topic :: Text Processing :: Markup :: LaTeX',
-        'Topic :: Text Processing :: Markup :: XML',
-      ]
+# PEP 517 executes setup.py without necessarily adding its directory to sys.path.
+ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT))
+from tools import webquiz_build as docs
+METADATA_KEYS = {'program', 'version', 'authors', 'author_email', 'description',
+                 'license', 'url', 'copyright', 'release_date'}
+# The CTAN runtime is standalone; Python-package launchers and experiments
+# must not enter the upload merely because their filenames share a prefix.
+RUNTIME_SCRIPTS = (
+    'webquiz.py', 'webquiz_util.py', 'webquiz_xml.py', 'webquiz_makequiz.py',
+    'webquiz_templates.py', 'webquiz_layout.py', 'webquiz_record.py', 'webquiz_grading.py',
+    'webquiz_config.py', 'webquiz_codec.py', 'webquiz_aes.py',
 )
+STATIC_FILES = (
+    ('doc/README.md', 'README.md'),
+    ('CHANGES.md', 'CHANGES.md'),
+    ('CONTRIBUTORS.md', 'CONTRIBUTORS.md'),
+    ('LICENCE', 'LICENCE'),
+    ('webquiz/README-scripts', 'scripts/README'),
+    ('webquiz/webquiz.dtd', 'scripts/webquiz.dtd'),
+    ('webquiz/webquiz.bat', 'scripts/webquiz.bat'),
+    ('javascript/webquiz.js', 'scripts/www/javascript/webquiz.js'),
+    ('doc/examples/README-www-examples', 'scripts/www/README.examples'),
+    ('doc/README-doc', 'doc/README'),
+    ('doc/examples/README-examples', 'doc/examples/README'),
+    ('doc/webquiz.tex', 'doc/webquiz.tex'),
+    ('doc/webquiz.pdf', 'doc/webquiz.pdf'),
+    ('doc/webquiz.1', 'doc/webquiz.1'),
+    ('doc/webquiz-online-manual.pdf', 'doc/webquiz-online-manual.pdf'),
+    ('doc/webquiz-online-manual.tex', 'doc/webquiz-online-manual.tex'),
+    ('doc/webquiz.languages', 'doc/webquiz.languages'),
+    ('doc/webquiz.settings', 'doc/webquiz.settings'),
+    ('doc/webquiz.themes', 'doc/webquiz.themes'),
+    ('doc/webquiz.usage', 'doc/webquiz.usage'),
+) + tuple(('webquiz/' + name, 'scripts/' + name) for name in RUNTIME_SCRIPTS)
+FILE_PATTERNS = (
+    ('latex/webquiz.cls', 'latex'), ('latex/webquiz.cfg', 'latex'),
+    ('latex/webquiz.ini', 'latex'),
+    ('latex/webquiz-*.code.tex', 'latex'), ('latex/webquiz-*.lang', 'latex'),
+    ('css/webquiz-*.css', 'scripts/www/css'),
+    ('doc/examples/*.tex', 'doc/examples'), ('doc/examples/*.png', 'doc/examples'),
+    ('doc/examples/*.jpg', 'doc/examples'),
+)
+
+
+def report(status, message, color_text=False, stream=None, *, details=None, single_line=False):
+    """Print a compact result; isolate terminal styling on every physical line."""
+    stream = sys.stdout if stream is None else stream
+    terminal = getattr(stream, "isatty", lambda: False)()
+    # Explicit default foreground/background also reset terminals that retain
+    # a child's colour after SGR 0. Clear bold/dim before each independent line.
+    reset = "\033[0m\033[39m\033[49m" if terminal else ""
+    def plain(value):
+        value = re.sub(r'\x1b\].*?(?:\x07|\x1b\\|$)', '', str(value), flags=re.DOTALL)
+        value = re.sub(r'(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]', '', value)
+        value = value.replace('\r\n', '\n').replace('\r', '\n').expandtabs(4)
+        return textwrap.dedent(value).strip()
+
+    body = plain(message)
+    detail_lines = plain(details).splitlines() if details is not None else None
+    width = max(12, shutil.get_terminal_size(fallback=(80, 24)).columns - 1)
+
+    def write(line, style=""):
+        print(reset + style + line + reset, file=stream, flush=True)
+
+    if status == "heading":
+        bold = "\033[1m" if terminal else ""
+        write("")
+        for line in textwrap.wrap(body, width=width, break_on_hyphens=False):
+            write(line, bold)
+        return
+    symbol, color = {
+        "success": ("✓", "\033[1;38;2;34;139;34m"),
+        "failure": ("✗", "\033[1;31m"),
+        "warning": ("!", "\033[1;33m"),
+        "skip": ("-", "\033[1;33m"),
+        "progress": ("…", ""),
+    }[status]
+    try:
+        symbol.encode(getattr(stream, "encoding", None) or "utf-8")
+    except (LookupError, UnicodeEncodeError):
+        symbol = {"success": "+", "failure": "x", "warning": "!", "skip": "-", "progress": "..."}[status]
+    if not terminal:
+        color = ""
+    prefix = '  ' + symbol + ' '
+    if single_line:
+        body = textwrap.shorten(' '.join(body.split()), width=width-len(prefix), placeholder='...')
+        detail_lines = None
+    paragraphs = body.splitlines() or ['']
+    if detail_lines is not None:
+        inline = body + (': ' + detail_lines[0] if len(detail_lines) == 1 else '')
+        if len(detail_lines) == 1 and len(prefix + inline) <= width:
+            title, details = inline, []
+        else:
+            title, details = body, detail_lines
+    elif len(paragraphs) == 1 and len(prefix + body) <= width:
+        title, details = body, []
+    else:
+        title, separator, first_detail = paragraphs[0].partition(': ')
+        details = ([first_detail] if separator else []) + paragraphs[1:]
+        if len(prefix + title) > width:
+            # A long free-form diagnostic or filename needs a short heading.
+            title = {"success": "Passed", "failure": "Check failed", "warning": "Warning",
+                     "skip": "Skipped", "progress": "Working"}[status]
+            details = paragraphs
+    heading_lines = textwrap.wrap(title, width=width - len(prefix), break_on_hyphens=False) or ['']
+    write('  ' + color + symbol + ('' if color_text else reset) + ' ' + heading_lines[0])
+    for line in heading_lines[1:]:
+        write('    ' + line, color if color_text else '')
+    for paragraph in details:
+        # Keep child results visually attached to their heading, including when
+        # a long filename or diagnostic wraps onto another physical line.
+        leading = len(paragraph) - len(paragraph.lstrip())
+        indent = ' ' * min(4 + leading, width - 4)
+        nested = re.match(r'[✓✗!…+\-]\s+', paragraph.lstrip())
+        continuation = indent + ('  ' if nested else '')
+        for line in textwrap.wrap(paragraph.strip(), width=width, initial_indent=indent,
+                                  subsequent_indent=continuation, break_on_hyphens=False):
+            write(line, color if color_text else '')
+
+
+def read_metadata(directory=ROOT):
+    metadata = {}
+    for line in (Path(directory) / 'latex/webquiz.ini').read_text(encoding='utf-8').splitlines():
+        if not line.strip() or line.lstrip().startswith(('#', '%', ';')):
+            continue
+        if '=' not in line:
+            raise ValueError('invalid ini line: ' + line)
+        key, value = line.split('=', 1)
+        key = key.strip().lower().replace(' ', '_')
+        if key in metadata:
+            raise ValueError('duplicate ini key: ' + key)
+        metadata[key] = value.strip()
+    missing = sorted(key for key in METADATA_KEYS if not metadata.get(key))
+    if missing:
+        raise ValueError('missing ini keys: ' + ', '.join(missing))
+    if metadata['program'] != 'webquiz':
+        raise ValueError('ini program must be webquiz')
+    return metadata
+
+
+def release_version(metadata):
+    version = metadata['version']
+    if not re.fullmatch(r'(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}', version):
+        raise ValueError(f'expected a stable X.Y.Z release version, got {version!r}')
+    return version
+
+
+def release_date(metadata):
+    value = metadata['release_date']
+    value = ' '.join(value.split()[:3])
+    for format in ('%d %B %Y', '%Y-%m-%d'):
+        try:
+            date = datetime.datetime.strptime(value, format).date()
+            break
+        except ValueError:
+            continue
+    else:
+        raise ValueError('invalid release date: ' + repr(value))
+    if date > datetime.date.today():
+        raise ValueError('release date is in the future')
+    return date
+
+
+def distribution_files(directory=ROOT):
+    """Resolve explicit archive paths; missing globs are errors, not omissions."""
+    directory = Path(directory)
+    required = ['webquiz/' + name for name in RUNTIME_SCRIPTS]
+    required += ['latex/webquiz-ini.code.tex', 'latex/webquiz-english.lang']
+    missing = [name for name in required if not (directory / name).is_file()]
+    if missing:
+        raise FileNotFoundError('missing runtime files: ' + ', '.join(missing))
+    files = [(directory / source, 'webquiz/' + target) for source, target in STATIC_FILES]
+    for pattern, target in FILE_PATTERNS:
+        matches = sorted(path for path in directory.glob(pattern) if path.is_file()
+                         and not re.search(r'-(?:good|test|diff)\.png$', path.name)
+                         and not re.fullmatch(r'pst2pdf-fig-\d+\.tex', path.name))
+        if not matches:
+            raise FileNotFoundError('no release files match ' + pattern)
+        files.extend((source, f'webquiz/{target}/{source.name}') for source in matches)
+    missing = [str(source.relative_to(directory)) for source, _ in files if not source.is_file()]
+    if missing:
+        raise FileNotFoundError('missing release files: ' + ', '.join(missing))
+    empty = [str(source.relative_to(directory)) for source, _ in files if source.stat().st_size == 0]
+    if empty:
+        raise ValueError('empty release files: ' + ', '.join(empty))
+    if len({target for _, target in files}) != len(files):
+        raise ValueError('duplicate archive member names')
+    return files
+
+
+def run_tests(directory=ROOT):
+    directory = Path(directory)
+    if not any((directory / 'tests').glob('test_*.py')):
+        raise ValueError('no tests found')
+    with tempfile.TemporaryDirectory(prefix='webquiz-test-report-') as temporary:
+        report_path = Path(temporary)/'result.json'
+        result = subprocess.run([sys.executable, str(ROOT/'tools/check_tests.py'),
+                                '--root',str(directory),'--report',str(report_path)], cwd=directory,
+                                env={**os.environ, 'PYTHONDONTWRITEBYTECODE':'1'})
+        if not report_path.is_file():
+            raise ValueError('test runner did not produce a result')
+        summary = __import__('json').loads(report_path.read_text())
+    if not summary['tests']:
+        raise ValueError('no tests discovered')
+    if result.returncode:
+        raise ValueError(f"{summary['failures']} failing tests; see groups above")
+    return f"{summary['tests']} tests in {summary['groups']} groups; OK"
+
+
+def run_checked(command, directory=ROOT):
+    result = subprocess.run(command, cwd=directory, text=True,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    if result.returncode:
+        raise ValueError((result.stdout or '').strip() or f'{command[0]} failed')
+    return result.stdout
+
+
+def check_manual_images(directory=ROOT):
+    result = subprocess.run([sys.executable, 'doc/examples/check_images.py', '--check-only', '--summary'],
+                            cwd=directory, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    output = (result.stdout or '').strip()
+    summary = re.search(r'(all \d+ passed|\d+ of \d+ failed)', output)
+    message = summary[0] if summary else output or 'image check did not produce a result'
+    if result.returncode:
+        raise ValueError(message)
+    return message
+
+
+class CdnCheckError(ValueError):
+    """Keep concise result rows alongside the full saved CDN diagnostics."""
+    def __init__(self, message, results):
+        super().__init__(message)
+        self.results = results
+
+
+def check_cdn(directory=ROOT, url=None):
+    """Run the online probe, retaining diagnostic details outside the console."""
+    directory = Path(directory).resolve()
+    with tempfile.TemporaryDirectory(prefix='webquiz-cdn-report-') as temporary:
+        result_path = Path(temporary) / 'result.json'
+        command = ['uv', 'run', '--script', str(directory / 'tools/webquiz_cdn.py'),
+                   '--root', str(directory), '--report', str(result_path)]
+        if url is not None:
+            command += ['--url', url]
+        try:
+            result = subprocess.run(command, cwd=directory, text=True, stdout=subprocess.PIPE,
+                                    stderr=subprocess.STDOUT, timeout=300,
+                                    env={**os.environ, 'PYTHONDONTWRITEBYTECODE': '1'})
+            output = ((result.stdout or '') + (result.stderr or '')).strip()
+        except (OSError, subprocess.TimeoutExpired) as error:
+            result = None
+            output = str(error)
+        rows = []
+        source_url = None
+        if result_path.is_file():
+            try:
+                data = __import__('json').loads(result_path.read_text(encoding='utf-8'))
+                rows = data['results']
+                source_url = data.get('url')
+                if not isinstance(rows, list) or any(not isinstance(row, dict) or
+                    not isinstance(row.get('name'), str) or type(row.get('passed')) is not bool or
+                    not isinstance(row.get('summary'), str) for row in rows):
+                    rows = []
+            except (OSError, ValueError, KeyError, TypeError):
+                rows = []
+    if not rows:
+        rows = [dict(name='CDN verification', passed=False, summary='could not complete', detail=output),
+                dict(name='CDN browser', passed=False, summary='not run (verification unavailable)', detail='')]
+    failed = result is None or result.returncode or any(not row['passed'] for row in rows)
+    if failed and all(row['passed'] for row in rows):
+        rows.append(dict(name='CDN verification', passed=False, summary='process failed', detail=output))
+    if failed:
+        log = directory / 'tests/.check-test-logs/published-web-assets.log'
+        log.parent.mkdir(parents=True, exist_ok=True)
+        detail = '\n\n'.join(row['name'] + ': ' + row.get('detail', row['summary']) for row in rows)
+        context = 'CDN base URL: ' + source_url + '\n\n' if isinstance(source_url, str) else ''
+        log.write_text(context + detail + '\n\n' + output + '\n', encoding='utf-8')
+        raise CdnCheckError('CDN verification failed; details: tests/.check-test-logs/published-web-assets.log', rows)
+    return rows
+
+
+def report_cdn_results(result):
+    # Accept a text summary from callers substituting a custom CDN check.
+    rows = result if isinstance(result, list) else [dict(name='CDN assets and browser', passed=True, summary=str(result))]
+    for row in rows:
+        report('success' if row['passed'] else 'failure', row['name'] + ': ' + row['summary'], single_line=True)
+
+
+def run_cdn_checks(directory=ROOT, url=None):
+    try:
+        result = check_cdn(directory, url) if url is not None else check_cdn(directory)
+    except CdnCheckError as error:
+        report_cdn_results(error.results)
+        return str(error)
+    except (ImportError, OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+        report_cdn_results([dict(name='CDN verification', passed=False, summary='could not complete'),
+                            dict(name='CDN browser', passed=False, summary='not run (verification unavailable)')])
+        return str(error)
+    report_cdn_results(result)
+    return None
+
+
+def manual_inputs(directory, name):
+    """Local sources shown or read by a manual, including recorder dependencies.
+
+    Keep a conservative fallback for clean checkouts and old PDFs without an
+    .fls file. Recorder paths are relative to their recorded PWD, which can be
+    an already removed private build directory. System TeX files are excluded:
+    their timestamps on another installation do not describe this checkout.
+    """
+    directory = Path(directory).resolve()
+    doc = directory / 'doc'
+    sources = {doc / (name + '.tex'), directory / 'latex/webquiz.ini'}
+    sources.update(directory.glob('latex/webquiz-*.code.tex'))
+    sources.update(directory.glob('latex/webquiz-*.lang'))
+    sources.update(directory.glob('latex/webquiz.cls'))
+    if name == 'webquiz':
+        sources.add(doc / 'webquiz-online-manual.pdf')
+        sources.update(directory.glob('doc/webquiz.*'))
+        sources.update(directory.glob('doc/examples/*.tex'))
+        sources.update(path for path in directory.glob('doc/examples/*.png')
+                       if not re.search(r'-(?:good|test|diff)\.png$', path.name))
+
+    recorded_inputs = set()
+    recorder = doc / (name + '.fls')
+    if recorder.is_file():
+        working = doc
+        inputs, outputs = set(), set()
+        for line in recorder.read_text(encoding='utf-8', errors='replace').splitlines():
+            kind, separator, value = line.partition(' ')
+            if not separator or kind not in ('PWD', 'INPUT', 'OUTPUT'):
+                continue
+            value = value.strip()
+            if len(value) > 1 and value[0] == value[-1] == '"':
+                value = value[1:-1]
+            path = Path(value)
+            path = (working / path).resolve() if not path.is_absolute() else path.resolve()
+            if kind == 'PWD':
+                working = path
+            elif path.is_relative_to(directory):
+                (inputs if kind == 'INPUT' else outputs).add(path)
+        recorded_inputs.update(inputs - outputs)
+    ignored = {'.pdf', '.log', '.aux', '.out', '.toc', '.idx', '.ind', '.ilg', '.bak',
+               '.dvi', '.fls', '.fdb_latexmk', '.gz', '.ps'}
+    fallback = {path for path in sources if path.is_file()
+                and (path.suffix not in ignored or path.name == 'webquiz-online-manual.pdf')}
+    # Recorded source PDFs, images and included text are genuine inputs even
+    # when their extension also occurs among generated compiler artifacts.
+    return fallback | {path for path in recorded_inputs if path.is_file()
+                       and path != doc / (name + '.pdf')}
+
+
+def check_release(directory=ROOT, skip_tests=False, skip_cdn=False):
+    """Report failures without changing release files; CDN checks use temporary files."""
+    directory = Path(directory).resolve()
+    failures = []
+    report('heading', 'Running prerelease checks for WebQuiz')
+
+    def check(label, operation):
+        try:
+            detail = operation()
+        except (ImportError, KeyError, OSError, RuntimeError, ValueError, SyntaxError, subprocess.SubprocessError) as error:
+            failures.append(label + ': ' + str(error))
+            report('failure', label, details=str(error))
+        else:
+            report('success', label, details=str(detail) if detail else None)
+
+    def require(condition, message):
+        if not condition:
+            raise ValueError(message)
+
+    metadata = {}
+    def ini():
+        metadata.update(read_metadata(directory))
+        return 'version ' + metadata['version']
+    report('heading','Release metadata')
+    check('INI metadata', ini)
+    check('Release version', lambda: release_version(metadata) if metadata else
+          require(False, 'valid ini metadata is needed'))
+    date = None
+    def date_check():
+        nonlocal date
+        require(bool(metadata), 'valid ini metadata is needed')
+        date = release_date(metadata)
+        return date.isoformat()
+    check('Release date', date_check)
+
+    def copyright_check():
+        require(date is not None, 'a valid release date is needed')
+        years = re.findall(r'\b\d{4}\b', metadata.get('copyright', ''))
+        require(bool(years) and int(years[-1]) == date.year,
+                'ini copyright end year differs from the release year')
+    check('Copyright year', copyright_check)
+
+    def changelog():
+        require(bool(metadata), 'valid ini metadata is needed')
+        source = (directory / 'CHANGES.md').read_text(encoding='utf-8')
+        match = re.search(r'(?im)^##\s+Version\s+(\d+\.\d+(?:\.\d+)?(?:-[\w.]+)?)\s*:?\s*$', source)
+        require(match is not None, 'no version heading found')
+        version = match.group(1)
+        if version.count('.') == 1:
+            version += '.0'
+        require(version == metadata['version'], 'first changelog version is ' + version +
+                ', expected ' + metadata['version'])
+    check('Changelog', changelog)
+
+    def python_metadata():
+        # Python 3.11+ ships tomllib. On older Python use the build environment's tomli.
+        try:
+            import tomllib
+        except ImportError:
+            import tomli as tomllib
+        project = tomllib.loads((directory / 'pyproject.toml').read_text(encoding='utf-8'))['project']
+        require(project.get('version') == metadata.get('version'), 'pyproject version differs from ini')
+        require('requires-python' in project and 'requires-pythonb' not in project,
+                'pyproject must declare requires-python')
+        require('license' in project and 'licence' not in project, 'pyproject must declare license')
+        script = project.get('scripts', {}).get('webquiz', '')
+        module, separator, function = script.partition(':')
+        target = directory.joinpath(*module.split('.')).with_suffix('.py')
+        require(bool(separator) and target.is_file(), 'console entry point does not exist: ' + script)
+        tree = ast.parse(target.read_text(encoding='utf-8'))
+        require(any(isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == function
+                    for node in tree.body), 'console entry point function does not exist: ' + script)
+    check('Python package metadata', python_metadata)
+
+    def git_check():
+        output = run_checked(['git', 'status', '--porcelain', '--untracked-files=all'], directory)
+        changes = output.splitlines()
+        require(not changes, f'{len(changes)} uncommitted file' + ('s' if len(changes) != 1 else ''))
+    check('Git working tree', git_check)
+    report('heading','Package and source checks')
+    check('Package files', lambda: f'{len(distribution_files(directory))} files')
+
+    def python_syntax():
+        sources = [directory / 'setup.py', directory / 'doc/examples/check_images.py']
+        for helper in ('tools/__init__.py', 'tools/webquiz_build.py', 'tools/webquiz_cdn.py'):
+            if (directory / helper).is_file():
+                sources.append(directory / helper)
+        sources.extend(sorted((directory / 'webquiz').glob('*.py')))
+        for path in sources:
+            ast.parse(path.read_text(encoding='utf-8'), filename=str(path))
+        return f'{len(sources)} files'
+    check('Python syntax', python_syntax)
+    check('JavaScript syntax', lambda: run_checked(['node', '--check', 'javascript/webquiz.js'], directory))
+
+    def themes():
+        stale = []
+        base = directory / 'css/webquiz.scss'
+        sources = sorted((directory / 'css').glob('webquiz-*.scss'))
+        require(bool(sources) and base.is_file(), 'theme sources are missing')
+        for source in sources:
+            css = source.with_suffix('.css')
+            if not css.is_file() or css.stat().st_mtime_ns < max(source.stat().st_mtime_ns, base.stat().st_mtime_ns):
+                stale.append(css.name)
+        require(not stale, 'missing or stale CSS: ' + ', '.join(stale) + '; run doc/makedoc --themes')
+        return f'{len(sources)} themes'
+    check('CSS themes', themes)
+
+    def generated_sources():
+        doc = directory / 'doc'
+        stale = [name for name, expected in docs.expected_sources(directory).items()
+                 if not (doc / name).is_file() or (doc / name).read_text(encoding='utf-8') != expected]
+        require(not stale, 'generated files need rebuilding (' + ', '.join(stale) +
+                '); run ./check_release --generated')
+        require(docs.badges(directory) in (directory / 'README.md').read_text(encoding='utf-8'),
+                'README.md badges are stale; run python3 setup.py docs --readme')
+    report('heading','Documentation and screenshots')
+    check('Generated documentation', generated_sources)
+    def manual(name):
+        pdf = directory / 'doc' / (name + '.pdf')
+        before = pdf.stat()
+        sources = manual_inputs(directory, name)
+        stale = any(path.stat().st_mtime_ns > before.st_mtime_ns for path in sources)
+        require(not stale, 'PDF needs rebuilding; run ./check_release --manual')
+        output = run_checked(['pdfinfo', str(pdf)], directory)
+        fields = dict(line.split(':', 1) for line in output.splitlines() if ':' in line)
+        require(int(fields.get('Pages', '0')) > 0, 'PDF has no pages')
+        require('webquiz' in fields.get('Title', '').lower(), 'PDF title does not identify WebQuiz')
+        after = pdf.stat()
+        require((before.st_mtime_ns, before.st_size, before.st_ino) ==
+                (after.st_mtime_ns, after.st_size, after.st_ino), 'PDF changed during validation')
+        log = pdf.with_suffix('.log')
+        require(log.stat().st_mtime_ns >= max(p.stat().st_mtime_ns for p in sources),
+                'LaTeX log is older than its inputs; rebuild the manual')
+        diagnostics = [line for line in log.read_text(encoding='utf-8', errors='replace').splitlines()
+                       if re.search(r'^!|undefined (?:references|citations)|(?:Reference|Citation).*undefined|'
+                                    r'Rerun to get|Label\(s\) may have changed|multiply-defined labels', line)]
+        require(not diagnostics, 'unresolved LaTeX diagnostics:\n' + '\n'.join(diagnostics[:10]))
+        return fields.get('Pages', '').strip() + ' pages'
+    for name in ('webquiz-online-manual', 'webquiz'):
+        check('Manual ' + name, lambda name=name: manual(name))
+    check('Manual images', lambda: check_manual_images(directory))
+    report('heading','Published web assets')
+    if skip_cdn:
+        report('skip', 'CDN check skipped (--skip-cdn)')
+    else:
+        if error := run_cdn_checks(directory):
+            failures.append('Published CDN assets and browser: ' + error)
+
+
+    if skip_tests:
+        report('skip', 'Test suite skipped (--skip-tests)')
+    else:
+        check('Test suite', lambda: run_tests(directory))
+    return failures
+
+
+def build_ctan_package(directory=ROOT, minify=False):
+    """Build the ZIP and ctanupload configuration atomically; never upload."""
+    directory = Path(directory).resolve()
+    metadata = read_metadata(directory)
+    version = metadata['version']
+    if not re.fullmatch(r'\d+(?:\.\d+){1,2}(?:-[A-Za-z0-9.]+)?', version):
+        raise ValueError('unsafe version in archive filename: ' + repr(version))
+    files = distribution_files(directory)
+    archive_name = f'webquiz-{version}.zip'
+    with tempfile.TemporaryDirectory(prefix='.ctan-', dir=directory) as temporary:
+        temporary = Path(temporary)
+        if minify:
+            result = temporary / 'webquiz-min.js'
+            run_checked(['uglifyjs', str(directory / 'javascript/webquiz.js'), '--compress',
+                         '--output', str(result)], directory)
+            if not result.is_file() or not result.stat().st_size:
+                raise ValueError('JavaScript minification produced no output')
+            # Minification may discard comments; retain the exact public source notice.
+            source_text = (directory / 'javascript/webquiz.js').read_text(encoding='utf-8')
+            notice = re.match(r'\s*(/\*![\s\S]*?\*/)', source_text)
+            minified = result.read_text(encoding='utf-8')
+            if notice is not None and notice[1] not in minified:
+                result.write_text(notice[1] + '\n' + minified, encoding='utf-8')
+            run_checked(['node', '--check', str(result)], directory)
+            files = [(result if target.endswith('/javascript/webquiz.js') else source, target)
+                     for source, target in files]
+        archive = temporary / archive_name
+        with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED) as package:
+            for source, target in files:
+                before = source.stat()
+                package.write(source, target)
+                after = source.stat()
+                if (before.st_mtime_ns, before.st_size, before.st_ino) != (after.st_mtime_ns, after.st_size, after.st_ino):
+                    raise OSError(f'{source} changed while packaging; wait for its writer to finish')
+            link = zipfile.ZipInfo('webquiz/scripts/webquiz')
+            link.create_system = 3
+            link.external_attr = (stat.S_IFLNK | 0o755) << 16
+            package.writestr(link, 'webquiz.py')
+        with zipfile.ZipFile(archive) as package:
+            if package.testzip() is not None:
+                raise ValueError('ZIP integrity check failed')
+        configuration = temporary / 'webquiz.ctan'
+        values = dict(contribution='webquiz', version=version, name=metadata['authors'],
+                      email=metadata['author_email'], summary=metadata['description'],
+                      directory='/macros/latex/contrib/webquiz', announce=metadata['description'],
+                      notes='See README.md in webquiz', license='free', freeversion='gpl', file=archive_name)
+        configuration.write_text(''.join(f'{key}={value}\n' for key, value in values.items()), encoding='utf-8')
+        archive.replace(directory / archive_name)
+        configuration.replace(directory / configuration.name)
+    report('success', f'Created {archive_name} and webquiz.ctan')
+    print('To upload, run: ctanupload -F webquiz.ctan')
+    return directory / archive_name
+
+
+def release(directory=ROOT, check_only=False, force=False, skip_tests=False, minify=False, skip_cdn=False):
+    failures = check_release(directory, skip_tests=skip_tests, skip_cdn=skip_cdn)
+    report('heading', 'Test outcome')
+    report('failure' if failures else 'success',
+           f'{len(failures)} release check(s) failed.' if failures else 'All release checks passed.',
+           color_text=not failures)
+    if check_only:
+        return not failures
+    if failures and not force:
+        report('failure', 'Archive not created. Resolve the failures or use --force.')
+        return False
+    if failures:
+        report('warning', 'Building despite failed checks (--force).')
+    build_ctan_package(directory, minify=minify)
+    return True
+
+
+def install_link(source, destination, ask=input):
+    """Repeated setup is harmless; replacing a file retains a unique backup."""
+    source, destination = Path(source).resolve(), Path(destination).expanduser().absolute()
+    if not source.exists():
+        raise FileNotFoundError(source)
+    if destination.is_symlink() and destination.resolve() == source:
+        report('success', 'Link already installed: ' + str(destination))
+        return
+    if os.path.lexists(destination):
+        reply = ask(f'{destination} exists. Back it up and replace it with a link? [y/N] ')
+        if reply.strip().lower() not in ('y', 'yes'):
+            report('skip', str(destination))
+            return
+        backup = destination.with_name(destination.name + '-orig')
+        number = 2
+        while os.path.lexists(backup):
+            backup = destination.with_name(destination.name + f'-orig-{number}')
+            number += 1
+        destination.rename(backup)
+    else:
+        backup = None
+    try:
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.symlink_to(source, target_is_directory=source.is_dir())
+    except OSError:
+        if backup is not None:
+            backup.rename(destination)
+        raise
+    report('success', f'{destination} -> {source}')
+
+
+def develop(directory=ROOT, texmf=None, bindir=None, web_dir=None):
+    directory = Path(directory).resolve()
+    if texmf is None:
+        texmf = run_checked(['kpsewhich', '-var-value=TEXMFHOME'], directory).strip()
+        if not texmf:
+            raise ValueError('kpsewhich did not return TEXMFHOME; use --texmf')
+    texmf = Path(texmf).expanduser().resolve()
+    if bindir is None:
+        default = str(Path.home() / 'bin')
+        bindir = input(f'Directory for the webquiz executable [{default}]: ').strip() or default
+    install_link(directory / 'latex', texmf / 'tex/latex/webquiz')
+    install_link(directory / 'doc', texmf / 'doc/latex/webquiz')
+    install_link(directory / 'webquiz/webquiz.py', Path(bindir) / 'webquiz')
+    if web_dir:
+        install_link(directory, web_dir)
+    run_checked(['mktexlsr', str(texmf)], directory)
+    print('For local assets, set webquiz-url with webquiz --edit-settings.\n'
+          'Build themes with doc/makedoc --themes and documentation with doc/makedoc --all.')
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    command = argv[0] if argv else ''
+    if command == 'docs':
+        return docs.main(argv[1:], root=ROOT)
+    if command == 'images':
+        return docs.build_images(ROOT, argv[1:])
+    if command in ('release', 'ctan', 'develop'):
+        parser = argparse.ArgumentParser(prog=f'{Path(__file__).name} {command}', description=__doc__)
+        if command == 'develop':
+            parser.add_argument('--texmf', type=Path, help='TeX tree (default: TEXMFHOME)')
+            parser.add_argument('--bindir', type=Path, help='directory for the executable link')
+            parser.add_argument('--web-dir', type=Path, help='optional link to this checkout on a local web server')
+        else:
+            parser.add_argument('--minify', action='store_true', help='minify JavaScript with uglifyjs (otherwise ship the source)')
+            if command == 'release':
+                parser.add_argument('-c', '--check-only', action='store_true', help='run checks without changing release files')
+                parser.add_argument('-f', '--force', action='store_true', help='package despite failed checks')
+                parser.add_argument('-s', '--skip-tests', action='store_true')
+                parser.add_argument('--check-cdn', action='store_true', help='only verify published assets and run a Chrome quiz check; do not package')
+                parser.add_argument('--cdn-url', metavar='URL', help='preview assets from this URL (requires --check-cdn; accepts a commit URL)')
+                parser.add_argument('--skip-cdn', action='store_true', help='skip online checks for a pre-tag/offline --check-only run')
+                parser.add_argument('-m', '--manual', action='store_true', help='rebuild generated sources, themes, images and both manuals')
+                parser.add_argument('-p', '--pdf', action='store_true', help='build only the main PDF with existing supporting files')
+                parser.add_argument('-g', '--generated', action='store_true', help='regenerate README, man page, lists, usage and default settings')
+                parser.add_argument('-b', '--themes', action='store_true', help='rebuild CSS themes and example sources')
+                parser.add_argument('-i', '--images', action='store_true', help='rebuild and compare manual screenshots with check_images.py --force --diff')
+                parser.add_argument('-t', '--tests', action='store_true', help='run only the test suite (with --manual, rebuild first)')
+        options = parser.parse_args(argv[1:])
+        maintenance_failed = False
+        test_summary = None
+        try:
+            if command == 'develop':
+                develop(texmf=options.texmf, bindir=options.bindir, web_dir=options.web_dir)
+            elif command == 'ctan':
+                build_ctan_package(minify=options.minify)
+            else:
+                if options.cdn_url is not None and not options.check_cdn:
+                    parser.error('--cdn-url requires --check-cdn')
+                if options.skip_cdn and not options.check_only:
+                    parser.error('--skip-cdn requires --check-only; releases normally verify their published assets')
+                if options.check_cdn:
+                    if any((options.manual, options.pdf, options.generated, options.themes, options.tests,
+                            options.images, options.check_only, options.force, options.skip_tests,
+                            options.minify, options.skip_cdn)):
+                        parser.error('--check-cdn cannot be combined with other release actions')
+                    report('heading', 'Published web assets')
+                    error = run_cdn_checks(ROOT, options.cdn_url)
+                    report('heading', 'Test outcome')
+                    report('failure' if error else 'success', 'CDN checks failed.' if error else 'All CDN checks passed.')
+                    return 1 if error else 0
+                if (options.manual or options.pdf or options.generated or options.themes or options.tests or options.images) and (options.check_only or options.force or options.skip_tests or options.minify or options.skip_cdn):
+                    parser.error('-m/-p/-g/-b/-t/-i cannot be combined with release-check or packaging options')
+                if options.manual:
+                    maintenance_failed = bool(docs.main(['--all', '--quiet'], root=ROOT))
+                    report('failure' if maintenance_failed else 'success',
+                           'Documentation build failed.' if maintenance_failed else 'Documentation rebuilt.')
+                else:
+                    if options.generated:
+                        docs.generate_sources(ROOT)
+                        report('success', 'Generated documentation rebuilt.')
+                    if options.themes:
+                        docs.build_themes(ROOT)
+                        report('success', 'Themes rebuilt.')
+                    if options.images:
+                        report('progress', 'Rebuilding manual images\nTeX builds and parallel browser captures may take a few minutes…')
+                        result = docs.build_images(ROOT, ['--force', '--diff', '--summary'])
+                        maintenance_failed |= bool(result)
+                    if options.pdf:
+                        docs.build_pdf(ROOT)
+                        report('success', 'Main manual PDF rebuilt.')
+                if options.tests:
+                    test_summary = run_tests()
+                if not (options.manual or options.pdf or options.generated or options.themes or options.tests or options.images):
+                    return 0 if release(check_only=options.check_only, force=options.force,
+                                        skip_tests=options.skip_tests, minify=options.minify, skip_cdn=options.skip_cdn) else 1
+        except (ImportError, OSError, ValueError, RuntimeError, zipfile.BadZipFile, subprocess.SubprocessError) as error:
+            if command == 'release' and any((options.manual, options.pdf, options.generated, options.themes, options.tests, options.images, options.check_cdn)):
+                report('heading', 'Test outcome')
+            report('failure', f'{command} failed: {error}')
+            return 1
+        if command == 'release':
+            report('heading', 'Test outcome')
+            if test_summary:
+                report('success', 'Test suite: ' + test_summary)
+            report('failure' if maintenance_failed else 'success',
+                   'Some checks failed.' if maintenance_failed else 'All selected checks passed.',
+                   color_text=not maintenance_failed)
+        return 1 if maintenance_failed else 0
+    # setuptools is needed only for legacy Python package-building commands.
+    from setuptools import setup, find_packages
+    metadata = read_metadata()
+    # Wheel manifests require paths relative to the project. Resolve them
+    # from this checkout even when setup.py was invoked from another folder.
+    with chdir(ROOT):
+        setup(name=metadata['program'], version=metadata['version'],
+              description=metadata['description'], long_description=(ROOT / 'README.md').read_text(encoding='utf-8'),
+              long_description_content_type='text/markdown', author=metadata['authors'],
+              author_email=metadata['author_email'], url=metadata['url'], license=metadata['license'],
+              packages=find_packages(exclude=('tools', 'tools.*')), package_dir={'': '.'},
+              include_package_data=True, python_requires='>=3.12')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

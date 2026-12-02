@@ -1,5 +1,24 @@
+% --------------------------------------------------------------------------
+%   ctanLion.tex | WebQuiz example: ctanLion
+% --------------------------------------------------------------------------
+%
+%   Copyright (C) Andrew Mathas, University of Sydney
+%
+%   Distributed under the terms of the GNU General Public License (GPL)
+%                 http://www.gnu.org/licenses/
+%
+%   This file is part of the WebQuiz system.
+%
+%   <Andrew.Mathas@sydney.edu.au>
+% --------------------------------------------------------------------------
+
+% WebQuizBodyStart
 \documentclass{webquiz}
-\usepackage[dvipdfmx]{graphicx}
+\ifdefined\HCode
+  \usepackage[dvipdfmx]{graphicx}
+\else
+  \usepackage{graphicx}
+\fi
 \DeclareGraphicsExtensions{.jpg}
 \title{I am not Lion to you}
 \begin{document}
@@ -14,3 +33,4 @@
     \end{choice}
   \end{question}
 \end{document}
+% WebQuizBodyEnd

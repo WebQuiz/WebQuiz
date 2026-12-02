@@ -1,4 +1,20 @@
+# --------------------------------------------------------------------------
+#   webquiz-polish.lang | Polish translations for the WebQuiz interface
+# --------------------------------------------------------------------------
+#
+#   Copyright (C) Andrew Mathas, University of Sydney
+#
+#   Distributed under the terms of the GNU General Public License (GPL)
+#                 http://www.gnu.org/licenses/
+#
+#   This file is part of the WebQuiz system.
+#
+#   <Andrew.Mathas@sydney.edu.au>
+# --------------------------------------------------------------------------
+
+# WebQuizBodyStart
 html_lang           = pl
+copyright label     = Prawa autorskie
 answer              = Odpowiedź
 check answer        = Sprawdź odpowiedź
 choice              = Odpowiedź {}:
@@ -33,3 +49,20 @@ results not saved   = Quiz został zakończony, ale wyniki nie zostały zapisane
 marking failed      = Serwer oceniający nie potwierdził zapisania wyników
 quiz load failed    = Nie udało się wczytać quizu. Odśwież stronę lub skontaktuj się z autorem quizu.
 runtime load failed = Nie udało się wczytać programu WebQuiz. Sprawdź połączenie lub poproś autora quizu o sprawdzenie adresu i wersji plików WebQuiz.
+math load failed    = Ocenianie odpowiedzi liczbowych jest niedostępne. Odśwież stronę lub skontaktuj się z autorem quizu.
+request timed out   = Upłynął limit czasu żądania. Spróbuj ponownie.
+assessment notice            = Ten quiz zapisuje odpowiedzi, identyfikator i stan podejścia w tej przeglądarce. Na współdzielonym urządzeniu inna osoba może wznowić Twoje podejście.
+assessment submission notice = Przesłanie powoduje wysłanie identyfikatora oraz wyników lub odpowiedzi do systemu oceniania organizatora quizu. Zapytaj organizatora o ich wykorzystanie i okres przechowywania.
+leave quiz                   = Opuść quiz
+responses ready              = Quiz zakończony. Twoje odpowiedzi są gotowe do przesłania.
+responses saved              = System oceniania zapisał Twoje odpowiedzi.
+crypto unavailable  = Ten quiz wymaga HTTPS i przeglądarki obsługującej Web Crypto. Otwórz jego adres HTTPS lub skontaktuj się z autorem quizu.
+loading              = Wczytywanie quizu…
+skip question        = Przejdź do pytania
+progress             = Pytanie {current} z {total}; udzielono {answered} odpowiedzi
+answered             = odpowiedziano
+retry                = Spróbuj ponownie
+download answers     = Pobierz moje odpowiedzi
+submission failed    = Nie udało się zapisać odpowiedzi. Spróbuj ponownie lub pobierz kopię.
+
+# WebQuizBodyEnd

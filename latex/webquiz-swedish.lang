@@ -1,4 +1,20 @@
+# --------------------------------------------------------------------------
+#   webquiz-swedish.lang | Swedish translations for the WebQuiz interface
+# --------------------------------------------------------------------------
+#
+#   Copyright (C) Andrew Mathas, University of Sydney
+#
+#   Distributed under the terms of the GNU General Public License (GPL)
+#                 http://www.gnu.org/licenses/
+#
+#   This file is part of the WebQuiz system.
+#
+#   <Andrew.Mathas@sydney.edu.au>
+# --------------------------------------------------------------------------
+
+# WebQuizBodyStart
 html_lang           = sv
+copyright label     = Upphovsrätt
 answer              = Svar
 check answer        = Kolla svar
 choice              = Valet {} är
@@ -33,3 +49,20 @@ results not saved   = Frågesporten är klar, men resultaten sparades inte. För
 marking failed      = Bedömningsservern bekräftade inte att resultaten sparades
 quiz load failed    = Det gick inte att läsa in frågesporten. Ladda om sidan eller kontakta frågesportens författare.
 runtime load failed = Det gick inte att läsa in WebQuiz-programmet. Kontrollera anslutningen eller be frågesportens författare kontrollera WebQuiz-filernas adress och version.
+math load failed    = Numeriska svar kan inte rättas. Ladda om sidan eller kontakta frågesportens författare.
+request timed out   = Begäran tog för lång tid. Försök igen.
+assessment notice            = Detta quiz sparar dina svar, din identifierare och försökets status i den här webbläsaren. På en delad enhet kan någon annan eventuellt fortsätta ditt försök.
+assessment submission notice = När du skickar in överförs din identifierare och dina resultat eller svar till quizarrangörens bedömningstjänst. Fråga arrangören om användning och lagringstid.
+leave quiz                   = Lämna quizet
+responses ready              = Quizet är klart. Dina svar är redo att skickas in.
+responses saved              = Dina svar har sparats av bedömningstjänsten.
+crypto unavailable  = Detta quiz kräver HTTPS och en webbläsare med stöd för Web Crypto. Öppna HTTPS-adressen eller kontakta quizets författare.
+loading              = Laddar frågesporten…
+skip question        = Hoppa till frågan
+progress             = Fråga {current} av {total}; {answered} besvarade
+answered             = besvarad
+retry                = Försök igen
+download answers     = Ladda ned mina svar
+submission failed    = Dina svar kunde inte sparas. Försök igen eller ladda ned en kopia.
+
+# WebQuizBodyEnd

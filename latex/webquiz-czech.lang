@@ -1,4 +1,20 @@
+# --------------------------------------------------------------------------
+#   webquiz-czech.lang | Czech translations for the WebQuiz interface
+# --------------------------------------------------------------------------
+#
+#   Copyright (C) Andrew Mathas, University of Sydney
+#
+#   Distributed under the terms of the GNU General Public License (GPL)
+#                 http://www.gnu.org/licenses/
+#
+#   This file is part of the WebQuiz system.
+#
+#   <Andrew.Mathas@sydney.edu.au>
+# --------------------------------------------------------------------------
+
+# WebQuizBodyStart
 % Corrections due to Michal Vašíček <mvasicekm@gmail.com>
+copyright label     = Autorská práva
 html_lang           = cs
 answer              = Odpověď
 check answer        = Zkontrolovat odpověď
@@ -34,3 +50,20 @@ results not saved   = Kvíz je dokončen, ale výsledky nebyly uloženy. Zkuste 
 marking failed      = Hodnoticí server nepotvrdil uložení výsledků
 quiz load failed    = Kvíz se nepodařilo načíst. Obnovte prosím stránku nebo kontaktujte autora kvízu.
 runtime load failed = Program WebQuiz se nepodařilo načíst. Zkontrolujte připojení nebo požádejte autora kvízu, aby ověřil adresu a verzi souborů WebQuiz.
+math load failed    = Číselné odpovědi nelze vyhodnotit. Načtěte stránku znovu nebo kontaktujte autora kvízu.
+request timed out   = Vypršel časový limit požadavku. Zkuste to prosím znovu.
+assessment notice            = Tento kvíz ukládá vaše odpovědi, identifikátor a stav pokusu v tomto prohlížeči. Na sdíleném zařízení může ve vašem pokusu pokračovat někdo jiný.
+assessment submission notice = Odesláním se váš identifikátor a výsledky nebo odpovědi předají hodnoticímu systému organizátora kvízu. Informace o jejich použití a době uchovávání vám poskytne organizátor.
+leave quiz                   = Opustit kvíz
+responses ready              = Kvíz byl dokončen. Vaše odpovědi jsou připraveny k odeslání.
+responses saved              = Hodnoticí systém uložil vaše odpovědi.
+crypto unavailable  = Tento kvíz vyžaduje HTTPS a prohlížeč s podporou Web Crypto. Otevřete jeho adresu HTTPS nebo kontaktujte autora kvízu.
+loading              = Načítání kvízu…
+skip question        = Přejít na otázku
+progress             = Otázka {current} z {total}; zodpovězeno {answered}
+answered             = zodpovězeno
+retry                = Zkusit znovu
+download answers     = Stáhnout mé odpovědi
+submission failed    = Odpovědi se nepodařilo uložit. Zkuste to znovu nebo si stáhněte kopii.
+
+# WebQuizBodyEnd

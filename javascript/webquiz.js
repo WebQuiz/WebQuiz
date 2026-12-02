@@ -1,4 +1,4 @@
-/* ----------------------------------------------------------------------
+/*! ----------------------------------------------------------------------
  *   webquiz.js | javascript for controlling webquiz web pages
  * -----------------------------------------------------------------------
  *
@@ -12,76 +12,271 @@
  *
  * ----------------------------------------------------------------------
  *   Partly based on earlier code by Donald Taylor
- *   Substatially rewriten for /
+ *   Substantially rewritten for version 6
  */
 
 // ----------------------------------------------------------------------
-// All of the data for the quiz is stored in the WQ object. We wrap the
-// data inside a function to make it more difficiult to access the data
-// from the javascript console.
-let WQ =(function(){
-    // private data that we do not want to share
-    const quiz = {
-        answers:        [],    // student data
-        attempts:       [],    // number of times that the question has been attempted
-        buttonOrder:    [],    // map from button number to question number
-        correct:        [],    // questions answered correctly
-        feedback:       true,  // showing feedback
-        finishingTime:  null,  // time quiz should end
-        markingApi:     null,  // URL of the API that will receive the results
-        onePage:        false, // true if all questions are displayed on a single page
-        questionOrder:  [],    // map from question number to button number
-        questions:      [],    // the quiz questions
-        store: 'localStorage', // WebQuiz store
-        submitted:      false, // record whether we have submitted, so we don't submit twice
+// Quiz state and the codec stay inside this closure. Only the loader and
+// the handlers used by the generated HTML are exposed to the page.
+let WQ = (function() {
+    const WQ = {
+        student: [],
+        drafts: [],
+        lastCheckedAnswers: [],
+        checkOn: 'button',
+        menuStyle: 'auto',
+        showProgress: true,
+        menuTouched: false,
+        attempts: [],
+        buttonOrder: [],
+        correct: [],
+        feedback: true,
+        finishingTime: null,
+        markingApi: null,
+        onePage: false,
+        questionOrder: [],
+        questions: [],
+        partOrder: [],
+        partSymbols: [],
+        store: 'localStorage',
+        externalMarking: false,
+        markingMode: 'store',
+        submitted: false,
+        completed: false,
+        started: false,
+        loaded: false,
+        submitting: null,
+        timerId: null,
+        attemptID: null,
+        currentB: null,
+        currentFeedback: null,
+        currentQ: 0,
+        discussions: [],
+        quizIndex: [],
+        quizIndexCreated: false,
+        sideMenuOpen: true,
     };
 
-    // public methods
-    const button = (b) => { return buttonOrder[b] };
-    const cannotSet = (prop) => { console.log('WARNING: unable to set '+prop) };
-    const eat = (food) => { for (const [key, value] of Object.entries(read(food)) ) { quiz[key]=value } };
-
-    // return the public facing data
-    return {
-        currentB:              0,     // current button number
-        currentFeedback:       null,  // feedback currently being displayed
-        currentQ:              0,     // current question number
-        discussions:           [],    // the discussions
-        quizIndex:             [],    // Titles for the quiz index
-        quizIndexCreated:      false, // stop the dropdown menu from being created twice
-        sideMenuOpen:          true,  // side menu is open by default
-
-        // getters
-        get onePage()          { return quiz.onePage },
-        get feedback()         { return quiz.feedback },
-        get finishingTime()    { return quiz.finishingTime },
-        get markingApi()       { return quiz.markingApi },
-
-        // setters : prevent the user from changing internal settings
-        set answers(val)       { cannotSet('answers')        },
-        set attempts(val)      { cannotSet('attempts')       },
-        set correct(val)       { cannotSet('correct')        },
-        set feedback(val)      { cannotSet('feedback')       },
-        set finishingTime(val) { cannotSet('finishing time') },
-        set markingApi(val)    { cannotSet('markingApi')     },
-        set onePage(val)       { cannotSet('onePage')        },
-        set questions(val)     { cannotSet('questions')      },
-
-        // other WebQuiz methods that use the private quiz data
-        manna:                 eat,
-        button:                button,
+    // atob/btoa convert binary strings, not Unicode text. Convert between
+    // UTF-8 bytes and text explicitly, and normalise the URL-safe alphabet.
+    function decodeSessionData(encoded) {
+        const base64 = encoded.split('').reverse().join('')
+            .replace(/-/g, '+').replace(/_/g, '/');
+        const bytes = Uint8Array.from(atob(base64), c => c.charCodeAt(0));
+        return JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(bytes));
     }
-})()
+
+    function encodeBase64(data) {
+        const bytes = new TextEncoder().encode(JSON.stringify(data));
+        let binary = '';
+        for (const byte of bytes) {
+            binary += String.fromCharCode(byte);
+        }
+        return btoa(binary);
+    }
+
+    function encodeSessionData(data) {
+        return encodeBase64(data).replace(/\+/g, '-').replace(/\//g, '_')
+            .split('').reverse().join('');
+    }
+
+    function decodeBase64url(encoded) {
+        if (typeof encoded !== 'string' || !/^[A-Za-z0-9_-]+$/.test(encoded) || encoded.length % 4 === 1) {
+            throw new Error('Invalid quiz data encoding');
+        }
+        const bytes = Uint8Array.from(atob(encoded.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+        let binary = '';
+        for (const byte of bytes) binary += String.fromCharCode(byte);
+        if (btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') !== encoded) {
+            throw new Error('Invalid quiz data encoding');
+        }
+        return bytes;
+    }
+
+    class QuizCryptoUnavailable extends Error {}
+
+    async function readQuizSpecifications(text, encodedKey) {
+        let bytes, encrypted;
+        if (text.startsWith('WQ1.')) {
+            if (window.isSecureContext === false || !window.crypto ||
+                    !window.crypto.subtle || typeof window.crypto.subtle.importKey !== 'function' ||
+                    typeof window.crypto.subtle.decrypt !== 'function') {
+                throw new QuizCryptoUnavailable(Words.cryptoUnavailable);
+            }
+            const keyBytes = decodeBase64url(encodedKey);
+            if (keyBytes.length !== 32) throw new Error('Invalid quiz decryption key');
+            const payload = decodeBase64url(text.slice(4));
+            if (payload.length < 30) throw new Error('Truncated encrypted quiz data');
+            const key = await window.crypto.subtle.importKey('raw', keyBytes,
+                {name: 'AES-GCM'}, false, ['decrypt']);
+            const plaintext = await window.crypto.subtle.decrypt({name: 'AES-GCM',
+                iv: payload.slice(0, 12), tagLength: 128,
+                additionalData: new TextEncoder().encode('WebQuiz specifications v1')},
+                key, payload.slice(12));
+            bytes = new Uint8Array(plaintext);
+            encrypted = true;
+        } else if (text.startsWith('WQG1.')) {
+            bytes = decodeBase64url(text.slice(5));
+            encrypted = false;
+        } else {
+            throw new Error('Unsupported quiz data format');
+        }
+        const plaintext = new TextDecoder('utf-8', {fatal: true}).decode(bytes);
+        const specifications = JSON.parse(plaintext);
+        if (!specifications || !Array.isArray(specifications.questions) ||
+                specifications.questions[0] !== null || !Array.isArray(specifications.discussions) ||
+                specifications.discussions[0] !== null ||
+                specifications.discussions.slice(1).some(heading => typeof heading !== 'string') ||
+                !specifications.words || typeof specifications.words !== 'object' || Array.isArray(specifications.words) ||
+                Object.values(specifications.words).some(word => typeof word !== 'string')) {
+            throw new Error('Invalid quiz specifications');
+        }
+        if (!['button', 'change'].includes(specifications.checkOn) ||
+            !['auto', 'sidebar', 'drawer'].includes(specifications.menuStyle) ||
+            typeof specifications.showProgress !== 'boolean') {
+            throw new Error('Invalid quiz interface options');
+        }
+        const publicFields = ['store', 'feedback', 'sideMenuOpen', 'markingApi', 'markingMode',
+            'onePage', 'shuffleQuestions', 'shuffleParts', 'timeLimit', 'startPage', 'words',
+            'discussions', 'questions', 'quizVersion', 'externalMarking', 'checkOn', 'menuStyle', 'showProgress'];
+        if (encrypted ? specifications.markingMode !== 'store' :
+                specifications.markingMode !== 'grade' || specifications.externalMarking !== true ||
+                Object.keys(specifications).some(key => !publicFields.includes(key)) ||
+                specifications.feedback !== false || specifications.questions.slice(1).some(question => {
+                    if (!question || !['input', 'single', 'multiple'].includes(question.type)) return true;
+                    const keys = Object.keys(question);
+                    if (question.type === 'input') return keys.length !== 1;
+                    return keys.length !== 3 || keys.some(key => !['type', 'choices', 'columns'].includes(key)) ||
+                        !Number.isInteger(question.choices) || question.choices < 1 ||
+                        !Number.isInteger(question.columns) || question.columns < 1;
+                })) {
+            throw new Error('Invalid public quiz marking mode');
+        }
+        return {specifications, plaintext};
+    }
+
+    // Save only session data: answers in the specification and DOM nodes
+    // must not be copied into browser storage.
+    const sessionFields = [
+        'drafts', 'menuTouched', 'student', 'attempts', 'correct', 'buttonOrder', 'questionOrder', 'partOrder',
+        'studentID', 'currentQ', 'currentFeedbackTag', 'sideMenuOpen',
+        'finishingTime', 'submitted', 'started', 'completed', 'attemptID',
+    ];
 
 // ----------------------------------------------------------------------
 // Translations
 const Words = {
+    progress: 'Question {current} of {total}; {answered} answered',
+    question: 'Question', answered: 'answered', firstTry: 'right first attempt',
+    right: 'right', wrong: 'wrong', retry: 'Retry', downloadAnswers: 'Download my answers',
+    submissionFailed: 'Your answers could not be saved. Retry, or download a copy.',
     noMore:        'There are no more unanswered questions',    // string used in alerts
+    quizComplete: 'Quiz complete: {score}/{total} correct.',
+    responsesReady: 'Quiz complete. Your responses are ready to submit.',
+    responsesSaved: 'Your responses have been saved by the marking service.',
+    resultsNotSaved: 'Your quiz is complete, but the results were not saved. Please try Submit again, or send {data} to your unit administrator.',
+    markingFailed: 'The marking server did not confirm that results were saved',
+    mathLoadFailed: 'Numerical grading is unavailable. Reload the page or contact the quiz author.',
+    requestTimedOut: 'The request timed out. Please try again.',
+    quizLoadFailed: 'Unable to load the quiz. Please reload the page or contact the quiz author.',
+    cryptoUnavailable: 'This quiz needs HTTPS and a browser with Web Crypto support. Open its secure (https://) address or contact the quiz author.',
     pleaseAnswer:  'Please answer the question first',    // string used in alerts
 }
 
 // ----------------------------------------------------------------------
 
+
+// Bound both the request and its body read. Abort alone is insufficient when
+// a server or browser leaves either promise unsettled.
+const REQUEST_TIMEOUT_MS = 30000;
+class GradingUnavailable extends Error {}
+
+async function withRequestDeadline(operation, cancel = () => {}) {
+    let timer;
+    const timeout = new Promise((resolve, reject) => {
+        timer = setTimeout(() => {
+            reject(new Error(Words.requestTimedOut));
+            cancel();
+        }, REQUEST_TIMEOUT_MS);
+    });
+    try {
+        return await Promise.race([Promise.resolve().then(operation), timeout]);
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+function requestData(url, options, reader) {
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    return withRequestDeadline(async () => {
+        const response = await fetch(url, {...options, ...(controller ? {signal: controller.signal} : {})});
+        if (!response.ok && !(typeof reader === 'function' && response.status === 304)) {
+            throw new Error('HTTP error! Status: ' + response.status);
+        }
+        return typeof reader === 'function' ? reader(response) : response[reader]();
+    }, () => { if (controller) controller.abort(); });
+}
+
+function comparisonAvailable(comparison) {
+    if (!['number', 'significant', 'complex'].includes(comparison)) return true;
+    return typeof math !== 'undefined' && math !== null &&
+        (comparison === 'complex' ? typeof math.complex === 'function' :
+         typeof (math.evaluate || math.eval) === 'function');
+}
+
+async function requireGradingDependencies() {
+    if (WQ.externalMarking) return;
+    const questions = WQ.questions.slice(1).filter(q => q.type === 'input' &&
+        ['number', 'complex', 'significant'].includes(q.comparison));
+    if (questions.every(q => comparisonAvailable(q.comparison))) return;
+    const script = document.getElementById('webquiz-mathjs');
+    if (script && !['loaded', 'failed'].includes(script.dataset.webquizLoad) &&
+        document.readyState !== 'complete') {
+        let onLoad, onError;
+        const cleanup = () => {
+            script.removeEventListener('load', onLoad);
+            script.removeEventListener('error', onError);
+        };
+        try {
+            await withRequestDeadline(() => new Promise((resolve, reject) => {
+                onLoad = resolve; onError = reject;
+                script.addEventListener('load', onLoad, {once: true});
+                script.addEventListener('error', onError, {once: true});
+            }), cleanup);
+        } catch (error) {
+            throw new GradingUnavailable(Words.mathLoadFailed);
+        } finally {
+            cleanup();
+        }
+    }
+    if (!questions.every(q => comparisonAvailable(q.comparison))) {
+        throw new GradingUnavailable(Words.mathLoadFailed);
+    }
+}
+
+function reportGradingFailure(error) {
+    console.error('Grading unavailable:', error);
+    let warning = document.getElementById('quiz-grading-warning');
+    if (!warning) {
+        warning = document.createElement('p'); warning.id = 'quiz-grading-warning';
+        warning.className = 'warning'; warning.setAttribute('role', 'alert');
+        (document.querySelector('.quiz-header') || document.body).appendChild(warning);
+    }
+    warning.textContent = Words.mathLoadFailed;
+    warning.style.clear = 'both';
+    warning.style.display = 'block';
+    if (typeof warning.scrollIntoView === 'function') warning.scrollIntoView({block: 'nearest'});
+}
+
+function newAttemptID() {
+    if (window.crypto && typeof window.crypto.randomUUID === 'function') return window.crypto.randomUUID();
+    if (window.crypto && typeof window.crypto.getRandomValues === 'function') {
+        return Array.from(window.crypto.getRandomValues(new Uint8Array(16)),
+            byte => byte.toString(16).padStart(2, '0')).join('');
+    }
+    // This identifier deduplicates retries; it does not authenticate a student.
+    return Date.now().toString(36) + '-' + Math.random().toString(36).slice(2) + '-' + Math.random().toString(36).slice(2);
+}
 
 // create the drop down menu dynamically using the WQ.quizIndex array
 function createQuizIndexMenu() {
@@ -92,7 +287,10 @@ function createQuizIndexMenu() {
       var max = 0, q, quiz_link, menu = document.createDocumentFragment();
       for (q = 0; q < WQ.quizIndex.length; q++) {
           quiz_link = document.createElement("li");
-          quiz_link.innerHTML = '<a href="' + WQ.quizIndex[q][1] + '">' + WQ.quizIndex[q][0] + '</a>';
+            const link = document.createElement('a');
+            link.setAttribute('href', WQ.quizIndex[q][1]);
+            link.innerHTML = WQ.quizIndex[q][0];
+            quiz_link.appendChild(link);
           menu.appendChild(quiz_link);
           max = Math.max(max, WQ.quizIndex[q][0].length);
       }
@@ -106,28 +304,37 @@ function createQuizIndexMenu() {
 // whenever some one clicks outside of it
 function MenuEventListener(evnt) {
     var menu_icon = document.getElementById('quizzes-menu-icon');
-    if (WQ.quizIndexMenu.contains(evnt.target)) {
-      return; // inside the menu so just return
-    } else {   // outside the menu so check the number of menu_clicks
-      if (WQ.quizIndexMenu.style.display === 'block' || menu_icon.contains(evnt.target)) {
-        evnt.stopPropagation();
-        toggleQuizIndexMenu();
-      }
-    }
+    if (WQ.quizIndexMenu.contains(evnt.target) || (menu_icon && menu_icon.contains(evnt.target))) return;
+    // The icon's own click handler toggles it once. An outside click closes
+    // the menu and continues to the chosen control (Check, Next, etc.).
+    if (WQ.quizIndexMenu.style.display === 'block') toggleQuizIndexMenu();
+}
+
+function drawerMenu() {
+    return WQ.menuStyle === 'drawer' || (WQ.menuStyle === 'auto' &&
+        !!window.matchMedia?.('(max-width: 700px)').matches);
 }
 
 // toggle the display of the side menu that contains the question numbers
 function toggleQuizIndexMenu() {
+    if (!WQ.quizIndexMenu) return;
     if (WQ.quizIndexMenu.style.display === 'block') {
       WQ.quizIndexMenu.style.display = 'none';
+      window.removeEventListener('click', MenuEventListener, true);
     } else {
       WQ.quizIndexMenu.style.display = 'block';
       window.addEventListener('click', MenuEventListener, true);
     }
+    const icon = document.getElementById('quizzes-menu-icon');
+    if (icon) icon.setAttribute('aria-expanded', String(WQ.quizIndexMenu.style.display === 'block'));
 }
 
 // show or hide the sidemenu
 function showSideMenu() {
+    for (const control of [WQ.sideOpen, WQ.sideClosed]) {
+        control.disabled = false;
+        control.setAttribute('aria-expanded', String(WQ.sideMenuOpen));
+    }
     if ( WQ.sideMenuOpen ) {
         WQ.sideMenu.style.display = "block";
         WQ.sideOpen.style.display = "block";
@@ -139,30 +346,71 @@ function showSideMenu() {
     }
 }
 
+function drawerMenu() {
+    return WQ.menuStyle === 'drawer' || (WQ.menuStyle === 'auto' &&
+        !!window.matchMedia?.('(max-width: 700px)').matches);
+}
+
 // toggle the display of the side menu and its many associated labels
 function toggleSideMenu() {
-    W.sideMenuOpen = ! WQ.sideMenuOpen
+    WQ.menuTouched = true;
+    WQ.sideMenuOpen = ! WQ.sideMenuOpen
     showSideMenu()
     // remember whether the side menu is open or closed
     saveQuizData()
 }
 
-// ----------------------------------------------------------------------
-// ??? implement a dynamic theme switcher
-// ??? should be coupled with a drop-down menu as in theme_menu in webquiz_templates
-// var theme_menu            // handler for the theme_menu
-// function toggleThemeMenu() {// unused
-//     if (theme_menu.style.display === 'block') {
-//       theme_menu.style.display = 'none';
-//     } else {
-//       theme_menu.style.display = 'block';
-//       window.addEventListener('click', MenuEventListener, true);
-//     }
-// }
+// Keep the start page separate from the attempt, including while data loads.
+// These controls guard ordinary navigation; they do not authenticate a student.
+const originalDisabled = new WeakMap();
+function setAttemptControlsEnabled(enabled) {
+    const submitRow = document.getElementById('quiz-timer-submit');
+    if (submitRow) {
+        submitRow.style.display = enabled || WQ.timeLimit > 0 ? 'flex' : 'none';
+        for (const control of submitRow.querySelectorAll('input')) control.disabled = !enabled || !!WQ.submitting;
+    }
+    const navigation = document.getElementById('question-navigation');
+    if (navigation) {
+        navigation.style.display = enabled && !WQ.onePage ? 'contents' : 'none';
+        for (const button of navigation.querySelectorAll('button')) button.disabled = !enabled;
+    }
+    // Older generated pages have no navigation wrapper.
+    for (const id of ['question-label', 'question-number', 'arrows']) {
+        const control = document.getElementById(id);
+        if (control) control.style.display = enabled && !WQ.onePage &&
+            (id !== 'arrows' || WQ.qTotal > 0) ? '' : 'none';
+    }
+    for (let q = -WQ.dTotal; q <= WQ.qTotal; q++) {
+        if (q === 0) continue;
+        const button = document.getElementById('button' + q);
+        if (button) {
+            button.disabled = !enabled;
+            button.setAttribute('aria-disabled', String(!enabled));
+            button.setAttribute('tabindex', enabled ? '0' : '-1');
+            button.inert = !enabled;
+            if (!enabled) button.classList.remove('button-selected');
+        }
+        const question = document.getElementById('question' + q);
+        if (question) {
+            question.inert = !enabled;
+            question.setAttribute('aria-hidden', String(!enabled));
+            if (!enabled) question.style.display = 'none';
+        }
+        const form = q > 0 && document.forms['Q' + q + 'Form'];
+        if (form) for (const control of form.elements) {
+            if (!originalDisabled.has(control)) originalDisabled.set(control,
+                control.hasAttribute?.('data-webquiz-pending') ? false : !!control.disabled);
+            const completedAnswer = WQ.completed &&
+                (!['button', 'submit'].includes(control.type) || control.name === 'answer');
+            control.disabled = !enabled || completedAnswer || originalDisabled.get(control);
+        }
+    }
+}
 
 // Code to hide/show questions
 function showQuestion(newB, newQ) { // newQ is an integer which is always in the WQ.correct range
-console.log('showQuestion('+newB+', '+newQ+')')
+    const previous = document.getElementById('button' + (WQ.currentQ > 0 ? buttonNumber(WQ.currentQ) : WQ.currentQ));
+    if (previous) previous.setAttribute('aria-current', 'false');
     if (!WQ.onePage) {
       // hide the current question and feedback
       if (newQ!=WQ.currentQ && WQ.currentQ!=0) {
@@ -170,9 +418,12 @@ console.log('showQuestion('+newB+', '+newQ+')')
             document.getElementById("question" + WQ.currentQ).style.display = "none";
             // "de-select" the current button
             WQ.currentB.classList.remove("button-selected");
+            WQ.currentB.setAttribute('aria-current','false');
       }
       // display the new question
-      document.getElementById("question" + newQ).style.display = "table";
+      // Cards must shrink to their container in both writing directions.
+      // display:table expands the entire page to the width of long mathematics.
+      document.getElementById("question" + newQ).style.display = 'block';
 
       // update the question/discussion header and select question button
       if (newQ > 0) {
@@ -180,7 +431,12 @@ console.log('showQuestion('+newB+', '+newQ+')')
           document.getElementById("question-number").innerHTML = String(newB);
       } else {
           document.getElementById("question-label").style.display = 'none';
-          document.getElementById("question-number").innerHTML = WQ.discussions[-newQ];
+          const heading = document.getElementById("question-number");
+          heading.innerHTML = WQ.discussions[-newQ];
+          // Navigation inserts fresh MathML after the page's initial typesetting.
+          if (/<math(?:\s|>)/i.test(heading.innerHTML) && window.MathJax && window.MathJax.Hub) {
+              window.MathJax.Hub.Queue(['Typeset', window.MathJax.Hub, heading]);
+          }
       }
       // set WQ.currentB = the current button and "select" the current button
       WQ.currentB = document.getElementById("button" + newB);
@@ -189,6 +445,10 @@ console.log('showQuestion('+newB+', '+newQ+')')
 
     // finally set WQ.currentQ = current question
     WQ.currentQ = newQ;
+    const selected = document.getElementById('button' + newB);
+    if (selected) selected.setAttribute('aria-current', 'step');
+    updateQuestionNumber(newB, newQ);
+    updateProgress();
 }
 
 // ----------------------------------------------------------------------
@@ -196,20 +456,44 @@ console.log('showQuestion('+newB+', '+newQ+')')
 
 function hideFeedback() {
     if (WQ.currentFeedback) {
-        WQ.currentFeedback.style.display = "none";
+        WQ.currentFeedback.innerHTML = '';
+        WQ.currentFeedback.style.display = 'none';
+        WQ.currentFeedback = null;
     }
+    WQ.currentFeedbackTag = null;
 }
 
-// show the feedback for the question unless the quiz is timed
+// Insert only the selected feedback. Unused fragments stay in private state.
+// Timed quizzes continue to suppress feedback.
 function showFeedback(tag) {
-console.log('showFeedback: tag='+tag+', current feedback='+WQ.currentFeedback)
-    if ( !WQ.finishingTime ) {
-        hideFeedback(); // hide current feedback
-        WQ.currentFeedback = document.getElementById(tag);
-        if ( WQ.currentFeedback ) {
-            WQ.currentFeedbackTag = tag;
-            WQ.currentFeedback.style.display = "block";
+    if (!WQ.feedback || (WQ.finishingTime && !WQ.completed)) return;
+    const match = /^q(\d+)(?:true|false|feedback\d+)$/.exec(tag);
+    if (!match) return;
+    const question = WQ.questions[Number(match[1])];
+    const html = question && question.feedback && question.feedback[tag];
+    const container = document.getElementById('feedback' + match[1]);
+    if (!html || !container) return;
+
+    hideFeedback();
+    container.innerHTML = html;
+    if (WQ.shuffleParts && WQ.partSymbols[Number(match[1])]) {
+        const qnum = Number(match[1]);
+        for (const symbol of container.querySelectorAll('span[data-webquiz-part]')) {
+            symbol.innerHTML = WQ.partSymbols[qnum][Number(symbol.getAttribute('data-webquiz-part'))];
         }
+        for (const list of container.querySelectorAll('ol[data-webquiz-parts]')) {
+            const items = Array.from(list.children);
+            for (const part of WQ.partOrder[qnum]) list.appendChild(items[part]);
+        }
+    }
+    if (container.firstElementChild) container.firstElementChild.style.display = 'block';
+    container.style.display = 'block';
+    WQ.currentFeedback = container;
+    WQ.currentFeedbackTag = tag;
+
+    // Feedback can contain mathematics that was absent at initial typesetting.
+    if (window.MathJax && window.MathJax.Hub) {
+        window.MathJax.Hub.Queue(['Typeset', window.MathJax.Hub, container]);
     }
 }
 
@@ -217,7 +501,9 @@ console.log('showFeedback: tag='+tag+', current feedback='+WQ.currentFeedback)
 // been answered incorrectly and if increment==-1 we find the last
 // such question
 function nextQuestion(increment) {
-console.log('nextQuestion('+increment+')')
+    if (!WQ.loaded || !WQ.started) return;
+    if (WQ.qTotal === 0 || (increment !== 1 && increment !== -1)) return;
+    const skipCorrect = WQ.feedback && !WQ.completed && WQ.timeLimit <= 0;
     if (WQ.currentQ < 0) { // a discussion item => go to either first or last question
         if (increment === 1) {
             gotoQuestion(1);
@@ -225,7 +511,7 @@ console.log('nextQuestion('+increment+')')
             gotoQuestion(WQ.qTotal);
         }
     } else {
-        var b = WQ.button(WQ.currentQ), q;
+        var b = buttonNumber(WQ.currentQ), q;
         do {
             b += increment;
             if (b === 0) {
@@ -234,9 +520,9 @@ console.log('nextQuestion('+increment+')')
                 b = 1;
             }
             q = WQ.questionOrder[b];
-        } while (q !== WQ.currentQ && (!WQ.feedback || WQ.correct[q]) );
-        if (b === WQ.currentB) {
-            alert(Words.noMore);
+        } while (q !== WQ.currentQ && (skipCorrect && WQ.correct[q]) );
+        if (q === WQ.currentQ) {
+            showNotice(Words.noMore);
         } else {
             gotoQuestion(b);
         }
@@ -269,12 +555,17 @@ const tick = {
 };
 
 function updateQuestionMarker(bnum, qnum) {
+    const node = document.getElementById('button' + bnum);
+    if (node && qnum > 0) {
+        node.setAttribute('aria-label', Words.question + ' ' + bnum);
+        node.setAttribute('aria-controls', 'question' + qnum);
+    }
     // here qnum is assumed to be the question number in the web form
-    if (WQ.feedback && qnum > 0) {
+    if ((WQ.feedback || WQ.externalMarking) && qnum > 0) {
         var marker = blank;
         var button = document.getElementById('button'+bnum);
-        if ( WQ.finishingTime ) { // don't update WQ.correct and incorrect markers if timing quiz
-            if (WQ.correct[qnum] || WQ.attempts[qnum]>0) {
+        if (WQ.externalMarking || (WQ.finishingTime && !WQ.completed)) { // hide correctness during a timed quiz
+            if (hasStudentAnswer(qnum) || WQ.attempts[qnum]>0) {
               marker = answered;
             }
         } else {
@@ -284,10 +575,18 @@ function updateQuestionMarker(bnum, qnum) {
                 } else {
                     marker = tick;
                 }
-            } else if (WQ.attempts[qnum] > 0) {
+            } else if (WQ.attempts[qnum] > 0 || WQ.completed) {
                 marker = cross;
             }
         }
+        if (!WQ.completed && WQ.drafts[qnum] !== undefined &&
+                JSON.stringify(WQ.drafts[qnum]) !== JSON.stringify(WQ.student[qnum])) {
+            marker = answerPresent(WQ.drafts[qnum]) ? answered : blank;
+        }
+        button.setAttribute('aria-label', Words.question + ' ' + bnum +
+            (marker.name === 'blank' ? '' : ': ' + ({answered: Words.answered,
+             star: Words.firstTry, tick: Words.right, cross: Words.wrong}[marker.name] || '')));
+        button.setAttribute('aria-controls', 'question' + qnum);
         for (var b = 0; b < buttons.length; b++) {
            button.classList.remove(buttons[b]);
         }
@@ -298,128 +597,322 @@ function updateQuestionMarker(bnum, qnum) {
 
 // jumps to a chosen question and pushes the number of this question to the browser history
 function gotoQuestion(bnum) {
-console.log('gotoQuestion('+bnum+')')
-    // bnum is a button number so we need to convert to a question number
-
-    var qnum = (bnum>0) ? WQ.questionOrder[bnum] : bnum;
-    gotoQuestionHelper(qnum);
-    history.pushState(qnum, '', '');
+    gotoSourceQuestion(bnum > 0 ? WQ.questionOrder[bnum] : bnum);
 }
 
-// jumps to the specified question (without pushing it to the browser history)
+// Labels identify source questions; numbered buttons identify display positions.
+function gotoSourceQuestion(qnum) {
+    if (!gotoQuestionHelper(qnum)) return;
+    if (drawerMenu() && WQ.sideMenuOpen) toggleSideMenu();
+    const target = document.getElementById('question' + qnum);
+    if (WQ.onePage) {
+        if (target && target.scrollIntoView) target.scrollIntoView({block: 'start'});
+    }
+    // Move keyboard/screen-reader focus into the newly chosen content. Initial
+    // loading/restoration uses gotoQuestionHelper and leaves focus untouched.
+    if (target && typeof target.focus === 'function') {
+        target.setAttribute('tabindex', '-1');
+        target.focus({preventScroll: true});
+    }
+    history.pushState(qnum, '', '');
+    saveQuizData();
+}
+
+function isQuestionNumber(qnum) {
+    return Number.isInteger(qnum) &&
+        ((qnum > 0 && qnum <= WQ.qTotal) || (qnum < 0 && -qnum <= WQ.dTotal));
+}
+
+function firstQuestion() {
+    return WQ.dTotal > 0 ? -1 : (WQ.questionOrder[1] || 0);
+}
+
+// History can contain a null state for the original page entry.
 function gotoQuestionHelper(qnum) {
-    var bnum = (qnum>0) ? WQ.button(qnum) : qnum;
+    if (!WQ.loaded || !WQ.started) return false;
+    if (!isQuestionNumber(qnum)) return false;
+    const bnum = qnum > 0 ? buttonNumber(qnum) : qnum;
     updateQuestionMarker(bnum, qnum);
     showQuestion(bnum, qnum);
+    return true;
+}
+
+// Decimal-string rounding avoids binary rounding surprises at decimal midpoints.
+function significantKey(value, figures) {
+    if (value === 0) return '0';
+    const [mantissa, power] = Math.abs(value).toExponential().split('e');
+    let digits = mantissa.replace('.', ''), exponent = Number(power);
+    if (digits.length > figures) {
+        const roundUp = digits[figures] >= '5';
+        digits = digits.slice(0, figures);
+        if (roundUp) digits = String(BigInt(digits) + 1n);
+        if (digits.length > figures) { exponent++; digits = digits.slice(0, figures); }
+    }
+    return (value < 0 ? '-' : '') + digits.padEnd(figures, '0') + 'e' + exponent;
+}
+
+function compareSignificant(ans, val) {
+    const evaluate = math.evaluate || math.eval;
+    const a = evaluate(String(ans)), b = evaluate(String(val));
+    if (typeof a !== 'number' || typeof b !== 'number' ||
+        !Number.isFinite(a) || !Number.isFinite(b)) return false;
+    const literal = /^[+-]?(\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.exec(String(val).trim());
+    // Expressions have no written precision; zero has no significant digits.
+    if (!literal || b === 0) return a === b;
+    const figures = literal[1].replace('.', '').replace(/^0+/, '').length;
+    return significantKey(a, figures) === significantKey(b, figures);
 }
 
 // ----------------------------------------------------------------------
 // dictionary of comparison methods for when question.type=='input'
 // each function in the dictionary returns true or false
+function normalisedText(value) {
+    return String(value).normalize('NFC').replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"');
+}
+
 var compare = {
   'complex': function(ans, val) {// check real and imaginary parts
                var a = math.complex(ans);
                var b = math.complex(val);
-               return a.re==b.re && a.im==b.im;
+               return Number.isFinite(a.re) && Number.isFinite(a.im) &&
+                   a.re === b.re && a.im === b.im;
              },
   'integer': function(ans, val) {// compare as integers
-               return parseInt(val)==parseInt(ans);
+               const a = String(ans).trim(), b = String(val).trim();
+               return /^[+-]?\d+$/.test(a) && /^[+-]?\d+$/.test(b) && BigInt(a) === BigInt(b);
              },
   'lowercase':  function(ans, val) {//convert to lowercase string and compare
                return val==String(ans).toLowerCase();
              },
+  'normalised': function(ans, val) {
+               return normalisedText(ans) === normalisedText(val);
+             },
+  'significant': compareSignificant,
   'number':  function(ans, val) {// compare as numbers
-               return math.eval(val)==math.eval(ans);
+               const evaluate = math.evaluate || math.eval;
+               const a = evaluate(String(ans)), b = evaluate(String(val));
+               return typeof a === 'number' && typeof b === 'number' &&
+                   Number.isFinite(a) && Number.isFinite(b) && a === b;
              },
   'string':  function(ans, val) {// compare as strings
                return val==String(ans);
              }
 };
 
-// check to see whether the answer is WQ.correct and update the markers accordingly
+// Fieldsets participate in HTMLFormElement.elements but are not answers.
+function answerControls(form) {
+    return Array.from(form.elements).filter(control => control.tagName !== 'FIELDSET');
+}
+
+// The same grader is used for interactive checks, saved timed responses,
+// and final submission. It has no UI or persistence side effects.
+function gradeQuestion(qnum, savedAnswer = false) {
+    if (WQ.externalMarking) throw new Error('External quizzes cannot be graded in the browser');
+    const question = WQ.questions[qnum];
+    const form = document.forms['Q' + qnum + 'Form'];
+    if (!question || !form) return null;
+    if (question.type === 'input') {
+        const answer = savedAnswer ? (WQ.student[qnum] ?? '') : answerControls(form)[0].value;
+        if (!comparisonAvailable(question.comparison)) throw new GradingUnavailable(Words.mathLoadFailed);
+        let correct = false;
+        if (answer !== '') {
+            try { correct = !!compare[question.comparison](answer, question.answer); }
+            catch (error) {
+                // Student syntax errors are incorrect answers. If the model
+                // answer now fails too, the grading service itself is broken.
+                try {
+                    if (!compare[question.comparison](question.answer, question.answer)) throw error;
+                } catch (modelError) { throw new GradingUnavailable(Words.mathLoadFailed); }
+                correct = false;
+            }
+        }
+        return {answer, answered: answer !== '', correct,
+                tag: 'q' + qnum + (correct ? 'true' : 'false')};
+    }
+    const selected = [];
+    const badAnswers = [];
+    const correctParts = question.type === 'multiple' ? new Set(question.answer) : null;
+    for (let i = 0; i < question.choices; i++) {
+        const part = WQ.partOrder[qnum] ? WQ.partOrder[qnum][i] : i;
+        const checked = savedAnswer ? (question.type === 'single' ? WQ.student[qnum] === part :
+            (WQ.student[qnum] || []).includes(part)) : !!answerControls(form)[i].checked;
+        if (checked) selected.push(part);
+        if (question.type === 'multiple' && checked !== correctParts.has(part)) badAnswers.push(part);
+    }
+    if (question.type === 'single') {
+        const answer = selected.length ? selected[0] : null;
+        return {answer, answered: answer !== null, correct: answer === question.answer,
+                tag: answer === null ? null : 'q' + qnum + 'feedback' + (answer + 1)};
+    }
+    if (question.type === 'multiple') {
+        // Choosing none is a valid answer when none of the choices is correct.
+        return {answer: selected, answered: selected.length > 0 || question.answer.length === 0,
+                correct: badAnswers.length === 0,
+                tag: 'q' + qnum + 'feedback' + (badAnswers.length === 0 ? 0 :
+                    1 + badAnswers[Math.floor(Math.random() * badAnswers.length)])};
+    }
+    return null;
+}
+
+function hasStudentAnswer(qnum) {
+    const answer = WQ.student[qnum];
+    return answer !== undefined && answer !== null && answer !== '' &&
+        (!Array.isArray(answer) || answer.length > 0);
+}
+
+function recordGrade(qnum, grade) {
+    WQ.student[qnum] = grade.answer;
+    WQ.correct[qnum] = grade.correct;
+}
+
+function answerPresent(answer) {
+    return typeof answer === 'string' ? answer.trim().length > 0 :
+        Array.isArray(answer) ? answer.length > 0 : Number.isInteger(answer) && answer >= 0;
+}
+
+function updateProgress() {
+    const node = document.getElementById('quiz-progress');
+    if (!node) return;
+    node.hidden = !WQ.showProgress || !WQ.started || !WQ.qTotal || WQ.currentQ < 0;
+    if (node.hidden) return;
+    let count = 0;
+    for (let q=1; q<=WQ.qTotal; q++) if (answerPresent(q in WQ.drafts ? WQ.drafts[q] : WQ.student[q])) count++;
+    const text = Words.progress.replace('{current}', WQ.currentQ > 0 ? buttonNumber(WQ.currentQ) : '—')
+        .replace('{total}', WQ.qTotal).replace('{answered}', count);
+    if (node.textContent !== text) node.textContent = text;
+}
+
+function showNotice(message, qnum = null) {
+    const id = qnum === null ? 'quiz-notice' : 'question' + qnum + '-notice';
+    let node = document.getElementById(id);
+    if (!node) {
+        node = document.createElement('p'); node.id = id; node.className = 'quiz-notice';
+        node.setAttribute('role', 'alert');
+    }
+    const parent = (qnum === null ? (!WQ.started && document.getElementById('starting-page')) :
+        document.getElementById('question' + qnum)) || document.querySelector('.quiz-header') || document.body;
+    if (node.parentNode !== parent) parent.appendChild(node);
+    node.hidden = false; node.textContent = message;
+}
+
+function captureDraft(q) {
+    if (!WQ.loaded || !WQ.started || WQ.completed ||
+            (WQ.finishingTime && new Date() >= WQ.finishingTime)) return;
+    WQ.drafts[q] = readStudentAnswer(q);
+    if (WQ.currentFeedback?.id === 'feedback' + q &&
+        JSON.stringify(WQ.drafts[q]) !== JSON.stringify(WQ.student[q])) hideFeedback();
+    if (WQ.timeLimit > 0 || WQ.externalMarking) captureTimedAnswer(q);
+    else saveQuizData();
+    updateQuestionMarker(buttonNumber(q), q);
+    updateProgress();
+    const notice = document.getElementById('question' + q + '-notice');
+    if (notice) notice.hidden = true;
+}
+
+function submitAnswer(q) {
+    if (WQ.externalMarking) captureDraft(q);
+    else if (WQ.checkOn !== 'change' || WQ.lastCheckedAnswers[q] !== JSON.stringify(readStudentAnswer(q))) checkAnswer(q);
+    return false;
+}
+
+function downloadAnswers() {
+    const payload = {format: 'webquiz-responses-v1', quiz: WQ.quizName,
+        quiz_version: WQ.quizVersion || null, mode: WQ.markingMode,
+        student: WQ.studentID || '', attempt_id: WQ.attemptID,
+        answers: Array.from({length: WQ.qTotal}, (_,q) => WQ.student[q+1] ?? null)};
+    const url = URL.createObjectURL(new Blob([JSON.stringify(payload,null,2)], {type:'application/json;charset=utf-8'}));
+    const link = document.createElement('a'); link.href=url; link.download=WQ.quizName+'-answers.json';
+    document.body.appendChild(link); link.click(); link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function submissionNotice(message) {
+    let node = document.getElementById('quiz-submission-error');
+    if (!node && !message) return;
+    if (!node) {
+        node = document.createElement('div'); node.id='quiz-submission-error'; node.className='quiz-notice';
+        const text=document.createElement('p');text.setAttribute('role','alert');node.appendChild(text);
+        const retry=document.createElement('button');retry.type='button';retry.className='input-button';
+        retry.textContent=Words.retry;retry.onclick=()=>submitQuiz();node.appendChild(retry);
+        const download=document.createElement('button');download.type='button';download.className='input-button';
+        download.textContent=Words.downloadAnswers;download.onclick=downloadAnswers;node.appendChild(download);
+        (document.querySelector('.quiz-header') || document.body).appendChild(node);
+    }
+    node.hidden = !message;
+    if (message) node.querySelector('p').textContent = message;
+}
+
 function checkAnswer(qnum) {
-    var question = WQ.questions[qnum];
-    var studentAnswer = document.forms["Q" + qnum + "Form"];
-    var i;
-    console.log('checking qnum='+qnum+', question: '); console.log(question);
-    switch (question.type) {
-        case "input":
-            var answer = studentAnswer.elements[0].value;
-            if (answer=='') { // must have hit checkAnswer without answering, so ignore
-              alert(Words.pleaseAnswer);
-              return;
-            }
-            try {
-              WQ.correct[qnum] = compare[question.comparison](answer, question.answer);
-            } catch(err) {
-              WQ.correct[qnum] = false;
-            }
-            if (WQ.correct[qnum]) {
-                showFeedback("q" + qnum + "true");
-            } else {
-                showFeedback("q" + qnum + "false");
-            }
-            // record the student's answer
-            WQ.student[qnum] = studentAnswer.elements[0].value
-            break;
-
-        case "single":
-            var checkedAnswer = 0;
-            if ( studentAnswer.elements[ WQ.questions[qnum].answer ].checked ) {
-                WQ.correct[qnum] = true
-                WQ.student[qnum] = WQ.questions[qnum].answer
-                checkedAnswer = WQ.student[qnum]+1
-            } else {
-                for (i = 0; i < question.answer.length; i++) {
-                    if (studentAnswer.elements[i].checked) {
-                        // this is incorrect
-                        WQ.correct[qnum] = false
-                        WQ.student[qnum] = i
-                        checkedAnswer = i + 1;
-                        break;
-                    }
-                }
-            }
-            if ( checkedAnswer == 0 ) { alert(Words.pleaseAnswer); break; }
-            showFeedback("q" + qnum + "feedback" + checkedAnswer);
-            break;
-
-        case "multiple":
-            var badAnswers = [], answered=false;
-
-            var selected = []
-            WQ.student[qnum] = []
-            for (i = 0; i < question.answer.length; i++) {
-                if ( studentAnswer.elements[i].checked ) {
-                    WQ.student[qnum].push(i)
-                    if ( !WQ.questions[qnum].answer.includes(i) ) {
-                        badAnswers.push(i)
-                    }
-                } else if (WQ.questions[qnum].answer.includes(i+1)) {
-                        badAnswers.push(i)
-                }
-            }
-            // if no answer then return
-            if ( WQ.student[qnum]==[] ) { alert(Words.pleaseAnswer); break; }
-            WQ.correct[qnum] = badAnswers==[]
-            // fully WQ.correct only if badAnswers == []
-            if (badAnswers == []) {
-                showFeedback("q" + qnum + "feedback0");
-            } else {
-                // randomly display feedback for one of incorrect choices
-                showFeedback("q" + qnum + "feedback" + badAnswers[Math.floor(Math.random() * badAnswers.length)]);
-            }
-            break;
-
-        default:
-            alert('This should not happen!! Unknown question type: '+question.type);
-            break;
+    if (!WQ.loaded || !WQ.started || WQ.completed) return;
+    if (WQ.finishingTime && new Date() >= WQ.finishingTime) {
+        submitQuiz();
+        return;
     }
-    //
-    if (!WQ.correct[qnum]) {
-        WQ.attempts[qnum] += 1;
+    if (WQ.externalMarking) { captureTimedAnswer(qnum); return; }
+    let grade;
+    try { grade = gradeQuestion(qnum); }
+    catch (error) { reportGradingFailure(error); return; }
+    if (!grade) return;
+    const warning = document.getElementById('quiz-grading-warning');
+    if (warning) warning.style.display = 'none';
+    WQ.drafts[qnum] = grade.answer;
+    WQ.lastCheckedAnswers[qnum] = JSON.stringify(grade.answer);
+    recordGrade(qnum, grade);
+    if (!grade.answered) {
+        hideFeedback();
+        updateQuestionMarker(buttonNumber(qnum), qnum);
+        saveQuizData();
+        showNotice(Words.pleaseAnswer, qnum);
+        return;
     }
-    updateQuestionMarker(WQ.button(qnum), qnum);
+    if (!grade.correct) WQ.attempts[qnum] += 1;
+    if (grade.tag) showFeedback(grade.tag);
+    updateQuestionMarker(buttonNumber(qnum), qnum);
+    saveQuizData();
+}
+
+function gradeAllQuestions(savedAnswers) {
+    const grades = [];
+    try {
+        for (let q = 1; q <= WQ.qTotal; q++) grades[q] = gradeQuestion(q, savedAnswers);
+    } catch (error) {
+        reportGradingFailure(error);
+        return false;
+    }
+    for (let q = 1; q <= WQ.qTotal; q++) if (grades[q]) recordGrade(q, grades[q]);
+    const warning = document.getElementById('quiz-grading-warning');
+    if (warning) warning.style.display = 'none';
+    return true;
+}
+
+function restoreStudentAnswer(q, answer = WQ.student[q]) {
+    const form = document.forms['Q' + q + 'Form'], question = WQ.questions[q];
+    if (question.type === 'input') answerControls(form)[0].value = answer ?? '';
+    else for (let i = 0; i < question.choices; i++) {
+        const part = WQ.partOrder[q][i];
+        answerControls(form)[i].checked = question.type === 'single' ? answer === part :
+            (answer || []).includes(part);
+    }
+}
+
+// Read original source choice indices, independently of their displayed order.
+function readStudentAnswer(q) {
+    const form = document.forms['Q' + q + 'Form'], question = WQ.questions[q];
+    if (question.type === 'input') return answerControls(form)[0].value;
+    const parts = answerControls(form).slice(0, question.choices)
+        .flatMap((control, position) => control.checked ? [WQ.partOrder[q][position]] : []);
+    return question.type === 'single' ? (parts[0] ?? null) : parts;
+}
+
+function captureTimedAnswer(q) {
+    if (!WQ.started || WQ.completed) return;
+    if (WQ.finishingTime && Date.now() >= WQ.finishingTime.getTime()) {
+        restoreStudentAnswer(q);
+        submitQuiz();
+        return;
+    }
+    WQ.student[q] = readStudentAnswer(q);
+    updateQuestionMarker(buttonNumber(q), q);
     saveQuizData();
 }
 
@@ -436,28 +929,229 @@ function shuffleQuestions() {
         WQ.questionOrder[j] = qi;
     }
     // ...and compute the inverse map
-    for (i = WQ.qTotal - 1; i > 0; i--) {
-        WQ.button(WQ.questionOrder[i]) = i;
+    for (i = WQ.qTotal; i > 0; i--) {
+        WQ.buttonOrder[WQ.questionOrder[i]] = i;
+    }
+}
+
+// Move whole choice cell groups, retaining labels, controls and event handlers.
+function arrangeParts(qnum) {
+    const form = document.forms['Q' + qnum + 'Form'];
+    const table = form.querySelector('table.question-choices');
+    if (!table) throw new Error('Missing multiple choice table');
+    const question = WQ.questions[qnum], order = WQ.partOrder[qnum];
+    const groups = answerControls(form).slice(0, question.choices).map(control => {
+        const cell = control.closest('td');
+        return [cell, cell.nextElementSibling, cell.nextElementSibling.nextElementSibling];
+    });
+    // Keep the label attached to its own control when renumbering choices.
+    // Moving its entire HTML would also move the old 'for' attribute.
+    const symbols = groups.map(cells => (cells[1].querySelector('label') || cells[1]).innerHTML);
+    const body = document.createElement('tbody');
+    const columns = question.columns || 1;
+    WQ.partSymbols[qnum] = [];
+    let row;
+    order.forEach((part, position) => {
+        if (position % columns === 0) {
+            row = document.createElement('tr'); body.appendChild(row);
+        } else {
+            const gap = document.createElement('td'); gap.className = 'choice-gap';
+            gap.innerHTML = '&nbsp;'; row.appendChild(gap);
+        }
+        const symbol = groups[part][1].querySelector('label') || groups[part][1];
+        symbol.innerHTML = symbols[position];
+        WQ.partSymbols[qnum][part] = symbols[position];
+        for (const cell of groups[part]) row.appendChild(cell);
+    });
+    table.replaceChildren(body);
+}
+
+function initialiseParts(restored) {
+    for (let q = 1; q <= WQ.qTotal; q++) {
+        const question = WQ.questions[q];
+        if (question.type === 'input') continue;
+        if (!restored || !WQ.partOrder[q]) {
+            WQ.partOrder[q] = Array.from({length: question.choices}, (_, i) => i);
+            if (WQ.shuffleParts) {
+                for (let i = question.choices - 1; i > 0; i--) {
+                    const j = Math.floor(Math.random() * (i + 1));
+                    [WQ.partOrder[q][i], WQ.partOrder[q][j]] = [WQ.partOrder[q][j], WQ.partOrder[q][i]];
+                }
+            }
+        }
+        if (WQ.shuffleParts) arrangeParts(q);
+    }
+}
+
+function updateQuestionNumber(display, source) {
+    const heading = document.getElementById('question' + source + '-heading');
+    if (heading) heading.textContent = Words.question + ' ' + display;
+    const legend = document.forms['Q' + source + 'Form']?.querySelector?.('legend');
+    if (legend) legend.textContent = Words.question + ' ' + display;
+}
+
+// Keep button grades and one-page question blocks aligned with display positions.
+function applyQuestionOrder() {
+    for (let b = 1; b <= WQ.qTotal; b++) {
+        document.getElementById('button' + b).classList.remove('button-selected');
+        updateQuestionMarker(b, WQ.questionOrder[b]);
+        updateQuestionNumber(b, WQ.questionOrder[b]);
+    }
+    if (!WQ.onePage || WQ.qTotal === 0) return;
+    const blocks = Array.from({length: WQ.qTotal}, (_, i) => document.getElementById('question' + (i + 1)));
+    const parent = blocks[0] && blocks[0].parentNode;
+    // Custom layouts may place questions in separate containers.
+    if (!parent || blocks.some(block => !block || block.parentNode !== parent)) return;
+    const anchor = document.createComment('question order');
+    parent.insertBefore(anchor, blocks[0]);
+    for (let b = 1; b <= WQ.qTotal; b++) {
+        const block = blocks[WQ.questionOrder[b] - 1];
+        const heading = block.querySelector(':scope > .question-label');
+        if (heading) {
+            // Older HTML has no dedicated number span; retain its translated label.
+            heading.textContent = heading.textContent.replace(/\d+(?=[.\s]*$)/, String(b));
+        }
+        parent.insertBefore(block, anchor);
+    }
+    parent.removeChild(anchor);
+}
+
+// Reorder question buttons without exposing the private question data.
+// Useful for reproducible examples as well as custom quiz navigation.
+function setQuestionOrder(order) {
+    if (!Array.isArray(order) || order.length !== WQ.qTotal ||
+        new Set(order).size !== WQ.qTotal ||
+        order.some(q => !Number.isInteger(q) || q < 1 || q > WQ.qTotal)) {
+        throw new RangeError('Question order must be a permutation of the question numbers');
+    }
+    WQ.questionOrder = [0, ...order];
+    WQ.buttonOrder = [0];
+    for (let b = 1; b <= WQ.qTotal; b++) WQ.buttonOrder[WQ.questionOrder[b]] = b;
+    applyQuestionOrder();
+    if (WQ.currentQ > 0) {
+        if (WQ.currentB) WQ.currentB.classList.remove('button-selected');
+        gotoQuestionHelper(WQ.currentQ);
     }
 }
 
 // ----------------------------------------------------------------------
 // initialise the quiz, loading specifications and setting up the first question
-function webQuizInit(questions, discussions, quizName) {
-    // process init options
+function setQuizStatus(status) {
+    // MathJax 2 also writes window.status, so keep a durable readiness marker.
+    document.documentElement.dataset.webquizStatus = status;
+    const loading = document.getElementById('webquiz-loading');
+    if (loading) loading.hidden = status !== 'webquiz_loading';
+    window.status = status;
+}
+
+function showQuizLoadError(error) {
+    WQ.loaded = false;
+    setAttemptControlsEnabled(false);
+    setQuizStatus('webquiz_failed');
+    const warning = document.createElement('p');
+    warning.className = 'warning';
+    warning.setAttribute('role', 'alert');
+    warning.textContent = error instanceof QuizCryptoUnavailable ? Words.cryptoUnavailable :
+        error instanceof GradingUnavailable ? Words.mathLoadFailed : Words.quizLoadFailed;
+    warning.style.clear = 'both';
+    (document.querySelector('.quiz-header') || document.body).appendChild(warning);
+}
+
+function revisionMonitor(specificationsUrl) {
+    if (!window.location || !window.location.href || !specificationsUrl) return null;
+    let dataUrl;
+    try { dataUrl = new URL(specificationsUrl, window.location.href); }
+    catch (error) { return null; }
+    const expected = /\/wq-([0-9a-f]{64})\.js$/.exec(dataUrl.pathname)?.[1];
+    if (!expected) return null;
+    let pending = false, reloading = false, etag = null;
+    const check = async () => {
+        if (pending || reloading || WQ.submitting || document.hidden) return false;
+        pending = true;
+        try {
+            const page = new URL(window.location.href);
+            // Explicit validation avoids relying on browser cache heuristics.
+            // Last-Modified alone can miss two builds within the same second.
+            const html = await requestData(page.href, {cache: 'no-store',
+                headers: etag ? {'If-None-Match': etag} : {}}, async response => {
+                if (response.status === 304) return null;
+                const received = response.headers?.get('ETag');
+                etag = received && !received.startsWith('W/') ? received : null;
+                return response.text();
+            });
+            if (html === null) return false;
+            // Parse only the metadata tag, so polling cannot load quiz images.
+            const tag = html.match(/<meta\b[^>]*>/gi)?.find(candidate =>
+                /\bname\s*=\s*(['"])webquiz-data-version\1/i.test(candidate));
+            const fresh = new DOMParser().parseFromString(tag || '', 'text/html');
+            const version = fresh.querySelector('meta[name="webquiz-data-version"]')?.content;
+            if (!/^[0-9a-f]{64}$/.test(version || '') || version === expected) return false;
+            reloading = true;
+            WQ.loaded = false;
+            setAttemptControlsEnabled(false);
+            setQuizStatus('webquiz_reloading');
+            // Cache-bust the HTML, but never loop if a proxy keeps returning it.
+            if (new URL(window.location.href).searchParams.get('webquiz-version') === version) {
+                showQuizLoadError(new Error('The server returned an outdated quiz page'));
+            } else {
+                page.searchParams.set('webquiz-version', version);
+                window.location.replace(page.href);
+            }
+            return true;
+        } catch (error) {
+            // Offline/version-check failures do not interrupt a loaded quiz.
+            if (reloading) {
+                showQuizLoadError(error);
+                return true;
+            }
+            return false;
+        } finally {
+            pending = false;
+        }
+    };
+    return {check, start() {
+        void check();
+        window.addEventListener('focus', () => { void check(); });
+        window.addEventListener('pageshow', () => { void check(); });
+        document.addEventListener('visibilitychange', () => { void check(); });
+        setInterval(() => { void check(); }, 60000);
+    }};
+}
+
+async function webQuizInit(questions, discussions, quizName, loadMessages = {}, specificationsUrl = null, specificationsKey = null) {
+    Object.assign(Words, loadMessages);
+    WQ.loaded = false;
+    WQ.drafts = [];
+    WQ.lastCheckedAnswers = [];
+    setQuizStatus('webquiz_loading');
+    WQ.storageKey = (window.location ? window.location.pathname + ':' : '') + quizName;
+    // Support keyboard activation for navigation controls that retain their
+    // original element types for existing theme and layout compatibility.
+    document.addEventListener('keydown', event => {
+        const control = event.target;
+        if (event.key === 'Escape' && drawerMenu() && WQ.sideMenuOpen) {
+            toggleSideMenu();
+            WQ.sideClosed.focus();
+        }
+        if (control.getAttribute('role') === 'button' &&
+            (event.key === 'Enter' || event.key === ' ')) {
+            event.preventDefault();
+            if (control.getAttribute('aria-disabled') !== 'true') control.click();
+        }
+    });
 
     // callback for browser history events
     window.addEventListener('popstate', function(e) {
-       gotoQuestionHelper(e.state);
+        // Ordinary in-page anchors do not select a different quiz question.
+        if (e.state === null && window.location?.hash) return;
+        if (!WQ.loaded || !WQ.started) return;
+        if (gotoQuestionHelper(isQuestionNumber(e.state) ? e.state : firstQuestion())) saveQuizData();
     });
-
-    if ( window[WQ.store].getItem(WQ.quizName) !== null) {
-        return
-    }
 
     WQ.quizName = quizName
     WQ.qTotal   = questions || 0;
     WQ.dTotal   = discussions || 0;
+    setAttemptControlsEnabled(false);
 
     // remove question arrows when there are no questions
     if ( WQ.qTotal==0 ) {
@@ -465,24 +1159,14 @@ function webQuizInit(questions, discussions, quizName) {
         catch(err){}
     }
 
-    // display the first question or discussion item
-    var newQ = (WQ.dTotal > 0) ? -1 : 1;
-
     // set up arrays for tracking how many times the questions have been attempted
     var i;
     for (i = 0; i < WQ.qTotal+1; i++) {
         WQ.attempts[i] = 0;    // the number of times the question has been attempted
         WQ.correct[i] = false;     // whether or not the supplied answer is WQ.correct
         WQ.questionOrder[i] = i;   // will determine the order of the questions
-        WQ.button(i) = i;     // will determine the order of the buttons
+        WQ.buttonOrder[i] = i;     // will determine the order of the buttons
     }
-
-    // read the question specifications for the quiz
-    // and then wait for the WQ.questions to load
-    var script = document.createElement('script');
-    script.src =  WQ.quizName + "/wq-" + WQ.quizName + ".js";
-    script.type = "text/javascript";
-    document.head.appendChild(script);
 
     // compute these only once
     WQ.sideMenu   = document.getElementById('side-menu');
@@ -496,228 +1180,400 @@ function webQuizInit(questions, discussions, quizName) {
         createQuizIndexMenu();
     }
 
-    window.status = 'webquiz_initialised'
+    const revision = revisionMonitor(specificationsUrl);
+    // Specifications are data rather than executable JavaScript, even though
+    // their filename retains the .js extension for existing installations.
+    try {
+        // Only load the exact data file named by this page.
+        const url = specificationsUrl || WQ.quizName + '/wq-' + WQ.quizName + '.js';
+        await initialiseQuizData(await requestData(url, {cache: 'no-cache'}, 'text'), specificationsKey);
+        setQuizStatus('webquiz_initialised');
+        if (revision) revision.start();
+        return true;
+    } catch (error) {
+        if (revision) {
+            if (await revision.check()) return false;
+            revision.start();
+        }
+        console.error('Unable to load quiz specifications:', error);
+        showQuizLoadError(error);
+        return false;
+    }
+
 }
 
 // ----------------------------------------------------------------------
 // Restores the state of the question markers from local storage
-function initSession(timeLimit) {
-console.log('initSession')
-    if ( window[WQ.store].getItem(WQ.quizName) === null) {
-        WQ.timeLimit = timeLimit
-        eval(read(wq));
-        if ( WQ.timeLimit > 0 ) {
-            document.getElementById('quiz-timer').innerHTML = WQ.timeLimit+':00'
+function sessionStorageOperation(operation, value) {
+    try {
+        return window[WQ.store][operation](WQ.storageKey, value);
+    } catch (error) {
+        if (!WQ.storageWarning) {
+            console.warn('WebQuiz progress cannot be saved in this browser:', error);
+            WQ.storageWarning = true;
         }
-        gotoQuestion(1);
-    } else {
-        // reloading existing session
-        //WQ = read(window[WQ.store].getItem(WQ.quizName))
+        return null;
+    }
+}
 
-        // need to reallocate
-        WQ.sideMenu      = document.getElementById('side-menu');
-        WQ.sideOpen      = document.getElementById('side-label-open');
-        WQ.sideClosed    = document.getElementById('side-label-closed');
-        WQ.quizIndexMenu = document.getElementById("quiz-index-menu");
-        WQ.currentB      = document.getElementById("button" + WQ.currentQ);
-        if ( WQ.currentFeedbackTag ) {
-            WQ.currentFeedback = document.getElementById(WQ.currentFeedbackTag);
-        } else {
-            WQ.currentFeedback = null;
+function validateSession(session) {
+    if (session.signature !== WQ.signature) throw new Error('Quiz specification changed');
+    if (session.attemptID !== undefined && (typeof session.attemptID !== 'string' ||
+        !/^[A-Za-z0-9._-]{8,128}$/.test(session.attemptID))) throw new Error('Invalid attempt identifier');
+    for (const field of ['student', 'attempts', 'correct', 'buttonOrder', 'questionOrder']) {
+        if (!Array.isArray(session[field])) throw new Error('Invalid saved ' + field);
+    }
+    const order = session.questionOrder.slice(1);
+    if (order.length !== WQ.qTotal || new Set(order).size !== WQ.qTotal ||
+        order.some((q, i) => !Number.isInteger(q) || q < 1 || q > WQ.qTotal ||
+            session.buttonOrder[q] !== i + 1)) throw new Error('Invalid saved question order');
+    if ((session.partOrder !== undefined || WQ.shuffleParts) && (!Array.isArray(session.partOrder) ||
+        WQ.questions.slice(1).some((question, i) => {
+            if (question.type === 'input') return false;
+            const order = session.partOrder[i + 1];
+            return !Array.isArray(order) || order.length !== question.choices ||
+                new Set(order).size !== question.choices ||
+                order.some((part, position) => !Number.isInteger(part) || part < 0 || part >= question.choices ||
+                    (!WQ.shuffleParts && part !== position));
+        }))) throw new Error('Invalid saved choice order');
+    if (session.drafts !== undefined) {
+        if (!Array.isArray(session.drafts)) throw new Error('Invalid saved drafts');
+        for (let q=1; q<=WQ.qTotal; q++) {
+            const answer=session.drafts[q], question=WQ.questions[q];
+            if (answer === undefined || answer === null) continue;
+            if (question.type === 'input' ? typeof answer !== 'string' :
+                question.type === 'single' ? !Number.isInteger(answer) || answer < 0 || answer >= question.choices :
+                !Array.isArray(answer) || new Set(answer).size !== answer.length ||
+                    answer.some(i=>!Number.isInteger(i)||i<0||i>=question.choices)) throw new Error('Invalid saved draft');
         }
-
-        // toggle side menu if it supposed to be closed
-        showSideMenu()
-
-        // make the drop down menu if WQ.quizIndex contains any entries
-        if (WQ.quizIndex.length > 0 && WQ.quizIndexMenu) {
-            WQ.quizIndexCreated = false;
-            createQuizIndexMenu();
-        }
-
-        // update the answers to the quiz
-        var q,i; // question counter
-        for (var q = 0; q < WQ.qTotal+1; q++) {
-            if ( WQ.student[q] ) {
-                updateQuestionMarker(WQ.button(q),q);
-                var studentAnswer = document.forms["Q" + q + "Form"];
-                switch (WQ.questions[q].type) {
-                    case "input":
-                        studentAnswer.elements[0].value = WQ.student[q];
-                        break
-                    case "single":
-                        studentAnswer.elements[ WQ.student[q]].checked = true
-                        break;
-                    case "multiple":
-                        for (i = 0; i < WQ.questions[q].answer.length; i++) {
-                            studentAnswer.elements[i].checked = WQ.student[q].includes(i);
-                        }
-                        break;
-                    default:
-                        alert('This should not happen!! Unknown question type: '+WQ.questions[q].type);
-                        break;
-                }
-            }
-        }
-
-        // if studentID is set, then then quiz has started
-        if ( WQ.studentID ) {
-            restartQuiz() 
-
-            // make the browser history remember the first question
-            var qnum = (WQ.dTotal > 0) ? -1 : WQ.questionOrder[WQ.currentQ];
-            history.replaceState(qnum, null, null);
+    }
+    if (session.started && WQ.timeLimit > 0 && !session.finishingTime) throw new Error('Missing deadline');
+    for (let q = 1; q <= WQ.qTotal; q++) {
+        if (!Number.isInteger(session.attempts[q]) || session.attempts[q] < 0 ||
+            typeof session.correct[q] !== 'boolean') throw new Error('Invalid saved grade');
+        const answer = session.student[q], question = WQ.questions[q];
+        if (answer === undefined || answer === null) continue;
+        if ((question.type === 'input' && typeof answer !== 'string') ||
+            (question.type === 'single' && (!Number.isInteger(answer) || answer < 0 || answer >= question.choices)) ||
+            (question.type === 'multiple' && (!Array.isArray(answer) ||
+                answer.some(i => !Number.isInteger(i) || i < 0 || i >= question.choices)))) {
+            throw new Error('Invalid saved answer');
         }
     }
 }
 
+function initSession(timeLimit) {
+    WQ.timeLimit = timeLimit;
+    WQ.quizTimer = document.getElementById('quiz-timer');
+    const saved = sessionStorageOperation('getItem');
+    let restored = false;
+    if (saved !== null) {
+        try {
+            const session = decodeSessionData(saved);
+            if (!session || typeof session !== 'object' || Array.isArray(session)) {
+                throw new Error('Invalid quiz session');
+            }
+            if (session.finishingTime) {
+                session.finishingTime = new Date(session.finishingTime);
+                if (!Number.isFinite(session.finishingTime.getTime())) throw new Error('Invalid deadline');
+            }
+            validateSession(session);
+            for (const field of sessionFields) {
+                if (Object.prototype.hasOwnProperty.call(session, field)) WQ[field] = session[field];
+            }
+            WQ.completed = !!(WQ.completed || WQ.submitted);
+            WQ.started = !!(WQ.started || WQ.studentID || WQ.finishingTime || WQ.completed);
+            if (!isQuestionNumber(WQ.currentQ)) WQ.currentQ = 0;
+            restored = true;
+        } catch (error) {
+            sessionStorageOperation('removeItem');
+        }
+    }
+    if (!WQ.attemptID) WQ.attemptID = newAttemptID();
+    if (!restored && WQ.shuffleQuestions) shuffleQuestions();
+    initialiseParts(restored);
+    applyQuestionOrder();
+    if (timeLimit > 0 && WQ.quizTimer) WQ.quizTimer.textContent = timeLimit + ':00';
+    const narrow = () => window.matchMedia?.('(max-width: 700px)').matches || false;
+    const adaptMenu = () => {
+        if (!WQ.menuTouched) WQ.sideMenuOpen = WQ.defaultMenuOpen &&
+            WQ.menuStyle !== 'drawer' && (WQ.menuStyle === 'sidebar' || !narrow());
+        showSideMenu();
+    };
+    adaptMenu();
+    window.matchMedia?.('(max-width: 700px)').addEventListener('change', adaptMenu);
+    document.documentElement.dataset.webquizMenu = WQ.menuStyle;
+    // Restore form controls before resuming an expired timer or retrying a POST.
+    for (let q = 1; q <= WQ.qTotal; q++) {
+        const form = document.forms['Q' + q + 'Form'];
+        const question = WQ.questions[q];
+        if (restored) {
+            restoreStudentAnswer(q, q in WQ.drafts ? WQ.drafts[q] : WQ.student[q]);
+            WQ.lastCheckedAnswers[q] = JSON.stringify(WQ.student[q]);
+            updateQuestionMarker(buttonNumber(q), q);
+        }
+        form.addEventListener('input', () => captureDraft(q));
+        form.addEventListener('change', () => {
+            captureDraft(q);
+            if (WQ.checkOn === 'change' && !WQ.externalMarking) checkAnswer(q);
+        });
+        form.addEventListener('click', event => {
+            const target = event.target;
+            if (target.closest?.('a,button,input,select,textarea,label,summary,[contenteditable]')) return;
+            if (window.getSelection && !window.getSelection().isCollapsed) return;
+            const text = target.closest?.('[id$="-label"]');
+            const control = text && document.getElementById(text.id.slice(0,-6));
+            if (control && !control.disabled) control.click();
+        });
+    }
+    if (!WQ.startPage && !WQ.started) {
+        WQ.started = true;
+        if (timeLimit > 0) WQ.finishingTime = new Date(Date.now() + timeLimit * 60000);
+    }
+    if (WQ.started) {
+        // restartQuiz may submit an expired session; that path also works when
+        // no timer DOM element has ever been cached in this page instance.
+        const resumed = restartQuiz();
+        saveQuizData();
+        return resumed;
+    }
+    WQ.currentQ = 0;
+    setAttemptControlsEnabled(false);
+}
+
+function buttonNumber(qnum) {
+    return WQ.buttonOrder[qnum];
+}
 
 // Start the quiz -- called from the starting page.
 // The `msg` says 'Please give your name before starting the quiz' in
 // the language of the quiz
 function startQuiz(msg) {
-console.log('startQuiz')
-    // record student ID
-    const startingPage = document.forms[0] // the form is the form for the starting page
-    WQ.studentID = startingPage.elements[0].value;
-    if (!WQ.studentID) {
-        alert(msg)
-        return false
-    }
-
-    // set finishing time
-    if ( WQ.timeLimit > 0 ) {
-        WQ.finishingTime = new Date()
-        WQ.finishingTime.setMinutes(WQ.finishingTime.getMinutes()+WQ.timeLimit);
-    }
-
-    // store the finishing time
-    saveQuizData()
-
-    restartQuiz()
-
-   // return false so that the form does not submit, which causes the page to reload!
-   return false
+    if (!WQ.loaded || WQ.started || WQ.completed) return false;
+    const startingPage = document.forms[0];
+    WQ.studentID = startingPage.elements[0].value.trim();
+    if (!WQ.studentID) { showNotice(msg); return false; }
+    WQ.started = true;
+    if (WQ.timeLimit > 0) WQ.finishingTime = new Date(Date.now() + WQ.timeLimit * 60000);
+    saveQuizData();
+    restartQuiz();
+    // Inline form handlers must receive false, not a Promise.
+    return false;
 }
 
-// restart the quiz after reloading the page 
 function restartQuiz() {
-    // start the timer
-    if ( WQ.timeLimit>0 ) { updateQuizTimer(); }
-
-    // hide the starting page and check visibility of the questions
-    document.getElementById('starting-page').style.display = 'none'
-
-    // display the submit button
-    document.getElementById('submit-button').style.display = 'inline'
-
+    setAttemptControlsEnabled(true);
+    const startingPage = document.getElementById('starting-page');
+    if (startingPage) startingPage.style.display = 'none';
+    const submit = document.getElementById('submit-button');
+    if (submit) submit.style.display = 'inline';
     if (WQ.onePage) {
-        // set the displays of all questions to inline
-        for (q = 1; q < WQ.qTotal+1; q++) {
-            document.getElementById('question'+q).style.display = 'inline';
-            if (WQ.student[q]) {
-                // an answer already exists for this question, so update it
-                document.forms["Q"+q+ "Form"].elements[0].value = WQ.student[q];
-            }
+        for (let q = -WQ.dTotal; q <= WQ.qTotal; q++) {
+            if (q !== 0) document.getElementById('question' + q).style.display = 'inline';
         }
+        if (!WQ.currentQ) WQ.currentQ = firstQuestion();
+        if (isQuestionNumber(WQ.currentQ)) showQuestion(WQ.currentQ > 0 ? buttonNumber(WQ.currentQ) : WQ.currentQ, WQ.currentQ);
     } else {
-        gotoQuestion(WQ.currentQ)
+        gotoQuestionHelper(WQ.currentQ || firstQuestion());
     }
-
+    if (isQuestionNumber(WQ.currentQ)) history.replaceState(WQ.currentQ, '', '');
+    if (WQ.completed) {
+        renderCompletion();
+        if (WQ.markingApi && !WQ.submitted) return submitQuiz();
+    } else {
+        if (WQ.currentFeedbackTag) showFeedback(WQ.currentFeedbackTag);
+        if (WQ.timeLimit > 0) return updateQuizTimer();
+    }
 }
 
-// update the quiz timer
 function updateQuizTimer() {
-console.log('updateQuizTimer')
-    var now = new Date()
-    if ( now < WQ.finishingTime ) {
-        var remaining = WQ.finishingTime - now;
-        var seconds = ('0' + Math.floor((remaining / 1000) % 60)).slice(-2);
-        var minutes = ('0' + Math.floor((remaining / 1000 / 60) % 60)).slice(-2);
-        var hours = Math.floor((remaining / (1000 * 60 * 60)) % 24);
-        if ( !WQ.quizTimer ) {
-            WQ.quizTimer = document.getElementById('quiz-timer');
-        }
-        if (hours > 0) {
-            WQ.quizTimer.innerHTML = hours + ':' + minutes + ':' + seconds;
-        } else {
-            WQ.quizTimer.innerHTML = minutes + ':' + seconds;
-        }
-        // update the quiz timer every second
-        setTimeout(updateQuizTimer, 1000);
+    if (WQ.timerId !== null) clearTimeout(WQ.timerId);
+    WQ.timerId = null;
+    if (!WQ.started || WQ.completed || !WQ.finishingTime) return;
+    const remaining = WQ.finishingTime - new Date();
+    if (remaining <= 0) return submitQuiz();
+    const seconds = String(Math.floor(remaining / 1000) % 60).padStart(2, '0');
+    const minutes = String(Math.floor(remaining / 60000) % 60).padStart(2, '0');
+    const hours = Math.floor(remaining / 3600000);
+    if (WQ.quizTimer) WQ.quizTimer.textContent = (hours > 0 ? hours + ':' : '') + minutes + ':' + seconds;
+    WQ.timerId = setTimeout(updateQuizTimer, 1000);
+}
 
-    } else if ( window[WQ.store].getItem(WQ.quizName ) !== null) {
-        // submit provided that we have actually started the quiz
-        console.log('Finishing at '+WQ.finishingTime.toLocaleString()+', now = '+Date())
-        submitQuiz();
+function renderCompletion() {
+    if (WQ.timerId !== null) clearTimeout(WQ.timerId);
+    WQ.timerId = null;
+    if (WQ.quizTimer) WQ.quizTimer.textContent = '0:00';
+    let score = 0;
+    for (let q = 1; q <= WQ.qTotal; q++) {
+        if (WQ.correct[q]) score++;
+        updateQuestionMarker(buttonNumber(q), q);
+        const form = document.forms['Q' + q + 'Form'];
+        for (const control of form.elements) {
+            if (!['button', 'submit'].includes(control.type) || control.name === 'answer') control.disabled = true;
+        }
     }
+    let result = document.getElementById('quiz-result');
+    if (!result) {
+        result = document.createElement('p');
+        result.id = 'quiz-result';
+        result.setAttribute('role', 'status');
+        (document.querySelector('.quiz-header') || document.body).appendChild(result);
+    }
+    result.textContent = WQ.externalMarking
+        ? (WQ.submitted ? Words.responsesSaved : Words.responsesReady)
+        : Words.quizComplete.replace('{score}', score).replace('{total}', WQ.qTotal);
+    const container = document.getElementById('quiz-timer-submit');
+    if (container) container.style.display = !WQ.markingApi || WQ.submitted ? 'none' : 'flex';
+    const submit = document.getElementById('submit-button');
+    if (submit) {
+        submit.style.display = WQ.markingApi && !WQ.submitted ? 'inline' : 'none';
+        for (const control of submit.querySelectorAll('input')) control.disabled = !!WQ.submitting;
+    }
+}
+
+function finishQuiz() {
+    if (!WQ.completed) {
+        const expired = WQ.finishingTime && Date.now() >= WQ.finishingTime.getTime();
+        if (WQ.externalMarking) {
+            if (!expired) for (let q = 1; q <= WQ.qTotal; q++) WQ.student[q] = readStudentAnswer(q);
+        } else if (!gradeAllQuestions(expired)) return false;
+        if (expired) for (let q = 1; q <= WQ.qTotal; q++) restoreStudentAnswer(q);
+        WQ.completed = true;
+        hideFeedback();
+        saveQuizData();
+    }
+    renderCompletion();
+    return true;
 }
 
 // save data for the current quiz and student to localStorage
 function saveQuizData() {
-console.log('saveQuizData')
-    window[WQ.store].setItem(WQ.quizName, write(WQ))
+    const session = {};
+    for (const field of sessionFields) session[field] = WQ[field];
+    updateProgress();
+    session.signature = WQ.signature;
+    sessionStorageOperation('setItem', encodeSessionData(session));
 }
 
-async function submitQuiz(msg='') {
-console.log('submitQuiz')
-    // if WQ.markingApi exists then use a POST request to put the quiz results
-    if ( WQ.markingApi && !WQ.submitted && WQ.quizTimer) {
-
-        // ask for confirmation when they submit more than two minutes early
-        var now = new Date()
-        if ( msg && (WQ.finishingTime-now)/60000 > 2 ) {
-            if ( ! confirm(msg) ) { return }
-        }
-
-        // prepare the data to send
-        var headers='Student', results=WQ.studentID, total=0;
-        for (var q=1; q <= WQ.qTotal; q++) {
-            headers += ', Q'+q
-            if ( WQ.correct [q] ) {
-                total += 1
-                results += ', 1'
-            } else {
-                results += ', 0'
-            }
-        }
-        headers += ', Total'
-        results += ', '+total
-        const data = {
-            method: 'POST',
-            headers: {
-              'Accept': 'application/json',
-              'Content-type': 'application/json; charset=UTF-8'
-            },
-            body: btoa(JSON.stringify({
-              'quiz':    WQ.quizName,
-              'ID':      WQ.studentID,
-              'headers': headers,
-              'results': results
-            }))
-        }
-        // send a POST request to WQ.markingApi
-        await fetch(WQ.markingApi, data)
-        .then ( response => {
-            if (!response.ok) {
-              // Handle HTTP errors
-              // TODO: adjust language
-              alert(response.message+'. Please send '+data.body+' to your unit administrator')
-              throw new Error(`HTTP error! Status: ${response.status}`);
-            } else {
-                console.log('Success:', response.json()['message']);
-                WQ.submitted = true
-
-                // remove the timer and the sumit button
-                WQ.finishingTime = now;
-                WQ.quizTimer.innerHTML = '';
-                document.getElementById('quiz-timer-submit').style.display = "none";
-            }
-        })
-      .catch(error => {
-        // Tell the student that we could not submit their results
-        console.error('Request failed:'+ error.message);
-        alert(error.message+'. Please send '+data.body+' to your unit administrator')
-      })
+function submitQuiz(msg='') {
+    if (WQ.submitting) return WQ.submitting;
+    if (!WQ.loaded || !WQ.started || WQ.submitted) return Promise.resolve(false);
+    if (!WQ.completed && msg && WQ.finishingTime && (WQ.finishingTime - new Date()) / 60000 > 2) {
+        if (!confirm(msg)) return Promise.resolve(false);
     }
+    // Complete and persist the quiz locally even when there is no marking API.
+    // Retries use this fixed result, rather than reading editable controls again.
+    if (!finishQuiz()) return Promise.resolve(false);
+    if (!WQ.markingApi) return Promise.resolve(true);
+    const headers = ['Student'];
+    const results = [WQ.studentID || ''];
+    let total = 0;
+    for (let q = 1; q <= WQ.qTotal; q++) {
+        const mark = WQ.correct[q] ? 1 : 0;
+        headers.push('Q' + q);
+        results.push(mark);
+        total += mark;
+    }
+    headers.push('Total');
+    results.push(total);
+    const data = {
+        method: 'POST',
+        headers: {'Accept': 'application/json', 'Content-type': 'application/json; charset=UTF-8'},
+        body: encodeBase64(WQ.externalMarking
+            ? {mode: 'grade', quiz: WQ.quizName, ID: WQ.studentID || '',
+               attempt_id: WQ.attemptID, quiz_version: WQ.quizVersion,
+               answers: Array.from({length: WQ.qTotal}, (_, q) => WQ.student[q + 1] ?? null)}
+            : {mode: 'store', quiz: WQ.quizName, ID: WQ.studentID || '', attempt_id: WQ.attemptID,
+               ...(WQ.quizVersion ? {quiz_version: WQ.quizVersion} : {}),
+               columns: headers, values: results,
+               headers: headers.join(', '), results: results.join(', ')}),
+    };
+    // Assign the promise before starting the request, so simultaneous calls
+    // share it even if fetch rejects immediately.
+    WQ.submitting = Promise.resolve().then(async () => {
+        try {
+            const receipt = await requestData(WQ.markingApi, data, 'json');
+            if (!receipt || receipt.status !== 'success') {
+                throw new Error(receipt && receipt.message || Words.markingFailed);
+            }
+            WQ.submitted = true;
+            submissionNotice(null);
+            saveQuizData();
+            return true;
+        } catch (error) {
+            console.error('Request failed: ' + error.message);
+            submissionNotice(Words.submissionFailed);
+            return false;
+        } finally {
+            WQ.submitting = null;
+            renderCompletion();
+        }
+    });
+    renderCompletion();
+    return WQ.submitting;
 }
+
+
+    async function initialiseQuizData(text, encodedKey) {
+        const data = text.trim();
+        const {specifications, plaintext} = await readQuizSpecifications(data, encodedKey);
+        // A changed quiz must not reuse grades, controls or deadlines from
+        // a previous specification stored under the same page URL.
+        let signature = 2166136261;
+        for (let index = 0; index < plaintext.length; index++) {
+            signature = Math.imul(signature ^ plaintext.charCodeAt(index), 16777619);
+        }
+        WQ.signature = String(signature >>> 0);
+        Object.assign(WQ, specifications);
+        WQ.defaultMenuOpen = specifications.sideMenuOpen !== false;
+        Object.assign(Words, specifications.words);
+        const mode = specifications.markingMode;
+        if (!['store', 'grade'].includes(mode)) throw new Error('Invalid marking mode');
+        WQ.markingMode = mode;
+        WQ.externalMarking = mode === 'grade';
+        if (WQ.externalMarking) {
+            if (!WQ.markingApi || !/^[0-9a-f]{64}$/.test(WQ.quizVersion || '')) {
+                throw new Error('Grade mode requires a marking endpoint and quiz version');
+            }
+            WQ.feedback = false;
+            WQ.startPage = true;
+        }
+        await requireGradingDependencies();
+        // A broken library or invalid model answer must never turn every
+        // student response into an ordinary incorrect answer.
+        for (const question of WQ.externalMarking ? [] : WQ.questions.slice(1)) {
+            if (question.type === 'input' && ['number', 'complex', 'significant'].includes(question.comparison)) {
+                try {
+                    if (!compare[question.comparison](question.answer, question.answer)) throw new Error('Invalid model answer');
+                } catch (error) { throw new GradingUnavailable(Words.mathLoadFailed); }
+            }
+        }
+        WQ.loaded = true;
+        for (const control of document.getElementById('starting-page')?.querySelectorAll('[data-webquiz-pending]') || []) {
+            control.disabled = false;
+        }
+        return initSession(specifications.timeLimit);
+    }
+
+    // New external quizzes must fail clearly when served an older runtime.
+    webQuizInit.externalMarkingVersion = 1;
+    webQuizInit.markingModeVersion = 1;
+    webQuizInit.startPageVersion = 1;
+    webQuizInit.encryptionVersion = 1;
+    webQuizInit.revisionVersion = 2;
+    webQuizInit.interfaceVersion = 1;
+
+    // Existing HTML uses these handlers by name. None returns quiz state.
+    Object.assign(window, {
+        webQuizInit, toggleQuizIndexMenu, toggleSideMenu, gotoQuestion, gotoSourceQuestion,
+        nextQuestion, checkAnswer, submitAnswer, downloadAnswers, startQuiz, submitQuiz,
+    });
+
+    return Object.freeze({
+        setQuestionOrder,
+        set quizIndex(index) {
+            WQ.quizIndex = index;
+            if (WQ.quizIndexMenu && index.length > 0) createQuizIndexMenu();
+        },
+    });
+})();

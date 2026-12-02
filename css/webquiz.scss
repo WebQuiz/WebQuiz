@@ -14,643 +14,406 @@
  * ----------------------------------------------------------------------
  */
 
-// Included by theme files
-body {
-  color: $Text;
-  background-color: $BackGround;
-
-  a {
-    color: $LinkColor;
-  }
-
-  a:hover {
-    color: lighten($LinkColor,30);
-  }
-
-  a:visited {
-    color: darken($LinkColor,20);
-  }
-
+// Shared layout; theme files supply the palette. Logical properties keep the
+// same spacing in both LTR and RTL without a second set of layout rules.
+// Required palette: readable body text, a panel background, and an accent.
+// Optional canvas, decorative highlight and button colours give themes their
+// own identities without changing layout. Highlights never carry meaning.
+// Keep decorative separators subtle, but give interactive boundaries enough
+// contrast to remain visible independently of text and selection colours.
+@use "sass:color";
+$Text: #332b25 !default;
+$BackGround: #fffdfa !default;
+$Heading: #79543d !default;
+$HeadingFont: Verdana, Arial, Helvetica, sans-serif !default;
+$Ink: $Text;
+$Surface: color.mix($Text, $BackGround, 3%) !default;
+$Muted: color.mix($Text, $Surface, 80%) !default;
+$Rule: color.mix($Text, $BackGround, 18%);
+$ControlBorder: color.mix($Text, $BackGround, 65%);
+$Accent: $Heading;
+$Highlight: null !default;
+$ButtonBackground: color.mix($Accent, $BackGround, 8%) !default;
+$ButtonHover: color.mix($Accent, $BackGround, 15%) !default;
+$ButtonText: $Ink !default;
+$ButtonBorder: $Accent !default;
+$Success: #316848;
+$Error: #9b403e;
+$FirstTry: #805c20;
+@if color.channel($BackGround, "lightness", $space: hsl) < 40% {
+    $Success: #9ed4af;
+    $Error: #f4ada7;
+    $FirstTry: #e7c67e;
 }
 
-/* container for the full quiz page */
+html body {
+    margin: 0;
+    padding: 0;
+    max-width: none;
+    color-scheme: light;
+    @if color.channel($BackGround, "lightness", $space: hsl) < 40% { color-scheme: dark; }
+    color: $Text;
+    background: $Surface;
+    font: var(--wq-font-size, 1rem)/1.6 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+a { color: var(--wq-accent, #{$Accent}); text-underline-offset: 0.18em; }
+a:hover { text-decoration-thickness: 2px; }
+input, button { font: inherit; }
+button, [role="button"], input[type="button"], input[type="submit"] { cursor: pointer; }
+a:focus-visible, input:focus-visible, button:focus-visible, [role="button"]:focus-visible {
+    outline: 3px solid $Accent;
+    outline-offset: 3px;
+}
+
+/* Keep the reading area centred and bounded on wide monitors. */
+div.quiz-page, div.breadcrumbs {
+    box-sizing: border-box;
+    width: calc(100% - 3rem);
+    max-width: var(--wq-content-width, 76rem);
+    margin: 1.5rem auto;
+}
 div.quiz-page {
-  position: absolute;
-  top: 36px;
-  left: 5vw;
-  min-width: 60vw;
-  width:88vw;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+    gap: 0.75rem 1.75rem;
+    align-items: start;
 }
+div#menu-icon { grid-column: 1; grid-row: 1; font-size: 0.85rem; color: $Accent; }
+#side-label-closed, #side-label-open {
+    box-sizing: border-box;
+    min-height: 44px;
+    padding: 0.6rem;
+    border: 1px solid transparent;
+    border-radius: 0.4rem;
+}
+#side-label-closed:hover, #side-label-open:hover { border-color: $Rule; background: $BackGround; }
+#side-label-open { display: none; }
+#side-label-closed { display: block; }
 
-div.button, span.button {
-    background-color: $ButtonBG;
-    border-radius: 5px;
-    color: $SideMenuText;
-    border: solid $ButtonBorder 2px;
-    font-size: 12px;
-    font-weight: normal;
+div.side-menu {
+    display: none;
+    grid-column: 1;
+    grid-row: 2;
+    width: 10rem;
+    font-size: 0.8rem;
+    color: $Muted;
+    ul { padding: 0; margin: 0 0 1rem; list-style: none; }
+    li.discussion { margin: 0; }
+    .discussion-button { display: block; width: 100%; text-align: start; background: none; color: inherit; border: 0; font: inherit; padding: 0.5rem; border-radius: 0.4rem; overflow-wrap: anywhere; }
+    .discussion-button:hover, .discussion-button.button-selected { background: $BackGround; color: $Accent; }
+    div.buttons {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(44px, 1fr));
+        gap: 0.5rem;
+        margin-bottom: 1.25rem;
+        > br { display: none; } // Compatible with previously generated pages.
+        .button {
+            position: relative;
+            box-sizing: border-box;
+            min-height: 44px;
+            display: grid;
+            place-items: center;
+            font-size: 0.9rem;
+        }
+        .button:after {
+            content: attr(content);
+            position: absolute;
+            inset-block-end: -0.35rem;
+            inset-inline-end: -0.2rem;
+            font-size: 0.8rem;
+            font-weight: 700;
+            line-height: 1;
+            pointer-events: none;
+        }
+        .button span { color: $Ink; }
+        .star { color: $FirstTry; background: color.mix($FirstTry, $BackGround, 9%); }
+        .tick { color: $Success; background: color.mix($Success, $BackGround, 9%); }
+        .cross { color: $Error; background: color.mix($Error, $BackGround, 9%); }
+        .answered { background: color.mix($Accent, $BackGround, 9%); }
+    }
+    table#marking-key {
+        width: 100%;
+        border-collapse: collapse;
+        margin-bottom: 1.5rem;
+        td { padding: 0.15rem 0; text-align: start; font-size: 0.75rem; }
+        td:first-child { width: 1.5rem; font-size: 1rem; }
+        .star { color: $FirstTry; }
+        .tick { color: $Success; }
+        .cross { color: $Error; }
+    }
+    .school, .copyright { font-size: 0.7rem; margin: 1rem 0; line-height: 1.6; }
+    .school a:empty { display: none; }
+    .webquizlogo { font-variant: small-caps; font-weight: 700; }
+}
+.button {
+    background: $BackGround;
+    color: $Ink;
+    border: 1px solid $ControlBorder;
+    border-radius: 0.4rem;
     text-align: center;
 }
-
-span.button {
-    padding: 1px 4px 1px 4px;
-}
-span.button-selected {
-    color: $ButtonSelected;
-}
-span:hover.button-selected {
-    color: $ButtonHover;
+span.button { padding: 0.2rem 0.5rem; }
+.button:hover { border-color: $Accent; }
+/* Disabled attempt navigation remains visible before Start. */
+.button[aria-disabled="true"], .discussion-button[aria-disabled="true"] {
+    opacity: 0.5;
+    cursor: default;
+    pointer-events: none;
 }
 
-div.button:hover, span.button:hover {
-    border: solid $ButtonHover 2px !important;
-    color: $ButtonHover;
-    text-decoration: underline;
+.button-selected {
+    border-color: $Accent;
+    box-shadow: 0 0 0 1px $Accent;
+    font-weight: 700;
 }
 
-div.blank, span.blank {
-    content: "";
-    color: $BlankButtonFG;
-    background: $BlankButtonBG;
-}
-
-/* side menu with question buttons and copyright message */
-div.side-menu {
-    float: left;
-    font-size: 10px;
-    font-weight: normal;
-    margin: 0;
-    overflow: hidden;
-    width: 100px;
-    display: block;
-    clear: left;
-
-    > div {
-        color: $Heading;
-        font-family: $HeadingFont;
-        font-size: 12px;
-        font-weight: bold;
-        margin-bottom: 0.8ex;
-    }
-
-    ul {
-        list-style: none;
-        padding-left: 0;
-        padding-bottom: 10px;
-
-        li {
-            color: $SideMenuText;
-            font-size: 14px;
-            text-align: left;
-            word-wrap: break-word;
-        }
-
-        li.button-selected {
-            color: $ButtonSelected;
-        }
-
-        li:hover.button-selected {
-            color: $ButtonHover;
-        }
-
-
-     /*
-      * li:before {
-      *     color: $Heading;
-      *     content: $ListMarker;
-      *     padding-left: 0;
-      *     padding-right: 1ex;
-      *     display:inline-block;
-      * }
-      */
-
-        li:hover {text-decoration: underline; }
-    }
-
-    /* question buttons */
-    div.buttons {
-        width: 100%;
-        height: 100%;
-        margin-bottom: 6px;
-        display: table;
-
-        div.button {
-            display: table-cell;
-            float: left;
-            /* needed so that float does not break vertical alignment */
-            line-height: 30px;
-            margin-left: 5px;
-            margin-top: 5px;
-            position: relative;
-            width:      30px;
-        }
-
-        /* javascript cannot access the css of pseudo elements, so we put the button
-         * content inside a span coloured black. It theory it would be easier to
-         * make the button label equal to the content and the marker the innerHTML
-         * for the div but I could not figure out how to align everything properly
-         * this way.
-         */
-        div.button span {
-            color: $SideMenuText;
-            text-decoration: none;
-        }
-
-        div.button:after {
-            bottom: -35%;
-            content: attr(content);
-            height: 100%;
-            position: absolute;
-            width: 100%;
-            right: -35%;
-            clear: right;
-        }
-
-        div.button-selected {
-            border: solid $ButtonSelected 2px;
-            color: $ButtonSelected;
-        }
-
-        div.cross {
-            content: "\u2718";
-            color: $CrossButtonFG;
-            background: linear-gradient(to bottom right, $CrossButtonTop, $CrossButtonBot);
-        }
-
-        div.star {
-            content: "\u272D";
-            color: $StarButtonFG;
-            background: linear-gradient(to bottom right, $StarButtonTop, $StarButtonBot);
-        }
-
-        div.tick {
-            content: "\u2714";
-            color: $TickButtonFG;
-            background: linear-gradient(to bottom right, $TickButtonTop, $TickButtonBot);
-        }
-
-        div.answered {
-            color: $AnsweredButtonFG;
-            background: $AnsweredButtonBG;
-        }
-
-    }
-
-    table#marking-key {
-        margin-left: 2px;
-        clear: left;
-    }
-
-    table#marking-key tbody tr td {
-      width: 2ex;
-      padding-right: 2px !important;
-    }
-
-    table#marking-key tbody tr td.cross {
-      font-size: medium;
-      color: $CrossButtonFG;
-    }
-
-    table#marking-key tbody tr td.star {
-      font-size: small;
-      color: $StarButtonFG;
-    }
-
-    table#marking-key tbody tr td.tick {
-      font-size: medium;
-      color: $TickButtonFG;
-    }
-
-    div.school {
-        font-family: arial, verdana, helvetica;
-        font-weight: normal;
-        font-size: xx-small;
-        color: $School;
-        text-align: center;
-        padding: 10px 0px 0px 0px;
-
-        A, A:link, A:visited {
-            font-family: arial, verdana, helvetica;
-            font-weight: normal;
-            font-size: xx-small;
-            color: $School;
-            text-align: center;
-            padding: 10px 0px 0px 0px;
-        }
-    }
-
-    div.copyright {
-        font-family: arial, verdana, helvetica;
-        font-size: xx-small;
-        font-weight: normal;
-        text-align: center;
-        color: darken($Copyright, 10);
-
-        A, A:link, A:visited {
-            text-decoration: none;
-            color: $Copyright;
-            font-weight: bold;
-
-            span.webquizlogo {
-                font-variant: small-caps;
-                font-weight: bold;
-            }
-        }
-    }
-}
-
-input.submit-button {
-    color: $Heading;
-    background-color: $ButtonBG;
-    border: solid $WarningFG 2px;
-    border-radius: 5px;
-    margin-right: 40px;
-    margin: 1px 0 1px 0;
-    padding: 0 4px 0 4px;
-}
-
-div.quiz-timer-submit {
-    display: flex;
-    justify-content: space-between;
-    width: inherit;
-    margin-bottom: 1ex;
-}
-div.quiz-timer {
-    color: $WarningBG;
-    background: $WarningFG;
-    padding: 1pt 0 1pt 0;
-    text-align: left;
-    color: $Heading;
-    background-color: $ButtonBG;
-
-    span {
-        margin-left: 2ex;
-    }
-}
-div.submit-button {
-    padding: 1pt 0 1pt 0;
-    text-align: right;
-}
-
-div.question-label, span.question-label {
-    color: $Subheading;
-    font-variant: small-caps;
-    font-weight: normal;
-    font-size: smaller;
-    margin-bottom: 10px;
-    text-align: left;
-    width: inherit;
-}
-span#question-label {
-    display: none;
-}
-
-/* container for the quiz questions, answers and feedback */
-div.quiz-questions {
+/* Grid children are blockified, even when older JS sets display:inline. */
+.quiz-questions {
+    grid-column: 2;
+    grid-row: 1 / span 2;
     display: grid;
-
+    grid-template-columns: minmax(0, 1fr);
+    min-width: 0;
+    padding: var(--wq-card-padding, clamp(1rem, 3vw, 2.5rem));
+    background: $BackGround;
+    border: 1px solid $Rule;
+    @if $Highlight != null { border-block-start: 4px solid $Highlight; }
+    border-radius: 0.65rem;
+    box-shadow: 0 3px 16px rgba(0, 0, 0, 0.025);
+    > * { min-width: 0; max-width: 100%; box-sizing: border-box; }
+    img, object { max-width: 100%; }
+    @if color.channel($BackGround, "lightness", $space: hsl) < 40% {
+        // TeX4ht drawings often have transparent backgrounds and black strokes.
+        // A white backing preserves their original colours on dark themes.
+        img, object { background: #fff; }
+    }
     div.quiz-header {
-        padding-right: 1vw;
-        width: inherit;
-
-        div.quiz-title {
+        margin-bottom: 1.5rem;
+        padding-bottom: 1.25rem;
+        border-bottom: 1px solid $Rule;
+        .quiz-title {
             color: $Heading;
-            font-size: large;
-            font-family: Verdana, Arial, Helvetica, sans-serif;
-            font-weight: bold;
-            text-align: center;
-            margin-bottom: 0.8ex;
-            min-width: 50vw;
+            font-family: $HeadingFont;
+            font-size: clamp(1.25rem, 2vw, 1.65rem);
+            font-weight: 700;
+            line-height: 1.35;
+            margin-top: 0;
+            margin-bottom: 1rem;
         }
-
-        span.arrows {
-            color: $Subheading;
-            float: right;
-            right: 5vw;
-            font-size: 12px;
-            margin-right: 20px;
+        span.arrows { float: right; display: inline-flex; align-items: center; gap: 0.25rem; font-size: 0.8rem; }
+        span.arrows :is(a,button) {
+            display: inline-grid;
+            place-items: center;
+            min-width: 44px;
+            min-height: 44px;
+            border-radius: 0.4rem;
+            text-decoration: none;
+            color: $Accent; background: $BackGround; padding: 0;
+            border: 1px solid $ControlBorder;
         }
-
-        span.arrows A { text-decoration: none !important; }
-        span.arrows A {
-            color: $Subheading;
-            font-size: 12px;
-        }
-        span.arrows A:hover {
-            color: darken($Subheading, 20%);
-            text-decoration: underline;
-        }
+        span.arrows :is(a,button):hover { background: $Surface; }
     }
-
-    div.quiz-index {
-        color: $Heading;
-        font-family: Arial, Helvetica, sans-serif;
-        text-decoration: none;
-        text-align: left;
-
-        ul {
-            list-style: none !important;
-
-            li:before {
-                content: $ListMarker;
-                color: $Heading;
-                padding-left: 0;
-                padding-right: 1ex;
-                margin-left: -1em;
-            }
-            li {
-                list-style-image: none !important;
-                overflow: visible;
-            }
-            li:hover { color: $Subheading; }
-        }
-    }
-
-    /* specifications for the divs containing questions, answers and feedback */
     div.question {
-        padding-right: 1vw;
-        width: 80vw;
-        position: relative;
-        margin: 0 0 5px 0;
         display: none;
-        padding-bottom: 1em;
-
-        form {
-            padding: 10px 0 0 0;
-
-            table tr {
-                vertical-align: top;
-
-                td { vertical-align: top; }
-            }
+        position: relative;
+        padding-bottom: 1.25rem;
+        margin-bottom: 1rem;
+        overflow-wrap: anywhere;
+        form { margin-top: 1rem; }
+        .question-choices { text-align: start; }
+        // Wide multi-column formulae scroll inside the card at every viewport size.
+        table.question-choices {
+            display: block;
+            overflow-x: auto;
+            border-collapse: separate;
+            border-spacing: 0 0.35rem;
+            max-width: 100%;
         }
-        div.question-choices {
-            padding-left:10px;
-            padding-right:15px;
-            text-align: left;
-        }
-        table.question-choices td {
-            padding-right: 0;
-            vertical-align: baseline;
-        }
-        table.question-choices td:nth-child(3n+1) { padding-right: 6px; }
-        td.brown { color: $QuestionPart; }
-        div.answer {
-            padding-top: 1ex;
-        }
+        table.question-choices > tbody > tr > td { vertical-align: baseline; padding: 0; }
+        div.question-choices { min-height: 44px; box-sizing: border-box; padding-block: 0.5rem; cursor: pointer; padding-inline: 0.5rem 1.25rem; }
+        td.brown { color: $Accent; white-space: nowrap; padding-inline-start: 0.35rem; }
+        td.brown label { display: inline-block; padding: 0.5rem 0.25rem; cursor: pointer; }
+        input[type="radio"], input[type="checkbox"] { width: 1.1rem; height: 1.1rem; accent-color: $Accent; }
+        div.answer { margin-top: 1rem; }
         div.feedback {
-            background-color: $FeedbackBG;
-            border: solid $FeedbackBorder 2px;
-            border-radius: 5px;
             display: none;
-            padding: 0ex 1ex 0 1ex;
-            margin-top: 1ex;
-            transition: height 0.66s ease-out;
-            width: inherit;
-
-            div {
-                text-align: left;
-                color: $FeedbackText;
-            }
-
+            padding: 1rem 1.25rem;
+            border: 1px solid $Rule;
+            border-inline-start: 3px solid $Accent;
+            border-radius: 0.4rem;
+            background: color.mix($Accent, $BackGround, 5%);
+            color: $Ink;
             ol {
-
-                counter-reset: list;
-                list-style-type: none;
+                list-style: none;
                 margin: 0;
-                padding: 0 !important;
-
-                li:before {
-                    color: $QuestionPart;
-                    content: counter(list, lower-latin) ") ";
-                    counter-increment: list;
-                    padding: 0 0 0 0;
-                }
-
-                li {
-                    text-align: left;
-                    color: $FeedbackText;
-                    padding-right: 2em;
-
-                    em { color: $Dazzle; }
-                }
+                padding: 0;
+                li { margin: 0.4rem 0; }
+                span[data-webquiz-part] { color: $Accent; }
             }
+            em { font-style: normal; font-weight: 600; }
         }
     }
+    .quiz-index ul { padding-inline-start: 1.25rem; }
+    .quiz-index li { padding: 0.5rem 0; }
 }
-
-
-input.input-button {
-    color: $BlankButtonFG;
-    background-color: $ButtonBG;
-    border: solid $ButtonBorder 2px;
-    border-radius: 5px;
-    margin-right: 40px;
-    margin: 1px 0 1px 0;
-    padding: 0 4px 0 4px;
+.question-label { color: $Muted; font-size: 0.85rem; }
+span#question-label { display: none; }
+input[type="text"] {
+    box-sizing: border-box;
+    max-width: 100%;
+    min-height: 44px;
+    margin: 0.25rem;
+    padding: 0.5rem 0.65rem;
+    border: 1px solid $ControlBorder;
+    border-radius: 0.35rem;
+    color: $Text;
+    background: $BackGround;
 }
-
-/* warning messages - for the noscript error */
-div.warning {
-    background-color: $WarningBG;
-    border: 2px solid $Heading;
-    color: $WarningFG;
-    padding: 2mm;
-    top: 20vh;
-    left: 20vw;
-    position: absolute;
-    z-index: 999;
+.input-button, .submit-button, .start-button input {
+    min-height: 44px;
+    max-width: 100%;
+    white-space: normal;
+    margin: 0.25rem 0;
+    margin-inline-end: 0.5rem;
+    padding: 0.5rem 1rem;
+    border: 1px solid $ButtonBorder;
+    border-radius: 0.4rem;
+    background: $ButtonBackground;
+    color: $ButtonText;
+    font-size: 0.9rem;
+    font-weight: 600;
 }
+.input-button:hover, .submit-button:hover, .start-button input:hover { background: $ButtonHover; }
+input:disabled { cursor: default; opacity: 0.65; }
+.start-button { margin-top: 1rem; }
+div#quiz-timer-submit { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem; margin-bottom: 1rem; }
+div.quiz-timer { display: inline-block; font-size: 0.85rem; color: $Accent; }
+div#submit-button { margin-inline-start: auto; }
+div#quiz-timer-submit { min-height: 44px; }
+div.quiz-timer span { margin-inline-start: 0.75rem; font-variant-numeric: tabular-nums; }
+.warning { max-width: 45rem; margin: 1.5rem auto; padding: 1rem; background: $BackGround; border: 2px solid $Error; color: $Text; overflow-wrap: anywhere; }
 
+/* Breadcrumbs remain available on small screens and wrap instead of clipping. */
 div.breadcrumbs {
-  float: left;
-  clear: both;
-  display: block;
-}
-
-/* Drop down menu for quiz list modified from http://www.mrc-productivity.com/techblog/?p=1049 */
-nav {
-    margin: 0 auto;
-    padding: 4px 0 4px 0;
-    height: 20px;
-    z-index: 99;
-    position: absolute;
-    left: 5%;
-    top: 10px;
-    font-family: "Trebuchet MS", Arial, Helvetica, sans-serif;
-    font-size: 9px;
-    font-weight: bold;
-    min-width: 600px;
-
-    div.navleft {
-      float: left;
-    }
-
-    div.navright {
-      float: right;
-    }
-
-    div ul {
-      margin: 0;
-      padding: 0;
-      list-style-type: none;
-      position: absolute; /* Ensures that the menu does not affect other elements */
-
-      li {
-          text-align: center;  /* All text is placed in the center of the box */
-          margin: 0;
-          -webkit-transition: all 0.2s;
-          padding: 2px 4px 2px 18px;
-          background-color: $Heading;
-          position: relative;
-          float: left;
-
-          a {
-              text-decoration: none;
-              display: contents;
-              -webkit-transition: all 0.5s;
-          }
-          span { color: $BreadCrumbFG; }
-
-          ul {
-              display: none;  /* Hides the drop-down menu */
-              padding-left: 4px;
-              margin: 0; /* Aligns drop-down box underneath the menu item */
-              -webkit-transition: all 1s;
-              border: solid $ButtonBorder 2px;
-              border-radius: 5px;
-              background-color: $ButtonBG;
-
-              li {
-                  width: 100%;
-                  text-align: left;
-                  -webkit-transition: height 0.5s;
-                  padding: 1px 0 0 4px;
-                  a {
-                      color: $DropDownFG !important;
-                  }
-              }
-
-              li::after { content:none;}
-              li:first-child { padding-top: 2px; }
-
-              // turn off "triangle" colouring inside the ul
-              li:nth-child(n) {
-                  background:   $ButtonBG;
-                  padding-left: 0px;
-              }
-              li:nth-child(n):after {
-                  border-left-color: $ButtonBG;
-                  border: 7px solid ;
-              }
-              li:hover {
-                  background: $ButtonBorder;
-                  color: red;
-              }
-          }
-      }
-      span { color: $BreadCrumbFG; }
-
-      li:hover { background-color: $ButtonBG; }
-      li a { color: green; }
-      li a:hover { color: yellow; }
-    }
-
-    // pseduo elements give the navigation triangles
-    div ul > li::after {
-        content: "";
-        display: block;
-        width: 0;
-        height: 0;
-        border-top: 7px solid transparent;
-        border-bottom: 7px solid transparent;
-        border-left: 14px solid $Heading;
+    font-size: 0.8rem;
+    color: $Muted;
+    nav { position: relative; z-index: 10; }
+    ul { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem; padding: 0; margin: 0; list-style: none; }
+    li { position: relative; padding: 0.25rem 0; }
+    li + li:before { content: "/"; padding-inline: 0.6rem; color: $Muted; }
+    a { text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    #quizzes-menu-icon { display: inline-block; padding: 0.25rem 0.65rem; }
+    #quiz-index-menu {
+        display: none;
         position: absolute;
-        top: 50%;
-        margin-top: -7px;
-        left: 100%;
-        z-index: 99;
+        inset-block-start: 100%;
+        inset-inline-start: 0;
+        box-sizing: border-box;
+        min-width: 12rem;
+        max-width: min(30rem, 80vw);
+        max-height: 65vh;
+        overflow: auto;
+        padding: 0.5rem;
+        background: $BackGround;
+        border: 1px solid $Rule;
+        border-radius: 0.4rem;
+        box-shadow: 0 6px 20px rgba(0, 0, 0, 0.12);
+        li { padding: 0; }
+        li:before { content: none; }
+        a { display: block; padding: 0.5rem; overflow-wrap: anywhere; }
+        a:hover { background: $Surface; }
     }
-
-    // the white shadow of the triangles
-    div ul > li::before {
-        content: "";
+}
+html[dir="rtl"] {
+    .quiz-questions div.quiz-header span.arrows { float: left; }
+    span.arrows :is(a,button) { transform: scaleX(-1); }
+    div.feedback ol li:before { display: inline-block; direction: ltr; unicode-bidi: isolate; }
+    .MathJax_CHTML:not([dir="rtl"]), .MathJax:not([dir="rtl"]),
+    .MathJax_Display:not([dir="rtl"]), .MJXc-display:not([dir="rtl"]) {
+        direction: ltr;
+        unicode-bidi: isolate;
+    }
+}
+@media (max-width: 700px) {
+    div.quiz-page, div.breadcrumbs { width: calc(100% - 1.5rem); margin: 0.75rem auto; }
+    div.quiz-page { grid-template-columns: minmax(0, 1fr); gap: 0.5rem; }
+    div.side-menu { grid-column: 1; grid-row: 2; width: 100%; }
+    div.side-menu div.buttons { grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); }
+    div.side-menu table#marking-key {
+        width: auto;
+        margin-bottom: 0.5rem;
+        tbody { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; }
+        tr { display: flex; align-items: baseline; }
+        td { width: auto !important; }
+        td:first-child { padding-inline-end: 0.35rem; }
+    }
+    div.side-menu .school, div.side-menu .copyright { display: none; }
+    .quiz-questions { grid-column: 1; grid-row: 3; }
+    .quiz-questions div.question table.question-choices {
         display: block;
-        width: 0;
-        height: 0;
-        border-top: 7px solid transparent;
-        border-bottom: 7px solid transparent;
-        border-left: 14px solid $BackGround;
-        position: absolute;
-        top: 50%;
-        margin-top: -7px;
-        margin-left: 2px;
-        left: 100%;
-        z-index: 98;
-    }
-
-    // We only have five levels of crumbs so we can style them individuality
-    div ul > li:nth-child(1){
-      padding-left: 4px;
-    }
-
-    $step: 0; // Set the initial step value
-
-    @while $step <=6  {
-        div ul >  li:nth-child(#{$step+1}) {
-            background: breadcrumb-step($step);
-            color: $BreadCrumbFG;
-            font-family: Arial, Verdana, sans-serif !important;
-            a { color: $BreadCrumbFG; }
-            ul li a { color: $BreadCrumbFG; }
+        > tbody { display: block; }
+        > tbody > tr {
+            display: grid;
+            grid-template-columns: 1.5rem 2.5rem minmax(0, 1fr);
+            align-items: baseline;
+            > td { min-width: 0; }
+            > td:empty, > td:nth-child(4n) { display: none; }
         }
-        div ul > li:nth-child(#{$step+1}):after {
-            border-left-color: breadcrumb-step($step);
-        }
+        div.question-choices { min-height: 44px; box-sizing: border-box; padding-block: 0.5rem; cursor: pointer; padding-inline: 0.25rem 0; }
+    }
+    // Scroll long displayed mathematics locally, not the whole page.
+    div.question > table:not(.question-choices) { display: block; max-width: 100%; overflow-x: auto; }
+    .math-display, .MathJax_Display, .MJXc-display { max-width: 100%; overflow-x: auto; overflow-y: hidden; }
+}
 
-        // Increment the step up by 1
-        $step: $step + 1;
+:root {
+    --wq-accent: #{$Accent};
+    --wq-content-width: 76rem;
+    --wq-font-size: 1rem;
+    --wq-card-padding: clamp(1rem, 3vw, 2.5rem);
+    --wq-control-gap: 0.5rem;
+}
+html[data-webquiz-layout="reading"] { --wq-content-width: calc(70ch + 14rem); }
+fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+.visually-hidden {
+    position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+    overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0;
+}
+.skip-link {
+    position: fixed; inset-block-start: -10rem; inset-inline-start: 1rem; clip-path: inset(50%);
+    z-index: 100; padding: 0.75rem 1rem; background: $BackGround; border: 2px solid $Accent;
+}
+.skip-link:focus { inset-block-start: 0.5rem; clip-path: none; }
+#menu-icon button { font: inherit; color: inherit; background: transparent; }
+#quiz-progress { font-size: 0.85rem; color: $Muted; margin-block: 0.25rem 0.75rem; }
+.quiz-notice { padding: 0.75rem 1rem; border-inline-start: 3px solid $Error; background: $Surface; color: $Ink; }
+.quiz-notice[hidden], #webquiz-loading[hidden], #quiz-progress[hidden] { display: none; }
+.question > h2.question-label { font-weight: normal; margin-block: 0 0.5rem; }
+.input-button { margin-inline-end: var(--wq-control-gap); }
+html[data-webquiz-menu="drawer"] {
+    div.quiz-page { grid-template-columns: minmax(0,1fr); grid-template-rows: auto auto; }
+    .quiz-questions { grid-column: 1; grid-row: 2; }
+    div.side-menu {
+        position: fixed; z-index: 20; inset-block-start: 4rem; inset-inline-start: 0.75rem;
+        width: min(20rem, calc(100vw - 1.5rem)); max-height: calc(100dvh - 5rem);
+        overflow: auto; padding: 1rem; box-sizing: border-box; background: $BackGround;
+        border: 1px solid $ControlBorder; border-radius: 0.5rem; box-shadow: 0 4px 16px rgba(0,0,0,.15);
     }
 }
-
-// menus
-
-div#menu-icon {
-  display: inline-block;
-  color: $Heading;
-  float: left;
-  text-decoration: none;
-  margin-right: 1px;
-  font-family: Verdana, Arial, Helvetica, sans-serif !important;
-  font-weight: bold !important;
-  font-size: 14px !important;
+@media (max-width: 700px) {
+    html:not([data-webquiz-menu="sidebar"]) {
+        div.quiz-page { grid-template-rows: auto auto; }
+        .quiz-questions { grid-row: 2; }
+        div.side-menu {
+            position: fixed; z-index: 20; inset-block-start: 4rem; inset-inline-start: 0.75rem;
+            width: calc(100vw - 1.5rem); max-height: calc(100dvh - 5rem);
+            overflow: auto; padding: 1rem; box-sizing: border-box; background: $BackGround;
+            border: 1px solid $ControlBorder; border-radius: 0.5rem; box-shadow: 0 4px 16px rgba(0,0,0,.15);
+        }
+    }
+    .quiz-questions div.question table.question-choices > tbody > tr {
+        grid-template-columns: 1.5rem max-content minmax(0,1fr);
+    }
 }
-
-div#menu-icon:hover {
-    background-color: $ButtonBG;
-}
-
-span#quizzes-menu-icon {
-  color: $BreadCrumbFG;
-  font-size: 8px;
-}
-
-div #side-menu         { display: none; }
-span#side-label-open   { display: none; }
-span#side-label-Closed { display: block; }
-
-/*
- * MEDIA QUERIES
- */
-@media (max-width : 600px) {
-    div.breadcrumbs {display: none; }
-    div.quiz-page { top: 6px; }
-    div.quiz-questions {width: 96vw; }
-}
-
-@media (min-width : 601px) {
-    div.breadcrumbs {display: block; }
-    div.quiz-page { top: 36px; }
-    div.quiz-questions {width: 80vw; }
-}
-

@@ -25,8 +25,8 @@ class CdnTests(unittest.TestCase):
             (self.root / filename).write_bytes(data)
 
     def test_default_url_uses_the_exact_version_and_preview_override_is_explicit(self):
-        self.assertEqual(cdn.base_url(self.root), 'https://cdn.jsdelivr.net/gh/webquiz/release@6.0.0')
-        url = 'https://cdn.jsdelivr.net/gh/webquiz/release@abcdef0123/'
+        self.assertEqual(cdn.base_url(self.root), 'https://cdn.jsdelivr.net/gh/WebQuiz/WebQuiz@6.0.0')
+        url = 'https://cdn.jsdelivr.net/gh/WebQuiz/WebQuiz@abcdef0123/'
         self.assertEqual(cdn.base_url(self.root, url), url.rstrip('/'))
         for value in ('', '/WebQuiz', 'file:///tmp/quiz', 'https://host/assets?ref=1',
                       'https://host/assets#tag', 'https://user:secret@host/assets'):

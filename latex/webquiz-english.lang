@@ -1,4 +1,20 @@
+# --------------------------------------------------------------------------
+#   webquiz-english.lang | English translations for the WebQuiz interface
+# --------------------------------------------------------------------------
+#
+#   Copyright (C) Andrew Mathas, University of Sydney
+#
+#   Distributed under the terms of the GNU General Public License (GPL)
+#                 http://www.gnu.org/licenses/
+#
+#   This file is part of the WebQuiz system.
+#
+#   <Andrew.Mathas@sydney.edu.au>
+# --------------------------------------------------------------------------
+
+# WebQuizBodyStart
 html_lang           = en
+copyright label     = Copyright
 answer              = Answer
 check answer        = Check answer
 choice              = Choice {} is
@@ -33,3 +49,20 @@ results not saved   = Your quiz is complete, but the results were not saved. Ple
 marking failed      = The marking server did not confirm that results were saved
 quiz load failed    = Unable to load the quiz. Please reload the page or contact the quiz author.
 runtime load failed = Unable to load the WebQuiz runtime. Check your connection or contact the quiz author to check the WebQuiz asset URL and version.
+math load failed    = Numerical grading is unavailable. Reload the page or contact the quiz author.
+request timed out   = The request timed out. Please try again.
+assessment notice            = This quiz stores your responses, identifier and attempt status in this browser. On a shared device, someone else may be able to resume your attempt.
+assessment submission notice = Submitting sends your identifier and results or responses to the quiz organiser's marking service. Ask the organiser about use and retention.
+leave quiz                   = Leave quiz
+responses ready              = Quiz complete. Your responses are ready to submit.
+responses saved              = Your responses have been saved by the marking service.
+crypto unavailable  = This quiz needs HTTPS and a browser with Web Crypto support. Open its HTTPS address or contact the quiz author.
+loading              = Loading quiz...
+skip question        = Skip to question
+progress             = Question {current} of {total}; {answered} answered
+answered             = answered
+retry                = Retry
+download answers     = Download my answers
+submission failed    = Your answers could not be saved. Retry, or download a copy.
+
+# WebQuizBodyEnd

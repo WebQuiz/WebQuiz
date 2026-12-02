@@ -1,16 +1,29 @@
+% --------------------------------------------------------------------------
+%   display-as-image.tex | WebQuiz example: display as image
+% --------------------------------------------------------------------------
+%
+%   Copyright (C) Andrew Mathas, University of Sydney
+%
+%   Distributed under the terms of the GNU General Public License (GPL)
+%                 http://www.gnu.org/licenses/
+%
+%   This file is part of the WebQuiz system.
+%
+%   <Andrew.Mathas@sydney.edu.au>
+% --------------------------------------------------------------------------
+
+% WebQuizBodyStart
 \documentclass{webquiz}
 \usepackage[version=4]{mhchem}
 \Department{Chemistry}
 \UnitCode{Chem101}\UnitURL{/chem101}
 \title{Display as image example}
 \begin{document}
-  \DisplayAsImage[style="vertical-align: middle;"]{ce}
   \begin{question}
-    What is \ce{(NH4)2S}?
-    \begin{choice}[columns=1]
-      \correct Ammonium sulfide
-      \incorrect Ammonium hydrosulfide
-      \feedback This is \ce{(NH4)HS}
-    \end{choice}
+    \DisplayAsImage[style="vertical-align: middle;"]{ce}
+    Name the product in this reaction:
+    \ce{N2 + 3H2 <=> 2NH3}
+    \answer{ammonia}
   \end{question}
 \end{document}
+% WebQuizBodyEnd

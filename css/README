@@ -1,8 +1,74 @@
-Use sass to convert the scss files in this directory to `css` using a command like:
+----------------------------------------------------------------------------
+  WebQuiz | Theme source and stylesheet documentation
+----------------------------------------------------------------------------
+  Copyright (C) Andrew Mathas, University of Sydney
 
-    sass --style compressed webquiz-default.scss webquiz.css
+  Distributed under the terms of the GNU General Public License (GPL),
+  version 3 or later. https://www.gnu.org/licenses/
 
-Alternatively, the you can use the bash script `makedoc` in the `doc` directory
-to generate all of the `css` files with the command:
+  This file is part of the WebQuiz system.
+  <Andrew.Mathas@sydney.edu.au>
+----------------------------------------------------------------------------
 
-    makedoc -t
+Use Dart Sass (not the discontinued Ruby Sass) to compile a theme, for example:
+
+    sass --style compressed webquiz-default.scss webquiz-default.css
+
+From the repository root, rebuild all themes with:
+
+    ./check_release --themes
+
+The shared Python documentation builder also updates the theme list and creates
+missing theme example sources. The compatibility command is doc/makedoc --themes.
+
+The shared layout uses logical spacing for LTR/RTL and stacks multiple-choice
+columns below 700px. The default theme retains its warm brown palette.
+The other themes have deliberately different identities:
+
+    blue       cobalt blue, sky and white
+    darkblue   midnight navy and sky blue
+    darkred    deep wine and rose
+    earthy     sandstone, ochre and cream
+    fresh      seafoam, mint and teal
+    light      white and cool grey
+    lively     apricot, tangerine and coral
+    muted      soft stone and taupe
+    sleek      graphite and silver
+    spring     lime and leaf green
+    vibrant    orchid and violet
+
+Each theme supplies $Text, $BackGround (the question panel) and $Heading (the
+readable accent). Optional $Surface supplies the page canvas; $Highlight adds a
+narrow decorative panel stripe. A brighter stripe never substitutes for readable
+links, control outlines or answer status markers. $ButtonBackground, $ButtonText,
+$ButtonHover and $ButtonBorder customise primary actions independently of the
+numbered navigation buttons. The defaults preserve outlined, softly tinted
+buttons for custom themes that supply only the three required colours.
+$Muted and $HeadingFont may also be overridden. Dark themes give images a white
+backing so transparent TeX drawings retain their original colours and contrast.
+
+Keep body/accent/muted/status text at 4.5:1 contrast or better against its actual
+background, including the page canvas. Check button text against both normal and
+hover fills. Input boundaries, button outlines against the surrounding panel,
+and focus indicators need at least 3:1 contrast. Decorative separators and
+highlights need not meet text contrast. tests/test_themes.py compiles all themes
+and checks these colour combinations. The sources use @use modules and namespaced colour functions; use Dart Sass 1.79 or newer.
+Rebuild and deploy both CSS and javascript/webquiz.js when updating existing
+quizzes. Regenerate HTML to add choice labels and accessibility landmarks.
+Review desktop, mobile, RTL, shuffled and timed examples before refreshing the
+*-good.png screenshot references; an intentional style change will alter them.
+
+A minimal custom theme uses the shared module like this:
+
+    @use "webquiz" with (
+      $Text: #25342e,
+      $BackGround: #ffffff,
+      $Heading: #245a43
+    );
+
+For layout adjustments, override --wq-content-width, --wq-font-size,
+--wq-card-padding and --wq-control-gap in a stylesheet loaded after WebQuiz.
+--wq-accent controls link colour; retain sufficient contrast when changing it.
+The reading layout sets its own width: override html[data-webquiz-layout="reading"]
+if necessary. The auto menu becomes a scrollable drawer below 700px; sidebar
+and drawer presets can be selected with the menustyle document-class option.

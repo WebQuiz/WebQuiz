@@ -1,4 +1,5 @@
 %-----------------------------------------------------------------------------
+%  webquiz-online-manual.tex | WebQuiz online manual
 %  Copyright (C) 2004-2025 Andrew Mathas, University of Sydney
 %
 %  Distributed under the terms of the GNU General Public License (GPL)
@@ -11,22 +12,18 @@
 
 %% This file is part of the WebQuiz class distribution
 \PassOptionsToClass{svgnames}{xcolor}
-\documentclass[svgnames]{webquiz}
+\documentclass[tikz,svgnames]{webquiz}
 
-% load webquiz-doc code -- the class file loads webquiz-ini.code.tex is first
+% load webquiz-doc code -- the class file loads webquiz-ini.code.tex first
 \input{webquiz-doc.code}
 
 % using \textcolor or \color in \WebQuiz conflicts with the code to make
 % listings respect color in webquiz.cfg
 \newcommand\WebQuiz{WebQuiz\xspace}
 
-\usepackage{pst-plot}
+\usepackage{tikz}
 \usepackage{hyperref}
 
-\usepackage{ifpdf}
-\ifpdf
-  \PackageError{WebQuiz}{This file must be compiled using latex not pdflatex}
-\fi
 \newcommand{\C}{\mathbb C}
 \newcommand*{\vect}[1]{\mathbf{#1}}
 
@@ -38,30 +35,40 @@
 \begin{discussion}[Introduction]
   \WebQuiz is a \LaTeX{} package for creating \textit{interactive}
   web quizzes.  The idea is that you write the quiz using \LaTeX{} and that
-  \WebQuiz creates the web page from this file. Anything that you can
+  \WebQuiz creates the web page from this file. Almost anything that you can
   write using \LaTeX{} will be converted to \HTML by \WebQuiz. This
   includes, for example, mathematics and graphics written using
-  \ctan{pstricks}.  \WebQuiz supports three different types of quiz
+  \ctan[pgf]{tikz}.  \WebQuiz supports three different types of quiz
   questions:
 
   \begin{enumerate}
-  \item Multiple choice questions with a \emph{unique} correct answer.
- (See \qref{question1})
-  \item Multiple choice questions with \emph{several} (or no)
+  \item Multiple choice questions with one correct answer.\\
+    See \qref{question1}.
+  \item Multiple choice questions with \emph{several} (including zero)
     correct answers.
  (See \qref{question2})
   \item Questions that require the student to enter an answer, which
   can then be compared with the correct answer in several different
-  ways. (See \qref{question3})
+  ways. (See \qref{question4})
   \end{enumerate}
 The use of \WebQuiz is described in the next section. Later
-sections describe how each of the \WebQuiz environments are used.
+sections describe how each of the \WebQuiz environments is used.
 
 The \LaTeXCode|discussion| environment in \WebQuiz can also be used to
-write Web Pages like this one (The pages you are reading here were
+write web pages like this one. (The pages you are reading here were
 written using \WebQuiz.)
 \end{discussion}
 \begin{discussion}[Basic Usage]
+Quiz settings can go on the \LaTeXCode|\documentclass| line, or in
+\LaTeXCode|\WebQuizSetup| before \LaTeXCode|\begin{document}|:
+\begin{latexcode}
+  \documentclass{webquiz}
+  \WebQuizSetup{theme=blue,randomquestions,feedback=false}
+\end{latexcode}
+Both forms accept the same quiz options. You can repeat
+\LaTeXCode|\WebQuizSetup|; later source settings replace earlier ones.
+Explicit command-line settings take priority over both.
+
 Once you have a \WebQuiz file, you can run it through \LaTeX, in
 the usual way, to produce a readable version of your quiz. When you
 are happy with the quiz, use \WebQuiz to create the HTML
@@ -73,20 +80,44 @@ an easily readable layout.
   can use the following commands:
 \begin{latexcode}
       > latex quiz1             % latex a quiz file
-      > pdflatex quiz1          % a PDF versio of the quiz
+      > pdflatex quiz1          % a PDF version of the quiz
       > xdvi quiz1              % view the quiz using xdvi
       > dvips quiz1             % print the quiz
-      > webquiz quiz1           % converts the quiz to html
+      > webquiz quiz1           % converts the quiz to HTML
 \end{latexcode}
-  Converting the quiz to html can take quite a long time, particularly
+  Converting the quiz to HTML can take quite a long time, particularly
   if a large number of images need to be created.
+
+Browser-marked quizzes encrypt answers and feedback with AES-256-GCM.
+The matching HTML page holds a fresh random key, separately from the
+quiz data file. The data file alone cannot be decrypted without that key,
+but the complete page still allows its answers to be recovered.
+Serve these quizzes over HTTPS in a browser with Web Crypto support;
+an HTTP server at \BashCode|localhost| also works for local previews.
+The converter uses only Python's standard library; its AES code is bundled with \WebQuiz.
+
+
+For assessed quizzes, the optional \LaTeXCode|markingmode=grade| class option
+keeps correct answers out of the browser files and sends responses to a
+configured \LaTeXCode|markingapi| instead of marking them in the browser.
+The author must arrange a working server receiver and deploy the generated
+JSON answer key privately. This mode adds a Start page and Submit button.
+Start pages explain browser storage and any submission to a marking endpoint;
+these factual notices do not replace the institution's assessment privacy
+notice. The default \LaTeXCode|markingmode=store| marks in the browser;
+a configured marking API only stores its scores. Grade mode does not
+authenticate students or enforce one
+attempt per student. See the full manual's sections on recording results
+and external marking for configuration and deployment.
 
 \end{discussion}
 \begin{discussion}[WebQuiz files]
 
   The basic structure of a \WebQuiz file is as follows:
 \begin{latexcode}
-      \documentclass{webquiz}
+      \documentclass[tikz]{webquiz}
+      \usepackage[svgnames]{xcolor}
+      \usepackage{tikz}
 
       \title{Quiz 1: Complex numbers}
 
@@ -112,6 +143,12 @@ an easily readable layout.
       .
       \end{document}
 \end{latexcode}
+  The drawings below use TikZ. Select the \LaTeXCode|tikz| document-class
+  option and load \LaTeXCode|tikz|, as in this template. The
+  \LaTeXCode|svgnames| option for \LaTeXCode|xcolor| provides colour names
+  such as \LaTeXCode|SkyBlue|. These examples can be compiled directly
+  with \BashCode|pdflatex| for print, or with \BashCode|webquiz| for HTML.
+
   In the preamble of the \LaTeX{} file you can specify the unit code, the
   name of the unit of study, the location of the homepage for the
   unit and the index file for the quizzes for this unit; this is
@@ -127,12 +164,12 @@ an easily readable layout.
   \LaTeXCode|\title| command. Note that the \LaTeXCode|\title|
   command \emph{must} appear before the \LaTeXCode|\begin{document}| command.
   As in any \LaTeX{} document, the preamble can define macros and load
-  other \LaTeX{} packages the usual way .
+  other \LaTeX{} packages in the usual way.
 
   By using the \LaTeXCode|discussion| environment you can summarise the
   material for the students or add introductory material for the quiz.
   For example, \LaTeXCode|discussion| environments can be used to recall
-  that main concepts being covered by the quiz or to give references to
+  the main concepts being covered by the quiz or to give references to
   the lecture notes for the unit. The syntax for the
   \LaTeXCode|discussion| environment is as follows:
 \begin{latexcode}
@@ -142,11 +179,11 @@ an easily readable layout.
 \end{latexcode}
   Anything you like (text, mathematics, \ldots) can go inside
   discussion environments.  The \emph{optional heading}, which defaults
-  to Discussion'', is used both as
+  to ``Discussion'', is used both as
   the section heading on the web page and as the heading in the
-  side-menu on left hand side of the page. If a \textit{short heading}
+  side-menu on the left-hand side of the page. If a \textit{short heading}
   is  also given then it is used in the side-menu. The quiz can contain
-  zero or more discussion items ( and zero or more quiz questions).
+  zero or more discussion items (and zero or more quiz questions).
 
   Questions are set inside a \LaTeXCode|question| environment. The text is
   followed by the answers.
@@ -155,10 +192,11 @@ an easily readable layout.
   \begin{itemize}
   \item Multiple choice questions with \emph{precisely one} correct
     answer;
-  \item Multiple choice questions with \emph{zero or more } correct
-  answers;
+  \item Multiple choice questions with \emph{zero or more} correct
+  answers (students must select all correct answers, and no incorrect
+  ones);
   \item Questions that require the students to enter an answer. Five
-  difference comparison methods are available.
+  different comparison methods are available.
   \end{itemize}
   With each of these types of questions you can (and should) provide
   feedback to the students depending on whether their answer is
@@ -166,8 +204,8 @@ an easily readable layout.
   different types of questions.
 \end{discussion}
 \begin{discussion}[Question 1]
-  The syntax for a multiple choice question having \emph{precisely
-    one} correct answer is as follows:
+  The syntax for a multiple choice question having \emph{precisely one}
+  correct answer is as follows:
 \begin{latexcode}
     \begin{question}
       . . .question text
@@ -186,7 +224,7 @@ an easily readable layout.
   The different choices in a multiple choice question must be inside a
   \LaTeXCode|choice| environment. This environment behaves like a
   standard \LaTeX{} list environment except that instead of using
-  \LaTeXCode|\item| for list item you use:
+  \LaTeXCode|\item| for each list item you use:
   \begin{itemize}
       \item \LaTeXCode|\correct| for a correct choice
       \item \LaTeXCode|\incorrect| for an incorrect choice
@@ -199,29 +237,33 @@ an easily readable layout.
   recommended that you use them because targeted feedback to the
   students based on their responses can be beneficial.
   \par
-  For example, the code below, when run through \WebQuiz, produces \qref{question1}
-  in the online manual quiz.
+  The following code produces \qref{question1}
+  in the online quiz.
 \begin{latexcode}
    \begin{question}
      The shaded region in the graph
      \begin{center}
-       \begin{pspicture}(-3,-1.5)(3,4)
-         \pscircle[linewidth=1pt,linestyle=dashed,%
-                   fillcolor=SkyBlue,fillstyle=solid](1,1){2}
-         \psaxes[linecolor=red,linewidth=1pt,labels=none]%
-         {->}(0,0)(-1.5,-1.5)(3.5,3.5)
-         \rput(3.75,0){$x$}
-         \rput(0,3.85){$iy$}
-         \rput(3,-0.4){3}
-         \rput(-0.4,3){3$i$}
-         \psdots(1,1)
-       \end{pspicture}
+       \begin{tikzpicture}
+         \filldraw[fill=SkyBlue,draw=black,line width=1pt,dashed]
+           (1,1) circle (2);
+         \draw[red,line width=1pt,->] (-1.5,0) -- (3.5,0);
+         \draw[red,line width=1pt,->] (0,-1.5) -- (0,3.5);
+         \foreach \t in {-1,1,2,3} {
+           \draw[red] (\t,-.06) -- (\t,.06);
+           \draw[red] (-.06,\t) -- (.06,\t);
+         }
+         \node at (3.75,0) {$x$};
+         \node at (0,3.85) {$iy$};
+         \node at (3,-.4) {$3$};
+         \node at (-.4,3) {$3i$};
+         \fill (1,1) circle (1.2pt);
+       \end{tikzpicture}
      \end{center}
      is equal to which of the following sets of complex numbers?
      \begin{choice}
        \incorrect $\{z \in \C : (z-1)^{2}+(z-(i+1))^{2}<2\}$
-       \feedback  The equation of a circle in the complex plane with
-       centre $a+ib$ and radius $r$ is
+       \feedback  The interior of the circle with centre $a+ib$
+       and radius $r$ is
        \begin{displaymath}
          \{z\in\C : |z-(a+ib)|<r \}.
        \end{displaymath}
@@ -247,7 +289,7 @@ an easily readable layout.
 \end{latexcode}
 \end{discussion}
 \begin{discussion}[Question 2]
- To allow multiple (or no) correct answer we add \LaTeXCode|multiple| as an
+ To allow multiple (including zero) correct answers we add \LaTeXCode|multiple| as an
   optional argument to the \LaTeXCode|choice| environment:
 \begin{latexcode}
     \begin{question}
@@ -264,6 +306,9 @@ an easily readable layout.
       \end{choice}
     \end{question}
 \end{latexcode}
+  Here, \LaTeXCode|\(in)correct| is a shorthand for \LaTeXCode|\correct|
+  or \LaTeXCode|\incorrect|.
+
   The only difference to the previous case is that zero or more
   \LaTeXCode|\correct| commands can appear.
   \par
@@ -281,7 +326,7 @@ an easily readable layout.
         \feedback  The only factors of 19 are 1 and itself.
 
         \incorrect 6
-        \feedback  2 is a factor of 6
+        \feedback  2 is a factor of 6.
 
         \correct   23
         \feedback  The only factors of 23 are 1 and itself.
@@ -294,18 +339,18 @@ an easily readable layout.
 \end{discussion}
 \begin{discussion}[Question 3]
 
-  By default, the \LaTeXCode|choice| environments puts the multiple
-  choice options into one column format. Sometimes the options look
+  By default, the \LaTeXCode|choice| environment puts the multiple
+  choice options into a one-column format. Sometimes the options look
   better when listed in two or more columns, however, this should be
   used sparingly as multiple columns do not always display well if the
   quiz is viewed on a mobile device.  By using the \LaTeXCode|columns|
-  key word in a \LaTeXCode|choice| environment you can specify the
+  keyword in a \LaTeXCode|choice| environment you can specify the
   number of columns in the HTML version of the quiz.
 
 \begin{latexcode}
     \begin{question}
       . . .question text. . .
-      \begin{choice}[multiple, columns=n]     . . . n columns
+      \begin{choice}[multiple, columns=n]     . . . n>=1 columns
         \(in)correct . . . text for (in)correct option
         \feedback    . . . feedback on response
 
@@ -326,12 +371,15 @@ an easily readable layout.
     \begin{question}
       What are suitable parametric equations for this plane curve?
       \begin{center}
-        \psset{unit=.6cm}
-        \begin{pspicture}(-2.5,-0.5)(5,5.5)
-          \psaxes[linecolor=red,linewidth=1pt,labels=none]%
-          {->}(0,0)(-2.5,-1.5)(5,5)
-          \psellipse[linecolor=SkyBlue,linewidth=2pt](1,2)(3,2)
-        \end{pspicture}
+        \begin{tikzpicture}[x=.6cm,y=.6cm]
+          \draw[SkyBlue,line width=2pt] (1,2) ellipse (3 and 2);
+          \draw[red,line width=1pt,->] (-2.5,0) -- (5,0);
+          \draw[red,line width=1pt,->] (0,-1.5) -- (0,5);
+          \foreach \x in {-2,-1,1,2,3,4}
+            \draw[red] (\x,-.1) -- (\x,.1);
+          \foreach \y in {-1,1,2,3,4}
+            \draw[red] (-.1,\y) -- (.1,\y);
+        \end{tikzpicture}
       \end{center}
 
       \begin{choice}[columns=1]
@@ -339,43 +387,49 @@ an easily readable layout.
         \feedback This is an ellipse with centre $(1,2)$ and with axes of
         length $4$ in the $x$-direction and $6$ in the $y$-direction.
         \begin{center}
-          \psset{unit=.6cm}
-          \begin{pspicture}(-2.5,-0.5)(5,5.5)
-            \psaxes[linecolor=red,linewidth=1pt,labels=none]%
-            {->}(0,0)(-2.5,-1.5)(5,5)
-            \parametricplot[linecolor=SkyBlue,linewidth=2pt]{0}{360}%
-            {t cos 2 mul 1 add t sin 3 mul 2 add}
-          \end{pspicture}
+          \begin{tikzpicture}[x=.6cm,y=.6cm]
+            \draw[SkyBlue,line width=2pt] (1,2) ellipse (2 and 3);
+            \draw[red,line width=1pt,->] (-2.5,0) -- (5,0);
+            \draw[red,line width=1pt,->] (0,-1.5) -- (0,5);
+            \foreach \x in {-2,-1,1,2,3,4}
+              \draw[red] (\x,-.1) -- (\x,.1);
+            \foreach \y in {-1,1,2,3,4}
+              \draw[red] (-.1,\y) -- (.1,\y);
+          \end{tikzpicture}
         \end{center}
 
         \correct $x=3\cos t + 1$, $y=2\sin t + 2$
-        \feedback The curve is an ellipse centre (1,2) with axes length 6
-        in the $x$ direction and 4 in the $y$ direction.
+        \feedback The curve is an ellipse with centre $(1,2)$ and axes of length $6$
+        in the $x$-direction and $4$ in the $y$-direction.
 
         \incorrect $x=3\cos t - 1$, $y=2\sin t - 2$
         \feedback This is an ellipse with centre $(-1,-2)$ and with axes
         of length $6$ in the $x$-direction and $4$ in the $y$-direction.
         \begin{center}
-          \psset{unit=.6cm}
-          \begin{pspicture}(-5,-4)(1,2)
-            \psaxes[linecolor=red,linewidth=1pt,labels=none]%
-            {<-}(0,0)(-4.5,-5.5)(1,2)
-            \parametricplot[linecolor=SkyBlue,linewidth=2pt]{0}{360}%
-            {t cos 3 mul 1 sub t sin 2 mul 2 sub}
-          \end{pspicture}
+          \begin{tikzpicture}[x=.6cm,y=.6cm]
+            \draw[SkyBlue,line width=2pt] (-1,-2) ellipse (3 and 2);
+            \draw[red,line width=1pt,<-] (-4.5,0) -- (1,0);
+            \draw[red,line width=1pt,<-] (0,-5.5) -- (0,2);
+            \foreach \x in {-4,-3,-2,-1,1}
+              \draw[red] (\x,-.1) -- (\x,.1);
+            \foreach \y in {-5,-4,-3,-2,-1,1}
+              \draw[red] (-.1,\y) -- (.1,\y);
+          \end{tikzpicture}
         \end{center}
 
         \incorrect $x=2\cos t - 1$, $y=3\sin t - 2$
         \feedback This is an ellipse with centre $(-1,-2)$ and with axes
         of length $4$ in the $x$-direction and $6$ in the $y$-direction.
         \begin{center}
-          \psset{unit=.6cm}
-          \begin{pspicture}(-4,-5)(1,2)
-            \psaxes[linecolor=red,linewidth=1pt,labels=none]%
-            {<-}(0,0)(-4.5,-5.5)(1,2)
-            \parametricplot[linecolor=SkyBlue,linewidth=2pt]{0}{360}%
-            { t cos 2 mul 1 sub t sin 3 mul 2 sub}
-          \end{pspicture}
+          \begin{tikzpicture}[x=.6cm,y=.6cm]
+            \draw[SkyBlue,line width=2pt] (-1,-2) ellipse (2 and 3);
+            \draw[red,line width=1pt,<-] (-4.5,0) -- (1,0);
+            \draw[red,line width=1pt,<-] (0,-5.5) -- (0,2);
+            \foreach \x in {-4,-3,-2,-1,1}
+              \draw[red] (\x,-.1) -- (\x,.1);
+            \foreach \y in {-5,-4,-3,-2,-1,1}
+              \draw[red] (-.1,\y) -- (.1,\y);
+          \end{tikzpicture}
         \end{center}
       \end{choice}
     \end{question}
@@ -397,11 +451,19 @@ an easily readable layout.
   \begin{latexcode}
          \begin{question}
            . . .question text. . .
-           \answer[*][complex|integer|lowercase|number|string]{actual answer}
+           \answer[comparison method]{actual answer}
            \whenRight . . . feedback when right (optional)
            \whenWrong . . . feedback when wrong (optional)
          \end{question}
   \end{latexcode}
+  Choose one of these comparison methods:
+  \begin{latexcode}
+    complex    integer    lowercase    normalised
+    number     significant    string
+  \end{latexcode}
+  The \LaTeXCode|normalised| method accepts straight or curly quotation
+  marks and equivalent Unicode spellings, while retaining case, accents
+  and whitespace.
   See the \WebQuiz manual for details of the different
   comparison types.  For example, \qref{question4} below was typed into
   \WebQuiz using the following commands:
@@ -441,7 +503,7 @@ an easily readable layout.
 \end{latexcode}
 If no \textit{URL} is given as an optional argument to
 \LaTeXCode|\quiz| then
-  \WebQuiz sets the url(s) to \BashCode|quiz1.html|, \BashCode|quiz2.html|
+  \WebQuiz sets the URL(s) to \BashCode|quiz1.html|, \BashCode|quiz2.html|
   and so on.
 \end{discussion}
 
@@ -459,11 +521,11 @@ If no \textit{URL} is given as an optional argument to
     \LaTeX, however, the \WebQuiz system has three components:
     \begin{itemize}
       \item A \LaTeX{} document class file, \LaTeXCode{webquiz.cls}, and
-      a \TeXfht configuration file, \LaTeXCode{webquitexz.cfg}, that enable the
+      a \TeXfht configuration file, \LaTeXCode{webquiz.cfg}, that enable the
       quiz files to be processed by \LaTeX{} and \TeXfht, respectively.
       \item A python program, \BashCode{webquiz}, that translates the \XML
       file that is produced by \TeXfht into \HTML.
-      \item Some \Javascript and \CSS that controls the quiz web page.
+      \item Some \Javascript and \CSS that control the quiz web page.
     \end{itemize}
 
    The \LaTeX{} component of \WebQuiz was written by Andrew Mathas and
@@ -481,22 +543,27 @@ If no \textit{URL} is given as an optional argument to
   \label{question1}
   The shaded region in the graph
  \begin{center}
-    \begin{pspicture}(-3,-1.5)(3,4)
-      \pscircle[linewidth=1pt,linestyle=dashed,fillcolor=SkyBlue,fillstyle=solid](1,1){2}
-      \psaxes[linecolor=red,linewidth=1pt,labels=none]%
-      {->}(0,0)(-1.5,-1.5)(3.5,3.5)
-      \rput(3.75,0){$x$}
-      \rput(0,3.85){$iy$}
-      \rput(3,-0.4){3}
-      \rput(-0.4,3){3$i$}
-      \psdots(1,1)
-    \end{pspicture}
+    \begin{tikzpicture}
+      \filldraw[fill=SkyBlue,draw=black,line width=1pt,dashed]
+        (1,1) circle (2);
+      \draw[red,line width=1pt,->] (-1.5,0) -- (3.5,0);
+      \draw[red,line width=1pt,->] (0,-1.5) -- (0,3.5);
+      \foreach \t in {-1,1,2,3} {
+        \draw[red] (\t,-.06) -- (\t,.06);
+        \draw[red] (-.06,\t) -- (.06,\t);
+      }
+      \node at (3.75,0) {$x$};
+      \node at (0,3.85) {$iy$};
+      \node at (3,-.4) {$3$};
+      \node at (-.4,3) {$3i$};
+      \fill (1,1) circle (1.2pt);
+    \end{tikzpicture}
  \end{center}
   is equal to which of the following sets of complex numbers?
   \begin{choice}
     \incorrect $\{z \in \C : (z-1)^{2}+(z-(i+1))^{2}<2\}$
-    \feedback  The equation of a circle in the complex plane with
-    centre $a+ib$ and radius $r$ is
+    \feedback  The interior of the circle with centre $a+ib$
+    and radius $r$ is
     \begin{displaymath}
       \{z\in\C : |z-(a+ib)|<r \}.
     \end{displaymath}
@@ -532,7 +599,7 @@ If no \textit{URL} is given as an optional argument to
     \feedback  The only factors of 19 are 1 and itself.
 
     \incorrect 6
-    \feedback  2 is a factor of 6
+    \feedback  2 is a factor of 6.
 
     \correct   23
     \feedback  The only factors of 23 are 1 and itself.
@@ -546,12 +613,15 @@ If no \textit{URL} is given as an optional argument to
   \label{question3}
   What are suitable parametric equations for this plane curve?
   \begin{center}
-    \psset{unit=.6cm}
-    \begin{pspicture}(-2.5,-0.5)(5,5.5)
-      \psaxes[linecolor=red,linewidth=1pt,labels=none]%
-      {->}(0,0)(-2.5,-1.5)(5,5)
-      \psellipse[linecolor=SkyBlue,linewidth=2pt](1,2)(3,2)
-    \end{pspicture}
+    \begin{tikzpicture}[x=.6cm,y=.6cm]
+      \draw[SkyBlue,line width=2pt] (1,2) ellipse (3 and 2);
+      \draw[red,line width=1pt,->] (-2.5,0) -- (5,0);
+      \draw[red,line width=1pt,->] (0,-1.5) -- (0,5);
+      \foreach \x in {-2,-1,1,2,3,4}
+        \draw[red] (\x,-.1) -- (\x,.1);
+      \foreach \y in {-1,1,2,3,4}
+        \draw[red] (-.1,\y) -- (.1,\y);
+    \end{tikzpicture}
   \end{center}
 
   \begin{choice}[columns=1]
@@ -559,43 +629,49 @@ If no \textit{URL} is given as an optional argument to
     \feedback This is an ellipse with centre $(1,2)$ and with axes of
     length $4$ in the $x$-direction and $6$ in the $y$-direction.
     \begin{center}
-      \psset{unit=.6cm}
-      \begin{pspicture}(-2.5,-0.5)(5,5.5)
-        \psaxes[linecolor=red,linewidth=1pt,labels=none]%
-        {->}(0,0)(-2.5,-1.5)(5,5)
-        \parametricplot[linecolor=SkyBlue,linewidth=2pt]{0}{360}%
-        {t cos 2 mul 1 add t sin 3 mul 2 add}
-      \end{pspicture}
+      \begin{tikzpicture}[x=.6cm,y=.6cm]
+        \draw[SkyBlue,line width=2pt] (1,2) ellipse (2 and 3);
+        \draw[red,line width=1pt,->] (-2.5,0) -- (5,0);
+        \draw[red,line width=1pt,->] (0,-1.5) -- (0,5);
+        \foreach \x in {-2,-1,1,2,3,4}
+          \draw[red] (\x,-.1) -- (\x,.1);
+        \foreach \y in {-1,1,2,3,4}
+          \draw[red] (-.1,\y) -- (.1,\y);
+      \end{tikzpicture}
     \end{center}
 
     \correct $x=3\cos t + 1$, $y=2\sin t + 2$
-    \feedback The curve is an ellipse centre (1,2) with axes length 6
-    in the $x$ direction and 4 in the $y$ direction.
+    \feedback The curve is an ellipse with centre $(1,2)$ and axes of length $6$
+    in the $x$-direction and $4$ in the $y$-direction.
 
     \incorrect $x=3\cos t - 1$, $y=2\sin t - 2$
     \feedback This is an ellipse with centre $(-1,-2)$ and with axes
     of length $6$ in the $x$-direction and $4$ in the $y$-direction.
     \begin{center}
-      \psset{unit=.6cm}
-      \begin{pspicture}(-5,-4)(1,2)
-        \psaxes[linecolor=red,linewidth=1pt,labels=none]%
-        {<-}(0,0)(-4.5,-5.5)(1,2)
-        \parametricplot[linecolor=SkyBlue,linewidth=2pt]{0}{360}%
-        {t cos 3 mul 1 sub t sin 2 mul 2 sub}
-      \end{pspicture}
+      \begin{tikzpicture}[x=.6cm,y=.6cm]
+        \draw[SkyBlue,line width=2pt] (-1,-2) ellipse (3 and 2);
+        \draw[red,line width=1pt,<-] (-4.5,0) -- (1,0);
+        \draw[red,line width=1pt,<-] (0,-5.5) -- (0,2);
+        \foreach \x in {-4,-3,-2,-1,1}
+          \draw[red] (\x,-.1) -- (\x,.1);
+        \foreach \y in {-5,-4,-3,-2,-1,1}
+          \draw[red] (-.1,\y) -- (.1,\y);
+      \end{tikzpicture}
     \end{center}
 
     \incorrect $x=2\cos t - 1$, $y=3\sin t - 2$
     \feedback This is an ellipse with centre $(-1,-2)$ and with axes
     of length $4$ in the $x$-direction and $6$ in the $y$-direction.
     \begin{center}
-      \psset{unit=.6cm}
-      \begin{pspicture}(-4,-5)(1,2)
-        \psaxes[linecolor=red,linewidth=1pt,labels=none]%
-        {<-}(0,0)(-4.5,-5.5)(1,2)
-        \parametricplot[linecolor=SkyBlue,linewidth=2pt]{0}{360}%
-        { t cos 2 mul 1 sub t sin 3 mul 2 sub}
-      \end{pspicture}
+      \begin{tikzpicture}[x=.6cm,y=.6cm]
+        \draw[SkyBlue,line width=2pt] (-1,-2) ellipse (2 and 3);
+        \draw[red,line width=1pt,<-] (-4.5,0) -- (1,0);
+        \draw[red,line width=1pt,<-] (0,-5.5) -- (0,2);
+        \foreach \x in {-4,-3,-2,-1,1}
+          \draw[red] (\x,-.1) -- (\x,.1);
+        \foreach \y in {-5,-4,-3,-2,-1,1}
+          \draw[red] (-.1,\y) -- (.1,\y);
+      \end{tikzpicture}
     \end{center}
   \end{choice}
 \end{question}
@@ -621,4 +697,4 @@ If no \textit{URL} is given as an optional argument to
 \end{document}
 \endinput
 
-%% End of file `webquiz-manual.tex'.
+%% End of file `webquiz-online-manual.tex'.

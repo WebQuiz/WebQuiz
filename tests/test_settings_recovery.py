@@ -125,7 +125,7 @@ class SettingsRecoveryTests(unittest.TestCase):
         source.write_text('webquiz-url = \n')
         result=self.run_cli('--diagnostics',missing_tools=True)
         self.assertEqual(result.returncode,0,result.stdout+result.stderr)
-        self.assertIn('https://cdn.jsdelivr.net/gh/webquiz/release@'+cli.metadata.version,result.stdout)
+        self.assertIn('https://cdn.jsdelivr.net/gh/WebQuiz/WebQuiz@'+cli.metadata.version,result.stdout)
         result=self.run_cli('--diagnostics','--webquiz-url','/preview',missing_tools=True)
         self.assertEqual(result.returncode,0,result.stdout+result.stderr)
         self.assertRegex(result.stdout,r'webquiz-url\s+= /preview')

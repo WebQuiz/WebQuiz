@@ -1,4 +1,20 @@
+# --------------------------------------------------------------------------
+#   webquiz-arabic.lang | Arabic translations for the WebQuiz interface
+# --------------------------------------------------------------------------
+#
+#   Copyright (C) Andrew Mathas, University of Sydney
+#
+#   Distributed under the terms of the GNU General Public License (GPL)
+#                 http://www.gnu.org/licenses/
+#
+#   This file is part of the WebQuiz system.
+#
+#   <Andrew.Mathas@sydney.edu.au>
+# --------------------------------------------------------------------------
+
+# WebQuizBodyStart
 html_lang           = ar
+copyright label     = حقوق النشر
 answer              = الإجابة
 check answer        = تحقّق من الإجابة
 choice              = الخيار {}:
@@ -33,3 +49,20 @@ results not saved   = اكتمل الاختبار، لكن لم تُحفَظ ا�
 marking failed      = لم يؤكّد خادم التصحيح حفظ النتائج
 quiz load failed    = تعذّر تحميل الاختبار. يُرجى إعادة تحميل الصفحة أو الاتصال بمؤلف الاختبار.
 runtime load failed = تعذّر تحميل برنامج WebQuiz. تحقّق من اتصالك، أو اتصل بمؤلف الاختبار للتحقّق من عنوان ملفات WebQuiz وإصدارها.
+math load failed    = تعذّر تصحيح الإجابات العددية. أعد تحميل الصفحة أو تواصل مع مؤلف الاختبار.
+request timed out   = انتهت مهلة الطلب. يرجى المحاولة مرة أخرى.
+assessment notice            = يخزن هذا الاختبار إجاباتك ومعرّفك وحالة محاولتك في هذا المتصفح. على جهاز مشترك، قد يتمكن شخص آخر من متابعة محاولتك.
+assessment submission notice = عند الإرسال، يُرسل معرّفك ونتائجك أو إجاباتك إلى خدمة التصحيح الخاصة بمنظم الاختبار. اسأل المنظم عن كيفية استخدامها ومدة الاحتفاظ بها.
+leave quiz                   = مغادرة الاختبار
+responses ready              = اكتمل الاختبار. إجاباتك جاهزة للإرسال.
+responses saved              = حفظت خدمة التصحيح إجاباتك.
+crypto unavailable  = يتطلب هذا الاختبار HTTPS ومتصفحًا يدعم Web Crypto. افتح عنوان HTTPS أو اتصل بمؤلف الاختبار.
+loading              = جارٍ تحميل الاختبار…
+skip question        = انتقل إلى السؤال
+progress             = السؤال {current} من {total}؛ تمت الإجابة عن {answered}
+answered             = تمت الإجابة
+retry                = أعد المحاولة
+download answers     = تنزيل إجاباتي
+submission failed    = تعذّر حفظ إجاباتك. أعد المحاولة أو نزّل نسخة.
+
+# WebQuizBodyEnd

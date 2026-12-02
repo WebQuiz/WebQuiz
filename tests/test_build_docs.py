@@ -16,7 +16,7 @@ class DocumentationTests(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory(prefix='webquiz-docs-test-')
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
-        self.write('latex/webquiz.ini', 'version = 1.2.3-r1\nrepository = github.com/webquiz/release\n'
+        self.write('latex/webquiz.ini', 'version = 1.2.3-r1\nrepository = github.com/WebQuiz/WebQuiz\n'
                    'copyright = 2004-2025 Example Author\n')
         self.write('pyproject.toml', '[project]\nrequires-python = ">=3.12"\n')
         self.write('README.md', docs.BADGES_BEGIN + '\n' + docs.BADGES_END + '\n\nCustom maintainer prose.\n')

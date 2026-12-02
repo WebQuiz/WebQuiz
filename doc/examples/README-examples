@@ -1,2 +1,26 @@
-The TeX and png files in this directory are used to generate images in the
-WebQuiz manual. Each TeX file can be compiled using (pdf)latex and webquiz.
+----------------------------------------------------------------------------
+  WebQuiz | Manual examples and screenshots
+----------------------------------------------------------------------------
+  Copyright (C) Andrew Mathas, University of Sydney
+
+  Distributed under the terms of the GNU General Public License (GPL),
+  version 3 or later. https://www.gnu.org/licenses/
+
+  This file is part of the WebQuiz system.
+  <Andrew.Mathas@sydney.edu.au>
+----------------------------------------------------------------------------
+
+WebQuiz manual examples
+=======================
+
+The TeX sources and PNG screenshots in this directory are used in the package
+manual. Run webquiz NAME.tex to generate an interactive quiz. Upload NAME.html
+and the complete NAME resource directory together to your web server.
+
+Most examples also produce a printable PDF with pdflatex NAME.tex. Examples
+using PSTricks require a suitable latex/DVI/PostScript workflow instead. The
+pst2pdf class option applies only to the WebQuiz HTML conversion; see the manual
+for its additional tools.
+
+Screenshot regeneration and reference-image checking are maintainer operations
+available in the source checkout; see its README for ./check_release --images.

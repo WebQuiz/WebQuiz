@@ -3,11 +3,14 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
+const crypto = require('node:crypto').webcrypto;
+const flush = () => new Promise(setImmediate);
 const input = JSON.parse(fs.readFileSync(0, 'utf8'));
 const runtime = fs.readFileSync(process.argv[2], 'utf8');
-const fixture = input.script.trim().replace(/^WQ\.manna\("([A-Za-z0-9_=-]+)"\);?$/, '$1');
-const specs = JSON.parse(Buffer.from(fixture
-    .split('').reverse().join(''), 'base64url').toString('utf8'));
+// Expected data is only used to construct the simulated page. The runtime
+// still fetches and authenticates the actual encrypted Python fixture.
+const specs = input.fixtureSpecifications;
+assert.ok(specs && Array.isArray(specs.questions));
 const localData = new Map(), sessionData = new Map();
 const storage = data => ({
     getItem: key => data.has(key) ? data.get(key) : null,
@@ -23,19 +26,26 @@ class QuizDate extends Date {
     static now() { return now; }
 }
 let postBehavior = input.postFailure || 'success';
-async function load() {
+async function load(overrides = {}) {
     const nodes = new Map();
+    const focusCalls = [];
     function element(id) {
         if (!nodes.has(id)) {
             const classes = new Set();
             const node = {id, style: {}, children: [], firstElementChild: null,
                 classList: {add: c => classes.add(c), remove: c => classes.delete(c),
                             contains: c => classes.has(c)},
-                appendChild(child) { this.children.push(child); if (child.id) nodes.set(child.id, child); },
-                querySelectorAll() { return this.controls || []; },
+                appendChild(child) { this.children.push(child); if (child.id) nodes.set(child.id, child); if(child.className==='warning')warnings.push(child); },
+                querySelector(selector) { return this.children.find(child => child.tagName?.toLowerCase() === selector) || null; },
+                querySelectorAll(selector) {
+                    if (this.feedbackSymbols && selector === 'span[data-webquiz-part]') return this.feedbackSymbols;
+                    if (this.feedbackList && selector === 'ol[data-webquiz-parts]') return [this.feedbackList];
+                    return this.controls || [];
+                },
                 attributes: {},
                 setAttribute(key, value) { this.attributes[key] = String(value); },
                 getAttribute(key) { return this.attributes[key]; },
+                focus(options) { focusCalls.push({id: this.id, options}); },
                 contains() { return false; }};
             let html = '';
             Object.defineProperty(node, 'innerHTML', {
@@ -46,6 +56,19 @@ async function load() {
                     const match = /<div id="([^"]+)"/.exec(value);
                     node.firstElementChild = match ? {id: match[1], style: {}} : null;
                     if (match) nodes.set(match[1], node.firstElementChild);
+                    if (input.mode === 'custom_feedback' && String(id).startsWith('feedback')) {
+                        node.feedbackSymbols = Array.from(value.matchAll(/<span data-webquiz-part="(\d+)">([\s\S]*?)<\/span>/g), match => ({
+                            sourcePart: Number(match[1]), innerHTML: match[2],
+                            getAttribute: () => match[1],
+                        }));
+                        node.feedbackList = {
+                            children: node.feedbackSymbols.map(symbol => ({sourcePart: symbol.sourcePart, symbol})),
+                            appendChild(child) {
+                                this.children.splice(this.children.indexOf(child), 1);
+                                this.children.push(child);
+                            },
+                        };
+                    }
                 },
             });
             nodes.set(id, node);
@@ -53,9 +76,11 @@ async function load() {
         return nodes.get(id);
     }
     for (const id of ['side-menu', 'side-label-open', 'side-label-closed', 'quiz-index-menu',
-                      'quizzes-menu-icon', 'question-label', 'question-number', 'starting-page',
+                      'quizzes-menu-icon', 'question-label', 'question-number', 'question-navigation', 'starting-page',
                       'submit-button', 'quiz-timer', 'quiz-timer-submit', 'quiz-header', 'arrows']) element(id);
+    if (specs.questions.length > 1 && specs.discussions.length === 1) element('button1').classList.add('button-selected');
     if (input.omitTimer) nodes.delete('quiz-timer');
+    if (input.legacyNavigation) nodes.delete('question-navigation');
     element('submit-button').controls = [{type: 'button', disabled: false}];
     specs.questions.slice(1).forEach((q, i) => {
         for (const prefix of ['question', 'button', 'feedback']) element(prefix + (i + 1));
@@ -63,6 +88,35 @@ async function load() {
     specs.discussions.slice(1).forEach((d, i) => {
         element('question-' + (i + 1)); element('button-' + (i + 1));
     });
+    let questionContainer;
+    const scrolls = [];
+    if (specs.onePage) {
+        questionContainer = {
+            children: [],
+            insertBefore(node, reference) {
+                const old = this.children.indexOf(node);
+                if (old >= 0) this.children.splice(old, 1);
+                const at = this.children.indexOf(reference);
+                assert.ok(at >= 0);
+                this.children.splice(at, 0, node); node.parentNode = this;
+            },
+            removeChild(node) {
+                const at = this.children.indexOf(node); assert.ok(at >= 0);
+                this.children.splice(at, 1); node.parentNode = null;
+            },
+        };
+        const prefix = element('prefix'), footer = element('footer');
+        questionContainer.children = [prefix,
+            ...specs.discussions.slice(1).map((d,i) => element('question-' + (i+1))),
+            ...specs.questions.slice(1).map((q,i) => {
+                const node = element('question' + (i+1));
+                node.heading = {textContent: 'Question ' + (i+1) + '. '};
+                node.querySelector = () => node.heading;
+                node.scrollIntoView = () => scrolls.push(i+1);
+                return node;
+            }), footer];
+        questionContainer.children.forEach(node => { node.parentNode = questionContainer; });
+    }
     const forms = [{elements: [{value: ''}]}];
     specs.questions.slice(1).forEach((q, i) => {
         forms['Q' + (i + 1) + 'Form'] = {elements: q.type === 'input'
@@ -70,26 +124,68 @@ async function load() {
             handlers: {},
             addEventListener(event, fn) { this.handlers[event] = fn; },
             change() { if (this.handlers.change) this.handlers.change(); },
+            input() { if (this.handlers.input) this.handlers.input(); },
         };
     });
-    const scripts = [], alerts = [], logs = [], timers = [], typeset = [], warnings = [], requests = [];
+    specs.questions.slice(1).forEach((q, i) => {
+        if (q.type === 'input') return;
+        const form = forms['Q' + (i + 1) + 'Form'];
+        const controls = form.elements.slice();
+        controls.forEach((control, part) => {
+            const content = {innerHTML: 'Choice ' + part};
+            const labelHtml = input.partSymbols ? input.partSymbols[i][part] : String(part + 1);
+            const label = input.choiceLabels ? {innerHTML: labelHtml, htmlFor: 'Q' + (i + 1) + 'option' + part} : null;
+            const symbol = {innerHTML: labelHtml, nextElementSibling: content,
+                            querySelector: () => label};
+            control.choiceLabel = label;
+            control.id = 'Q' + (i + 1) + 'option' + part;
+            const cell = {control, nextElementSibling: symbol};
+            control.closest = () => cell;
+            control.sourcePart = part;
+        });
+        const table = {replaceChildren(body) {
+            form.elements = body.children.flatMap(row => row.children)
+                .filter(cell => cell.control).map(cell => cell.control);
+        }};
+        form.querySelector = () => table;
+    });
+    if (input.authorDisabled) forms.Q1Form.elements[0].disabled = true;
+    const historyChanges = [];
+    const scripts = [], alerts = [], logs = [], timers = [], requestTimers = [], typeset = [], warnings = [], requests = [];
+    const mathLibrary = {evaluate: expression => vm.runInNewContext(expression),
+        complex: expression => {const m=/^([+-]?\d+)([+-]\d+)i$/.exec(expression); if(!m)throw new SyntaxError('Invalid complex input');return {re:Number(m[1]),im:Number(m[2])};}};
     const events = {};
+    let releaseDecryption;
+    const browserCrypto = input.cryptoFailure === 'missing' ? undefined :
+        input.cryptoFailure === 'subtle-missing' ? {getRandomValues: values => crypto.getRandomValues(values)} :
+        input.mode === 'crypto_pending' ? {
+            getRandomValues: values => crypto.getRandomValues(values),
+            subtle: {importKey: (...args) => crypto.subtle.importKey(...args),
+                decrypt: (...args) => new Promise((resolve, reject) => {
+                    releaseDecryption = () => crypto.subtle.decrypt(...args).then(resolve, reject);
+                })},
+        } : crypto;
     const page = vm.createContext({
-        Date: QuizDate, TextEncoder, TextDecoder, Uint8Array, atob, btoa,
+        Date: QuizDate, TextEncoder, TextDecoder, Uint8Array, atob, btoa, AbortController,
+        crypto: browserCrypto, isSecureContext: input.cryptoFailure !== 'insecure',
+        Math: input.randomZero ? Object.assign(Object.create(Math), {random: () => 0}) : Math,
+        math: input.mathFailure && input.mathFailure !== 'lost' ?
+            (input.mathFailure === 'broken' ? {evaluate() {throw new Error('Broken library');},complex() {throw new Error('Broken library');}} : undefined) : mathLibrary,
         MathJax: {Hub: {Queue: action => typeset.push(action)}},
-        document: {forms, documentElement: {dataset: {}}, body: {appendChild: node => {
+        document: {forms, readyState: input.mathFailure === 'pending-error' ? 'interactive' : 'complete', documentElement: {dataset: {}, dir: input.rtl ? 'rtl' : 'ltr'}, body: {appendChild: node => {
                        if (node.className === 'warning') warnings.push(node);
                        if (node.id) nodes.set(node.id, node);
                    }}, getElementById: id => nodes.get(id) || null,
-                   querySelector: selector => selector === '.quiz-header' ? nodes.get('quiz-header') : null, createElement: () => element(Symbol()),
-                   createDocumentFragment: () => element(Symbol()),
+                   querySelector: selector => selector === '.quiz-header' ? nodes.get('quiz-header') : null, createElement: tag => Object.assign(element(Symbol()), {tagName: tag.toUpperCase()}),
+                   createDocumentFragment: () => element(Symbol()), createComment: () => ({}),
                    addEventListener: (event, fn) => { events[event] = fn; },
                    head: {appendChild: script => scripts.push(script)}},
-        history: {pushState() {}, replaceState() {}},
+        history: {pushState(q) {historyChanges.push(['push',q]);}, replaceState(q) {historyChanges.push(['replace',q]);}},
         console: {log: (...args) => logs.push(args), error: (...args) => logs.push(args),
                   warn: (...args) => logs.push(args)},
         alert: message => alerts.push(message), confirm: () => input.confirm !== false,
-        setTimeout: fn => timers.push(fn), clearTimeout: id => { timers[id - 1] = null; },
+        setTimeout: (fn, delay) => {const list=delay===1000?timers:requestTimers;return {list,index:list.push(fn)-1};},
+        clearTimeout: id => { if(id)id.list[id.index]=null; },
         addEventListener: (event, fn) => { events[event] = fn; },
         removeEventListener: event => { delete events[event]; },
         location: input.pagePath ? {pathname: input.pagePath} : undefined,
@@ -98,8 +194,10 @@ async function load() {
             if (data && data.method === 'POST') {
                 posted = data; posts.push(data);
                 if (postBehavior === 'network') throw new Error('Network unavailable');
+                if (postBehavior === 'timeout') return new Promise(() => {});
                 return {ok: postBehavior !== 'http', status: 500,
                     json: async () => {
+                        if (postBehavior === 'body-timeout') return new Promise(() => {});
                         if (postBehavior === 'json') throw new SyntaxError('Invalid JSON');
                         return postBehavior === 'application'
                             ? {status: 'error', message: 'Unable to write results'} : {status: 'success'};
@@ -107,8 +205,9 @@ async function load() {
             }
             requests.push({url, data});
             if (input.failure === 'network') throw new Error('Network unavailable');
+            if (input.failure === 'timeout') return new Promise(() => {});
             return {ok: input.failure !== 'http', status: input.failure === 'http' ? 404 : 200,
-                    text: async () => input.failure === 'invalid' ? 'invalid data!' : input.script};
+                    text: async () => input.failure === 'body-timeout' ? new Promise(() => {}) : input.failure === 'invalid' ? 'invalid data!' : overrides.payload || input.payload || input.script};
         },
     });
     if (input.storageFailure) {
@@ -117,27 +216,77 @@ async function load() {
             else page[key].setItem = () => { throw new Error('Quota exceeded'); };
         }
     }
+    let mathScriptListeners;
+    if (input.mathFailure === 'pending-error') {
+        const script=element('webquiz-mathjs');script.dataset={};mathScriptListeners={};
+        script.addEventListener=(event,handler)=>{mathScriptListeners[event]=handler;};
+        script.removeEventListener=event=>{delete mathScriptListeners[event];};
+    }
     page.window = page;
+    for (let q = -(specs.discussions.length - 1); q < specs.questions.length; q++) {
+        if (q === 0) continue;
+        const button = element('button' + q);
+        button.setAttribute('role', 'button');
+        button.click = () => page.gotoQuestion(q);
+    }
     vm.runInContext(runtime, page);
-    const loading = page.webQuizInit(specs.questions.length - 1, specs.discussions.length - 1, 'unicode');
+    const key = Object.hasOwn(overrides, 'key') ? overrides.key :
+        Object.hasOwn(input, 'keyOverride') ? input.keyOverride : input.encryptionKey;
+    const loading = page.webQuizInit(specs.questions.length - 1, specs.discussions.length - 1, 'unicode', input.loadMessages, input.specificationsUrl, key);
     assert.equal(page.status, 'webquiz_loading');
-    assert.equal(await loading, !input.failure);
+    if (input.mode === 'crypto_pending') {
+        for (let attempt = 0; attempt < 50 && !releaseDecryption; attempt++) await flush();
+        assert.equal(typeof releaseDecryption, 'function');
+        assert.equal(page.status, 'webquiz_loading');
+        assert.equal(forms.Q1Form.elements[0].disabled, true);
+        assert.equal(element('feedback1').innerHTML, '');
+        page.checkAnswer(1);
+        assert.equal(localData.size, 0);
+        releaseDecryption();
+    }
+    if (input.mode === 'start_gate') {
+        // Even a click between page bootstrap and the data fetch must be inert.
+        page.gotoQuestion(1);page.gotoSourceQuestion(-1);page.nextQuestion(1);page.nextQuestion(-1);
+        events.popstate({state: 2});
+        assert.equal(page.startQuiz('name'),false);
+        assert.equal(historyChanges.length,0);
+        assert.equal(element('question1').style.display,'none');
+        assert.equal(forms.Q1Form.elements[0].disabled,true);
+        assert.equal(element('button1').getAttribute('aria-disabled'),'true');
+        let clicks=0;const button=element('button1'),original=button.click;
+        button.click=()=>{clicks++;original();};
+        for(const key of ['Enter',' ']) events.keydown({target:button,key,preventDefault(){}});
+        assert.equal(clicks,0);
+    }
+    if (['timeout','body-timeout'].includes(input.failure)) {await flush();requestTimers.find(Boolean)();}
+    if (input.mathFailure==='pending-error') {
+        const deadline = Date.now() + 2000;
+        while (typeof mathScriptListeners.error !== 'function' && Date.now() < deadline) {
+            await new Promise(resolve => setTimeout(resolve, 1));
+        }
+        assert.equal(typeof mathScriptListeners.error, 'function');
+        mathScriptListeners.error(new Error('script failed'));
+    }
+    const needsMath = specs.questions.slice(1).some(q=>q.type==='input'&&['number','complex','significant'].includes(q.comparison));
+    const failed = !!input.failure || (specs.markingMode === 'store' && !!input.cryptoFailure) ||
+        (needsMath && !!input.mathFailure && input.mathFailure !== 'lost');
+    assert.equal(await loading, !failed);
     assert.equal(scripts.length, 0); // never execute the specification as a script
-    assert.equal(requests[0].url, 'unicode/wq-unicode.js');
+    assert.equal(requests[0].url, input.specificationsUrl || 'unicode/wq-unicode.js');
     assert.equal(requests[0].data.cache, 'no-cache');
-    assert.equal(page.status, input.failure ? 'webquiz_failed' : 'webquiz_initialised');
+    assert.equal(page.status, failed ? 'webquiz_failed' : 'webquiz_initialised');
     page.status = ''; // MathJax can clear the status after the quiz has loaded.
     assert.equal(page.document.documentElement.dataset.webquizStatus,
-                 input.failure ? 'webquiz_failed' : 'webquiz_initialised');
+                 failed ? 'webquiz_failed' : 'webquiz_initialised');
     assert.equal(vm.runInContext('typeof WQ.manna', page), 'undefined');
     assert.equal(vm.runInContext('WQ.questions', page), undefined);
     assert.equal(vm.runInContext('WQ.correct', page), undefined);
     assert.equal(vm.runInContext('WQ.feedback', page), undefined);
-    for (const name of ['read', 'write', 'decodeQuizData', 'encodeQuizData', 'initialiseQuizData', 'compare']) {
+    for (const name of ['read', 'write', 'decodeSessionData', 'encodeSessionData', 'readQuizSpecifications', 'initialiseQuizData', 'compare']) {
         assert.equal(vm.runInContext('typeof ' + name, page), 'undefined');
     }
     assert.deepEqual(JSON.parse(vm.runInContext('JSON.stringify(WQ)', page)), {});
-    return {page, forms, element, alerts, logs, timers, nodes, typeset, warnings, events};
+    return {page, forms, element, alerts, logs, timers, requestTimers, requests, mathLibrary, nodes, typeset, warnings, events, questionContainer, scrolls, historyChanges, focusCalls};
 }
 const saved = () => decode((specs.store === 'sessionStorage' ? sessionData : localData).get(input.pagePath ? input.pagePath + ':unicode' : 'unicode'));
 function marker(browser, q, name) {
@@ -146,6 +295,439 @@ function marker(browser, q, name) {
 }
 (async () => {
     let browser = await load();
+    if (input.mode === 'crypto_feedback') {
+        const feedback = specs.questions[1].feedback.q1true;
+        assert.equal(browser.element('feedback1').innerHTML, '');
+        browser.forms.Q1Form.elements[0].value = input.answer;
+        browser.page.checkAnswer(1);
+        assert.equal(browser.element('feedback1').innerHTML, feedback);
+        assert.equal(saved().questions, undefined);
+        assert.equal(JSON.stringify(saved()).includes(input.encryptionKey), false);
+        assert.equal(JSON.stringify(saved()).includes('réponse privée'), false);
+        process.stdout.write('{}');
+        return;
+    }
+    if (input.mode === 'crypto_grade') {
+        assert.equal(specs.markingMode, 'grade');
+        assert.equal(browser.forms.Q1Form.elements[0].disabled, true);
+        browser.forms[0].elements[0].value = 'Student';
+        browser.page.startQuiz('name');
+        assert.equal(browser.forms.Q1Form.elements[0].disabled, false);
+        assert.equal(saved().started, true);
+        assert.equal(browser.warnings.length, 0);
+        process.stdout.write('{}');
+        return;
+    }
+    if (input.mode === 'crypto_pending') {
+        assert.equal(browser.page.status, '');
+        browser.forms.Q1Form.elements[0].value = input.answer;
+        browser.page.checkAnswer(1);
+        assert.equal(saved().correct[1], true);
+        process.stdout.write('{}');
+        return;
+    }
+    if (input.mode === 'crypto_rekey') {
+        browser.forms.Q1Form.elements[0].value = input.answer;
+        browser.page.checkAnswer(1);
+        const original = saved();
+        assert.equal(original.correct[1], true);
+        browser = await load({payload: input.secondScript, key: input.secondKey});
+        if (input.changedContent) {
+            assert.notEqual(saved().signature, original.signature);
+            assert.equal(saved().correct[1], false);
+            assert.equal(browser.forms.Q1Form.elements[0].value, '');
+        } else {
+            assert.equal(saved().signature, original.signature);
+            assert.equal(saved().correct[1], true);
+            assert.equal(browser.forms.Q1Form.elements[0].value, input.answer);
+        }
+        process.stdout.write('{}');
+        return;
+    }
+    if (input.mode === 'navigation_focus') {
+        assert.equal(browser.focusCalls.length, 0, 'Loading must not steal focus');
+        browser.page.gotoQuestion(2);
+        assert.equal(browser.focusCalls.length, 1);
+        assert.equal(browser.focusCalls[0].id, 'question2');
+        assert.equal(browser.focusCalls[0].options.preventScroll, true);
+        assert.equal(browser.element('question2').getAttribute('tabindex'), '-1');
+        browser.page.gotoSourceQuestion(-1);
+        assert.equal(browser.focusCalls[1].id, 'question-1');
+        browser.page.gotoSourceQuestion(0);
+        assert.equal(browser.focusCalls.length, 2, 'Invalid navigation must not move focus');
+        browser = await load();
+        assert.equal(browser.focusCalls.length, 0, 'Restoring an attempt must not steal focus');
+        process.stdout.write('{}');
+        return;
+    }
+    if (input.mode === 'dropdown_actions') {
+        const icon = browser.element('quizzes-menu-icon'), menu = browser.element('quiz-index-menu');
+        icon.contains = target => target === icon || target.parent === icon;
+        menu.contains = target => target === menu || target.parent === menu;
+        const click = (target, handler) => {
+            let stopped = false;
+            const event = {target, stopPropagation() { stopped = true; }};
+            if (browser.events.click) browser.events.click(event);
+            if (!stopped) handler();
+            assert.equal(stopped, false, 'Closing a menu must preserve the target click');
+        };
+        const open = () => {
+            browser.page.toggleQuizIndexMenu();
+            assert.equal(menu.style.display, 'block');
+            assert.equal(icon.getAttribute('aria-expanded'), 'true');
+        };
+        open();
+        browser.forms.Q1Form.elements[0].value = 'answer';
+        click(browser.element('check'), () => browser.page.checkAnswer(1));
+        assert.equal(saved().correct[1], true);
+        assert.equal(menu.style.display, 'none');
+        open();
+        click(browser.element('next'), () => browser.page.nextQuestion(1));
+        assert.equal(saved().currentQ, 2);
+        assert.equal(menu.style.display, 'none');
+        open();
+        click({parent: icon}, () => browser.page.toggleQuizIndexMenu());
+        assert.equal(menu.style.display, 'none', 'The icon must toggle only once');
+        assert.equal(icon.getAttribute('aria-expanded'), 'false');
+        assert.equal(browser.events.click, undefined);
+        open();
+        click({parent: menu}, () => {
+            assert.equal(menu.style.display, 'block', 'An inside click reaches the menu handler');
+            browser.page.toggleQuizIndexMenu();
+        });
+        assert.equal(menu.style.display, 'none');
+        process.stdout.write('{}');
+        return;
+    }
+    if (input.mode === 'custom_feedback') {
+        const check = () => {
+            const controls = browser.forms.Q1Form.elements;
+            controls.forEach(control => { control.checked = specs.questions[1].answer.includes(control.sourcePart); });
+            browser.page.checkAnswer(1);
+            assert.equal(saved().correct[1], true);
+            assert.equal(saved().currentFeedbackTag, 'q1feedback0');
+            const displayed = browser.element('feedback1').feedbackList.children;
+            assert.deepEqual(displayed.map(item => item.sourcePart), controls.map(control => control.sourcePart));
+            assert.deepEqual(displayed.map(item => item.symbol.innerHTML), input.partSymbols[0]);
+            assert.deepEqual(controls.map(control => control.choiceLabel.innerHTML), input.partSymbols[0]);
+            if (specs.shuffleParts) assert.deepEqual(controls.map(control => control.sourcePart), [1, 2, 0]);
+        };
+        check();
+        browser = await load();
+        check();
+        process.stdout.write('{}');
+        return;
+    }
+    if (input.mode === 'start_gate') {
+        const assertWaiting = () => {
+            const navigation=browser.nodes.get('question-navigation');
+            if(navigation) assert.equal(navigation.style.display,'none');
+            for(const id of ['question-label','question-number','arrows']) assert.equal(browser.element(id).style.display,'none');
+            for(let q=-(specs.discussions.length-1);q<specs.questions.length;q++) {
+                if(q===0)continue;
+                assert.equal(browser.element('question'+q).style.display,'none');
+                assert.equal(browser.element('question'+q).inert,true);
+                assert.equal(browser.element('button'+q).getAttribute('aria-disabled'),'true');
+                assert.equal(browser.element('button'+q).getAttribute('tabindex'),'-1');
+            }
+            assert.equal(browser.forms.Q1Form.elements[0].disabled,true);
+            assert.equal(browser.timers.filter(Boolean).length,0);
+        };
+        assertWaiting();
+        for(const q of [1,2,3,-1]) {browser.page.gotoQuestion(q);browser.page.gotoSourceQuestion(q);}
+        browser.page.nextQuestion(1);browser.page.nextQuestion(-1);
+        browser.events.popstate({state:2});browser.events.popstate({state:null});
+        browser.page.checkAnswer(1);assert.equal(await browser.page.submitQuiz(),false);
+        assert.equal(browser.page.startQuiz('name'),false);
+        assert.equal(browser.element('quiz-notice').textContent,'name');
+        assert.equal(browser.historyChanges.length,0);
+        assertWaiting();
+        // Saving a harmless menu preference before Start must not unlock on reload.
+        browser.page.toggleSideMenu();assert.equal(saved().started,false);assert.equal(saved().currentQ,0);
+        // Older runtimes could persist navigation before the attempt had started.
+        const waiting=saved();waiting.currentQ=2;
+        (specs.store==='sessionStorage'?sessionData:localData).set('unicode',
+            Buffer.from(JSON.stringify(waiting)).toString('base64url').split('').reverse().join(''));
+        browser=await load();assertWaiting();
+        browser.forms[0].elements[0].value='Student';
+        assert.equal(browser.page.startQuiz('name'),false);
+        assert.equal(saved().started,true);
+        const deadline=saved().finishingTime;
+        assert.equal(browser.timers.filter(Boolean).length,specs.timeLimit>0?1:0);
+        for(let q=-(specs.discussions.length-1);q<specs.questions.length;q++) {
+            if(q===0)continue;
+            assert.equal(browser.element('question'+q).inert,false);
+            assert.equal(browser.element('button'+q).getAttribute('aria-disabled'),'false');
+            assert.equal(browser.element('button'+q).getAttribute('tabindex'),'0');
+        }
+        assert.equal(browser.forms.Q1Form.elements[0].disabled,!!input.authorDisabled);
+        const initial=specs.discussions.length>1?-1:1;
+        if(specs.onePage) {
+            for(let q=-(specs.discussions.length-1);q<specs.questions.length;q++)if(q!==0)
+                assert.equal(browser.element('question'+q).style.display,'inline');
+        } else {
+            assert.equal(browser.element('question'+initial).style.display,'block');
+            assert.equal(browser.element('question-label').style.display,initial<0?'none':'contents');
+        }
+        const navigation=browser.nodes.get('question-navigation');
+        if(navigation)assert.equal(navigation.style.display,specs.onePage?'none':'contents');
+        browser.page.gotoSourceQuestion(2);assert.equal(saved().currentQ,2);
+        browser=await load();assert.equal(saved().started,true);assert.equal(saved().finishingTime,deadline);
+        if(!specs.onePage)assert.equal(browser.element('question2').style.display,'block');
+        await browser.page.submitQuiz();assert.equal(saved().completed,true);
+        browser=await load();assert.equal(saved().completed,true);
+        assert.equal(browser.forms.Q1Form.elements[0].disabled,true);
+        // Completed attempts remain navigable, but their answers stay read-only.
+        browser.page.gotoSourceQuestion(3);assert.equal(saved().currentQ,3);
+        assert.equal(browser.forms.Q1Form.elements[0].disabled,true);
+        process.stdout.write('{}');return;
+    }
+    if (input.mode === 'external_submission' || input.mode === 'external_deadline') {
+        assert.equal(specs.markingMode, 'grade');
+        assert.equal(specs.externalMarking, true);
+        assert.ok(specs.quizVersion.match(/^[0-9a-f]{64}$/));
+        for (const q of specs.questions.slice(1)) {
+            for (const field of ['answer', 'feedback', 'comparison']) assert.equal(field in q, false);
+        }
+        assert.equal(posts.length, 0);
+        browser.forms[0].elements[0].value = 'Élève, "A"';
+        browser.page.startQuiz('name');
+        const attempt = saved().attemptID;
+        const fill = (q, answer) => {
+            const form = browser.forms['Q' + q + 'Form'];
+            if (specs.questions[q].type === 'input') form.elements[0].value = answer;
+            else for (const control of form.elements) control.checked = answer.includes(control.sourcePart);
+            form.input();
+        };
+        fill(1, '0.1+0.2'); fill(2, [2]); fill(3, [0,2]);
+        if (input.mode === 'external_deadline') {
+            now += specs.timeLimit * 60000 + 1;
+            browser.forms.Q1Form.elements[0].value = 'late response';
+            browser.forms.Q1Form.input();
+        }
+        browser.page.checkAnswer(1);
+        assert.deepEqual(saved().correct.slice(1), [false,false,false]);
+        assert.deepEqual(saved().attempts.slice(1), [0,0,0]);
+        assert.deepEqual(saved().student.slice(1), ['0.1+0.2',2,[2,0]]);
+        for (let q = 1; q <= 3; q++) {
+            const button = browser.element('button' + saved().buttonOrder[q]);
+            for (const name of ['cross','tick','star']) assert.equal(button.classList.contains(name),false);
+            assert.equal(button.classList.contains('answered'),true);
+            assert.equal(browser.element('feedback' + q).innerHTML,'');
+        }
+        await browser.page.submitQuiz();
+        assert.equal(saved().completed,true);
+        const payload = JSON.parse(Buffer.from(posts.at(-1).body, 'base64').toString('utf8'));
+        assert.deepEqual(payload.answers, ['0.1+0.2',2,[2,0]]);
+        assert.equal(payload.mode,'grade');
+        assert.equal(payload.quiz_version,specs.quizVersion);
+        assert.equal(payload.attempt_id,attempt);
+        assert.equal(payload.ID,'Élève, "A"');
+        for (const field of ['columns','values','headers','results','score','correct']) assert.equal(field in payload,false);
+        if (input.postFailure) {
+            assert.equal(saved().submitted,false);
+            assert.equal(browser.element('quiz-result').textContent,specs.words.responsesReady);
+            browser.forms.Q1Form.elements[0].value = 'tampered after completion';
+            postBehavior = 'success';
+            await browser.page.submitQuiz();
+            assert.equal(posts.length,2);
+            assert.equal(posts[0].body,posts[1].body);
+        }
+        assert.equal(saved().submitted,true);
+        assert.equal(browser.element('quiz-result').textContent,specs.words.responsesSaved);
+        browser = await load();
+        assert.equal(saved().submitted,true);
+        assert.equal(browser.element('quiz-result').textContent,specs.words.responsesSaved);
+        assert.equal(browser.forms.Q1Form.elements[0].value,'0.1+0.2');
+        process.stdout.write(JSON.stringify({payload}));return;
+    }
+    if (input.mode === 'math_dependency') {
+        assert.equal(browser.warnings.length, 1);
+        assert.equal(browser.warnings[0].textContent, specs.words.mathLoadFailed);
+        browser.forms.Q1Form.elements[0].value = input.answer;
+        browser.page.checkAnswer(1);
+        assert.equal(browser.element('button1').classList.contains('cross'), false);
+        assert.equal(browser.typeset.length, 0);
+        process.stdout.write('{}');return;
+    }
+    if (input.mode === 'lost_math') {
+        const before=saved();browser.page.math=input.throwAfterLoad ? {evaluate(){throw new Error('Library failed after loading');}} : undefined;
+        browser.forms.Q1Form.elements[0].value=input.answer;browser.page.checkAnswer(1);
+        assert.deepEqual(saved().attempts,before.attempts);
+        assert.deepEqual(saved().correct,before.correct);
+        assert.equal(await browser.page.submitQuiz(),false);
+        assert.equal(saved().completed,false);
+        assert.equal(browser.nodes.get('quiz-grading-warning').textContent,specs.words.mathLoadFailed);
+        browser.page.math=browser.mathLibrary;browser.page.checkAnswer(1);
+        assert.equal(saved().correct[1],true);
+        assert.equal(browser.nodes.get('quiz-grading-warning').style.display,'none');
+        process.stdout.write('{}');return;
+    }
+    if (input.mode === 'deadline_snapshot') {
+        browser.forms[0].elements[0].value='Student';browser.page.startQuiz('name');
+        if (input.beforeDeadline) {
+            browser.forms.Q1Form.elements[0].value='école';browser.forms.Q1Form.input();
+            browser.forms.Q2Form.elements[0].checked=true;browser.forms.Q2Form.input();
+            browser.forms.Q3Form.elements[0].checked=true;browser.forms.Q3Form.elements[2].checked=true;browser.forms.Q3Form.input();
+        }
+        now=new Date(saved().finishingTime).getTime()+10000;
+        browser.forms.Q1Form.elements[0].value=input.beforeDeadline?'wrong':'école';
+        browser.forms.Q2Form.elements[0].checked=!input.beforeDeadline;
+        browser.forms.Q2Form.elements[1].checked=!!input.beforeDeadline;
+        browser.forms.Q3Form.elements[0].checked=!input.beforeDeadline;
+        browser.forms.Q3Form.elements[2].checked=!input.beforeDeadline;
+        if(input.expiry==='input')browser.forms.Q1Form.input();
+        else if(input.expiry==='timer')await browser.timers.find(Boolean)();
+        else if(input.expiry==='submit')await browser.page.submitQuiz();
+        else browser.page.checkAnswer(1);
+        await browser.page.submitQuiz();
+        assert.equal(saved().completed,true);
+        assert.deepEqual(saved().correct.slice(1),Array(3).fill(!!input.beforeDeadline));
+        assert.equal(browser.forms.Q1Form.elements[0].value,input.beforeDeadline?'école':'');
+        assert.equal(browser.forms.Q2Form.elements[0].checked,!!input.beforeDeadline);
+        process.stdout.write('{}');return;
+    }
+    if (input.mode === 'block_display') {
+        assert.equal(browser.nodes.get('question1').style.display, 'block');
+        browser.page.gotoQuestion(2);
+        assert.equal(browser.nodes.get('question1').style.display, 'none');
+        assert.equal(browser.nodes.get('question2').style.display, 'block');
+        process.stdout.write('{}');
+        return;
+    }
+    if (input.mode === 'localized_completion') {
+        browser.forms.Q1Form.elements[0].value = 'oui';
+        browser.page.checkAnswer(1);
+        await browser.page.submitQuiz();
+        assert.equal(browser.nodes.get('quiz-result').textContent, input.expected);
+        process.stdout.write('{}');
+        return;
+    }
+    if (input.mode === 'onepage_order') {
+        const assertOrder = order => {
+            assert.deepEqual(browser.questionContainer.children.filter(node => /^question[1-9]/.test(node.id || ''))
+                .map(node => Number(node.id.slice(8))), order);
+            order.forEach((q, i) => assert.equal(browser.element('question' + q).heading.textContent,
+                'Question ' + (i+1) + '. '));
+            assert.equal(browser.questionContainer.children[0].id, 'prefix');
+            assert.equal(browser.questionContainer.children.at(-1).id, 'footer');
+        };
+        assert.equal(browser.scrolls.length, 0);
+        browser.forms.Q1Form.elements[0].value = 'one'; browser.page.checkAnswer(1);
+        vm.runInContext('WQ.setQuestionOrder([3,1,2])', browser.page);
+        assertOrder([3,1,2]); assert.ok(browser.element('button2').classList.contains('star'));
+        assert.ok(browser.element('button1').classList.contains('blank'));
+        browser.page.gotoSourceQuestion(1);
+        assert.deepEqual(browser.scrolls, [1]);
+        browser.forms.Q2Form.elements[0].value = 'wrong'; browser.page.checkAnswer(2);
+        vm.runInContext('WQ.setQuestionOrder([2,3,1])', browser.page);
+        assertOrder([2,3,1]);
+        assert.ok(browser.element('button3').classList.contains('star'));
+        assert.ok(browser.element('button1').classList.contains('cross'));
+        browser.page.gotoQuestion(1);
+        browser = await load();
+        assertOrder([2,3,1]); marker(browser, 1, 'star'); marker(browser, 2, 'cross');
+        assert.equal(browser.scrolls.length, 0);
+        process.stdout.write('{}');
+        return;
+    }
+    if (input.mode === 'numeric') {
+        for (const [answer, correct] of input.responses) {
+            browser.forms.Q1Form.elements[0].value = answer;
+            browser.page.checkAnswer(1);
+            assert.equal(saved().correct[1], correct, answer);
+        }
+        process.stdout.write('{}');
+        return;
+    }
+    if (input.mode === 'shuffle_parts') {
+        if (input.choiceLabels) {
+            for (const form of Object.values(browser.forms)) {
+                for (const [index, control] of form.elements.entries()) {
+                    if (control.choiceLabel) {
+                        assert.equal(control.choiceLabel.htmlFor, control.id);
+                        assert.equal(control.choiceLabel.innerHTML, String(index + 1));
+                    }
+                }
+            }
+        }
+        const orders = JSON.parse(JSON.stringify(saved().partOrder));
+        assert.deepEqual(orders[1], [1,2,3,0]);
+        assert.deepEqual(orders[2], [1,2,0]);
+        const select = (q, parts) => {
+            const controls = browser.forms['Q' + q + 'Form'].elements;
+            controls.forEach(control => { control.checked = parts.includes(control.sourcePart); });
+        };
+        const assertGrading = () => {
+            select(1, [2]); browser.page.checkAnswer(1);
+            assert.equal(saved().correct[1], true);
+            if (!specs.timeLimit) assert.match(saved().currentFeedbackTag, /q1feedback3/);
+            select(2, [0,2]); browser.page.checkAnswer(2);
+            assert.equal(saved().correct[2], true);
+            assert.deepEqual(saved().student[2].slice().sort(), [0,2]);
+        };
+        assertGrading();
+        browser = await load();
+        assert.deepEqual(saved().partOrder, orders);
+        for (const [q, parts] of [[1,[2]], [2,[0,2]]]) {
+            assert.deepEqual(browser.forms['Q' + q + 'Form'].elements
+                .filter(control => control.checked).map(control => control.sourcePart).sort(), parts);
+        }
+        assertGrading();
+        if (specs.timeLimit) {
+            browser.forms.Q1Form.change(); browser.forms.Q2Form.change();
+            now += specs.timeLimit * 60000 + 1;
+            browser = await load();
+            assert.equal(saved().completed, true);
+            assert.deepEqual(saved().correct.slice(1), [true, true]);
+            assert.deepEqual(saved().partOrder, orders);
+        }
+        // A corrupt permutation must discard the saved attempt, not mismatch marks.
+        const session = saved(); session.partOrder[1] = [0,0,1,2];
+        const data = specs.store === 'sessionStorage' ? sessionData : localData;
+        data.set('unicode', Buffer.from(JSON.stringify(session)).toString('base64url').split('').reverse().join(''));
+        browser = await load();
+        assert.equal(saved().attempts[1], 0);
+        assert.equal(browser.forms.Q1Form.elements.some(control => control.checked), false);
+        process.stdout.write('{}');
+        return;
+    }
+    if (input.mode === 'selection_resume') {
+        browser.page.gotoQuestion(3);
+        browser = await load();
+        assert.ok(browser.element('button3').classList.contains('button-selected'));
+        assert.ok(!browser.element('button1').classList.contains('button-selected'));
+        process.stdout.write('{}');
+        return;
+    }
+    if (input.mode === 'references') {
+        vm.runInContext('WQ.setQuestionOrder([3,1,2])', browser.page);
+        const history = [];
+        browser.page.history.pushState = q => history.push(q);
+        browser.page.gotoSourceQuestion(1);
+        assert.equal(saved().currentQ, 1);
+        assert.equal(browser.nodes.get('question-number').innerHTML, '2');
+        browser.page.gotoQuestion(1);
+        assert.equal(saved().currentQ, 3);
+        assert.equal(browser.nodes.get('question-number').innerHTML, '1');
+        browser.page.gotoSourceQuestion(-1);
+        assert.equal(saved().currentQ, -1);
+        assert.deepEqual(history, [1, 3, -1]);
+        for (const invalid of [0, 4, -2, NaN, '1']) browser.page.gotoSourceQuestion(invalid);
+        assert.deepEqual(history, [1, 3, -1]);
+        browser.page.gotoSourceQuestion(1);
+        browser = await load();
+        assert.equal(saved().currentQ, 1);
+        assert.equal(browser.nodes.get('question-number').innerHTML, '2');
+        assert.ok(browser.element('button2').classList.contains('button-selected'));
+        assert.ok(!browser.element('button1').classList.contains('button-selected'));
+        vm.runInContext('WQ.setQuestionOrder([1,2,3])', browser.page);
+        browser.page.gotoSourceQuestion(1);
+        assert.equal(saved().currentQ, 1);
+        assert.equal(browser.nodes.get('question-number').innerHTML, '1');
+        process.stdout.write('{}');
+        return;
+    }
     if (input.mode === 'storage_failure') {
         browser.forms.Q1Form.elements[0].value = input.answer;
         browser.page.checkAnswer(1);
@@ -195,7 +777,8 @@ function marker(browser, q, name) {
     }
     if (input.mode === 'load_failure') {
         assert.equal(browser.warnings.length, 1);
-        assert.match(browser.warnings[0].textContent, /Unable to load the quiz/);
+        if (input.expectedWarning) assert.equal(browser.warnings[0].textContent, input.expectedWarning);
+        else assert.match(browser.warnings[0].textContent, /Unable to load the quiz/);
         assert.equal(browser.logs.length, 1);
         assert.equal(browser.typeset.length, 0);
         assert.equal(localData.size, 0);
@@ -209,7 +792,7 @@ function marker(browser, q, name) {
         }
         // Blank answers use the Unicode translations loaded from the specification.
         browser.page.checkAnswer(1);
-        assert.equal(browser.alerts[0], specs.words.pleaseAnswer);
+        assert.equal(browser.element('question1-notice').textContent, specs.words.pleaseAnswer);
         input.answers.forEach((answer, i) => {
             browser.forms['Q' + (i + 1) + 'Form'].elements[0].value = answer;
             browser.page.checkAnswer(i + 1);
@@ -301,7 +884,7 @@ function marker(browser, q, name) {
         browser = await load();
         expectFeedback(3, 'q3feedback3');
     } else if (input.mode === 'timed') {
-        assert.equal(browser.element('question1').style.display, undefined);
+        assert.equal(browser.element('question1').style.display, 'none');
         browser.forms[0].elements[0].value = input.student;
         assert.equal(browser.page.startQuiz('name'), false);
         assert.equal(browser.timers.length, 1);
@@ -333,7 +916,7 @@ function marker(browser, q, name) {
         if (input.mode === 'cancel') {
             assert.equal(await browser.page.submitQuiz('Submit early?'), false);
             assert.equal(saved().completed, false);
-            assert.equal(browser.forms.Q1Form.elements[0].disabled, undefined);
+            assert.equal(browser.forms.Q1Form.elements[0].disabled, false);
             assert.equal(posts.length, 0);
         } else {
             if (input.mode === 'expired_reload') {
@@ -349,6 +932,7 @@ function marker(browser, q, name) {
                 now = new Date(deadline).getTime() + 1;
                 browser = await load(); // expiry is handled before any timer tick
             } else if (input.mode === 'local_expiry') {
+                for (const q of [1,2,3])browser.forms['Q'+q+'Form'].input();
                 now = new Date(deadline).getTime() + 1;
                 await browser.timers.find(Boolean)();
             } else {
@@ -357,6 +941,7 @@ function marker(browser, q, name) {
                 if (specs.markingApi) assert.equal(first, second);
                 assert.equal(browser.forms.Q1Form.elements[0].disabled, true);
                 if (specs.markingApi) assert.equal(browser.element('submit-button').controls[0].disabled, true);
+                if(['timeout','body-timeout'].includes(input.postFailure)){await flush();browser.requestTimers.find(Boolean)();}
                 assert.equal(await first, !input.postFailure);
             }
             assert.equal(saved().completed, true);
@@ -371,10 +956,11 @@ function marker(browser, q, name) {
             if (input.postFailure) {
                 assert.equal(saved().submitted, false);
                 assert.equal(browser.logs.length, 1);
-                assert.match(browser.alerts[0], /complete, but the results were not saved/);
+                assert.equal(browser.element('quiz-submission-error').querySelector('p').textContent, specs.words.submissionFailed);
                 assert.equal(browser.element('submit-button').style.display, 'inline');
                 assert.equal(browser.element('submit-button').controls[0].disabled, false);
                 const failedBody = posted.body;
+                if(['timeout','body-timeout'].includes(input.postFailure))assert.equal(posted.signal.aborted,true);
                 // A retry sends the completed result even if controls are changed.
                 browser.forms.Q1Form.elements[0].value = 'wrong';
                 browser.page.checkAnswer(1);
@@ -443,6 +1029,26 @@ function marker(browser, q, name) {
         browser.page.nextQuestion(1);
         browser.page.nextQuestion(-1);
         browser.events.popstate({state: null});
+    } else if (input.mode === 'discussion_headings') {
+        const heading = browser.element('question-number');
+        assert.equal(heading.innerHTML, specs.discussions[1]);
+        assert.ok(browser.typeset.length > 0, 'Initial discussion math needs typesetting');
+        let action = browser.typeset.at(-1);
+        assert.equal(action[0], 'Typeset');
+        assert.equal(action[1], browser.page.MathJax.Hub);
+        assert.equal(action[2], heading);
+        const initialCount = browser.typeset.length;
+        browser.page.gotoQuestion(-2);
+        assert.equal(heading.innerHTML, specs.discussions[2]);
+        assert.equal(browser.typeset.length, initialCount + 1);
+        assert.equal(browser.typeset.at(-1)[2], heading);
+        browser.page.gotoQuestion(-3);
+        assert.equal(heading.innerHTML, specs.discussions[3]);
+        assert.equal(browser.typeset.length, initialCount + 1);
+        delete browser.page.MathJax;
+        browser.page.gotoQuestion(-1);
+        assert.equal(heading.innerHTML, specs.discussions[1]);
+        assert.equal(browser.typeset.length, initialCount + 1);
     } else if (input.mode === 'discussion') {
         assert.equal(browser.element('question-number').innerHTML, specs.discussions[1]);
         assert.equal(browser.element('side-menu').style.display, 'none');

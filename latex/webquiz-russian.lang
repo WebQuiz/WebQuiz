@@ -1,4 +1,20 @@
+# --------------------------------------------------------------------------
+#   webquiz-russian.lang | Russian translations for the WebQuiz interface
+# --------------------------------------------------------------------------
+#
+#   Copyright (C) Andrew Mathas, University of Sydney
+#
+#   Distributed under the terms of the GNU General Public License (GPL)
+#                 http://www.gnu.org/licenses/
+#
+#   This file is part of the WebQuiz system.
+#
+#   <Andrew.Mathas@sydney.edu.au>
+# --------------------------------------------------------------------------
+
+# WebQuizBodyStart
 html_lang           = ru
+copyright label     = Авторское право
 answer              = Ответ
 check answer        = Проверить ответ
 choice              = Вариант {}:
@@ -33,3 +49,20 @@ results not saved   = Викторина завершена, но результ
 marking failed      = Сервер проверки не подтвердил сохранение результатов
 quiz load failed    = Не удалось загрузить викторину. Перезагрузите страницу или свяжитесь с автором викторины.
 runtime load failed = Не удалось загрузить программу WebQuiz. Проверьте соединение или попросите автора викторины проверить адрес и версию файлов WebQuiz.
+math load failed    = Числовые ответы нельзя проверить. Перезагрузите страницу или свяжитесь с автором викторины.
+request timed out   = Время ожидания запроса истекло. Повторите попытку.
+assessment notice            = Эта викторина сохраняет ваши ответы, идентификатор и состояние попытки в этом браузере. На общем устройстве другой человек может продолжить вашу попытку.
+assessment submission notice = При отправке ваш идентификатор и результаты или ответы передаются в систему оценивания организатора викторины. Уточните у организатора порядок использования и сроки хранения данных.
+leave quiz                   = Выйти из викторины
+responses ready              = Викторина завершена. Ваши ответы готовы к отправке.
+responses saved              = Система оценивания сохранила ваши ответы.
+crypto unavailable  = Для этого теста нужны HTTPS и браузер с поддержкой Web Crypto. Откройте адрес HTTPS или обратитесь к автору теста.
+loading              = Загрузка теста…
+skip question        = Перейти к вопросу
+progress             = Вопрос {current} из {total}; отвечено {answered}
+answered             = ответ дан
+retry                = Повторить
+download answers     = Скачать мои ответы
+submission failed    = Не удалось сохранить ответы. Повторите попытку или скачайте копию.
+
+# WebQuizBodyEnd

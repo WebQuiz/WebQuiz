@@ -1,28 +1,40 @@
+# <!--
+
+# WebQuiz | Package change history
+
+Copyright (C) Andrew Mathas, University of Sydney
+
+Distributed under the terms of the GNU General Public License (GPL),
+version 3 or later. https://www.gnu.org/licenses/
+
+This file is part of the WebQuiz system.
+<Andrew.Mathas@sydney.edu.au>
+============================================================================
+-->
+
 # WebQuiz Changes
 
-## Version 6.0:
+## Version 6.0.0:
 
-- made release image checks report failures only, reset terminal colours, and announce slow stages
-- removed the duplicate top-level README from CTAN archives
-
-- fixed DisplayAsImage HTML attributes, kept image content in one TeX box, and retained local group scoping
-- moved maintainer helpers into tools/
-- removed the unused webquiz.mk4 build file from the source and CTAN archive
-
-- replaced local web files with CDN, removing the need to initialise
-- removed system rc file
-- changed github repository to <https://github.com/webquiz/release> to give
-  better URLs for accessing the javascript and css files via a CDN
-- added diagnostics command-line option for bug reports
-- added timed quizzes
-- added per-run `--webquiz-url` overrides and a release-time CDN/browser compatibility check
-- made encoded quiz specifications and feedback work with Unicode
-- fixed saved sessions, strict integer grading, untimed submission and loading errors
-- fixed settings isolation, HTTPS URLs, diagnostics and source directory handling
-- escaped generated HTML attributes, translated handlers and quiz-index JavaScript
-- added keyboard navigation and improved small-screen quiz layouts
-- validated optional result recording and preserved names in CSV output
-- rebuilt screenshot testing and release checks, and removed obsolete scripts/backups
+- adds Portuguese, Dutch, Polish and Turkish translations, plus Arabic with a right-to-left layout
+- adds Start pages with student identifiers and quiz submission
+- adds `\WebQuizSetup` for setting quiz options in the LaTeX preamble
+- adds controls for feedback, automatic answer checking and page layout
+- adds direct setting queries and updates with `webquiz --settings`
+- adds external marking with private answer keys and CSV result recording
+- adds significant-figures and Unicode-normalised answer comparisons
+- adds the `time` option for timed quizzes
+- automates release, CDN and screenshot checks and expands regression testing
+- encrypts quiz answers and feedback to make them harder for students to read
+- improves colour themes, mobile layouts and keyboard navigation
+- preserves existing files and working quizzes when conversion fails
+- raises minimum requirements to Python 3.12 and LaTeX 2020-10-01
+- reloads open quiz pages when an updated quiz is published
+- requires HTTPS for published browser-marked quizzes
+- saves quiz progress between visits or within a browser tab
+- serves shared JavaScript and CSS from a versioned GitHub CDN
+- shuffles questions and multiple-choice parts independently
+- updates the manuals and expands the quiz examples
 
 ## Version 5.2:
 
@@ -63,7 +75,7 @@
 - program packaged for uploading to ctan and texlive
 - programmable breadcrumbs
 - python and javascript streamlined and largely rewritten
-- randomorder and onepage options added
+- onepage option added
 - replaced Choice environment with smarter choice environment
 - rewrote xml parser
 - side menu and breadcrumbs automatically disappear on small screens
@@ -103,15 +115,14 @@
 
 ## To do
 
-Rather than a to-do list, here are some possible future improvements:  
+Rather than a to-do list, here are some possible future improvements:
+
 - (?) use <https://www.jsdelivr.com/?docs=gh> to link to java and css files via github  
   =\> works out of the box without the need to install local javascript and css files
   =\> no need to upgrade javascript when upgrading
   =\> could track usage
 
 - (?) improve quiz "security" (would be a side-effect of moving to vue...)
-
-- (?) randomise order of questions parts with document-class option randomorder
 
 - (?) allow variables in questions (hardest part is finding a good syntax)
 

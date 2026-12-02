@@ -1,4 +1,20 @@
+# --------------------------------------------------------------------------
+#   webquiz-italian.lang | Italian translations for the WebQuiz interface
+# --------------------------------------------------------------------------
+#
+#   Copyright (C) Andrew Mathas, University of Sydney
+#
+#   Distributed under the terms of the GNU General Public License (GPL)
+#                 http://www.gnu.org/licenses/
+#
+#   This file is part of the WebQuiz system.
+#
+#   <Andrew.Mathas@sydney.edu.au>
+# --------------------------------------------------------------------------
+
+# WebQuizBodyStart
 html_lang           = it
+copyright label     = Diritti d’autore
 answer              = Risposta
 check answer        = Controlla la risposta
 choice              = La scelta {} è
@@ -33,3 +49,20 @@ results not saved   = Il quiz è completato, ma i risultati non sono stati salva
 marking failed      = Il server di valutazione non ha confermato il salvataggio dei risultati
 quiz load failed    = Impossibile caricare il quiz. Ricarica la pagina o contatta l’autore del quiz.
 runtime load failed = Impossibile caricare il programma WebQuiz. Controlla la connessione o chiedi all’autore del quiz di verificare l’indirizzo e la versione dei file WebQuiz.
+math load failed    = La correzione delle risposte numeriche non è disponibile. Ricarica la pagina o contatta l’autore del quiz.
+request timed out   = Il tempo per la richiesta è scaduto. Riprova.
+assessment notice            = Questo quiz memorizza le risposte, l’identificativo e lo stato del tentativo in questo browser. Su un dispositivo condiviso, un’altra persona potrebbe riprendere il tentativo.
+assessment submission notice = L’invio trasmette l’identificativo e i risultati o le risposte al servizio di valutazione dell’organizzatore del quiz. Chiedere all’organizzatore informazioni sull’uso e sulla conservazione.
+leave quiz                   = Esci dal quiz
+responses ready              = Quiz completato. Le risposte sono pronte per l’invio.
+responses saved              = Le risposte sono state salvate dal servizio di valutazione.
+crypto unavailable  = Questo quiz richiede HTTPS e un browser che supporti Web Crypto. Apri il suo indirizzo HTTPS o contatta l’autore del quiz.
+loading              = Caricamento del quiz…
+skip question        = Vai alla domanda
+progress             = Domanda {current} di {total}; {answered} risposte date
+answered             = risposta data
+retry                = Riprova
+download answers     = Scarica le mie risposte
+submission failed    = Non è stato possibile salvare le risposte. Riprova o scarica una copia.
+
+# WebQuizBodyEnd

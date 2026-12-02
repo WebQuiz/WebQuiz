@@ -1,4 +1,20 @@
+# --------------------------------------------------------------------------
+#   webquiz-german.lang | German translations for the WebQuiz interface
+# --------------------------------------------------------------------------
+#
+#   Copyright (C) Andrew Mathas, University of Sydney
+#
+#   Distributed under the terms of the GNU General Public License (GPL)
+#                 http://www.gnu.org/licenses/
+#
+#   This file is part of the WebQuiz system.
+#
+#   <Andrew.Mathas@sydney.edu.au>
+# --------------------------------------------------------------------------
+
+# WebQuizBodyStart
 html_lang           = de
+copyright label     = Urheberrecht
 answer              = Antwort
 check answer        = Antwort überprüfen
 choice              = Auswahl {} ist
@@ -33,3 +49,20 @@ results not saved   = Ihr Quiz ist abgeschlossen, aber die Ergebnisse wurden nic
 marking failed      = Der Bewertungsserver hat nicht bestätigt, dass die Ergebnisse gespeichert wurden
 quiz load failed    = Das Quiz konnte nicht geladen werden. Laden Sie die Seite erneut oder wenden Sie sich an den Autor des Quiz.
 runtime load failed = Das WebQuiz-Programm konnte nicht geladen werden. Prüfen Sie Ihre Verbindung oder bitten Sie den Autor des Quiz, die Adresse und Version der WebQuiz-Dateien zu prüfen.
+math load failed    = Numerische Antworten können nicht bewertet werden. Laden Sie die Seite neu oder wenden Sie sich an den Autor des Quiz.
+request timed out   = Die Anfrage hat zu lange gedauert. Bitte versuchen Sie es erneut.
+assessment notice            = Dieses Quiz speichert Ihre Antworten, Ihre Kennung und den Bearbeitungsstand in diesem Browser. Auf einem gemeinsam genutzten Gerät kann eine andere Person möglicherweise Ihren Versuch fortsetzen.
+assessment submission notice = Beim Absenden werden Ihre Kennung und Ihre Ergebnisse oder Antworten an den Bewertungsdienst des Quizveranstalters übermittelt. Fragen Sie den Veranstalter nach der Verwendung und Aufbewahrung.
+leave quiz                   = Quiz verlassen
+responses ready              = Quiz abgeschlossen. Ihre Antworten können jetzt abgesendet werden.
+responses saved              = Ihre Antworten wurden vom Bewertungsdienst gespeichert.
+crypto unavailable  = Dieses Quiz benötigt HTTPS und einen Browser mit Web-Crypto-Unterstützung. Öffnen Sie die HTTPS-Adresse oder kontaktieren Sie den Autor des Quiz.
+loading              = Quiz wird geladen…
+skip question        = Zur Frage springen
+progress             = Frage {current} von {total}; {answered} beantwortet
+answered             = beantwortet
+retry                = Erneut versuchen
+download answers     = Meine Antworten herunterladen
+submission failed    = Ihre Antworten konnten nicht gespeichert werden. Versuchen Sie es erneut oder laden Sie eine Kopie herunter.
+
+# WebQuizBodyEnd

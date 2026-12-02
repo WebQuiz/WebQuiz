@@ -1,6 +1,6 @@
-/*
+/*!
  * -----------------------------------------------------------------------
- *   webquiz-fresh.css | colour specifications for dark theme
+ *   webquiz-fresh.css | colour specifications for fresh theme
  * -----------------------------------------------------------------------
  *
  *   Copyright (C) Andrew Mathas, University of Sydney
@@ -14,65 +14,24 @@
  * ----------------------------------------------------------------------
  */
 
-// sass variables for the colours used in the quizzes
+// Cool seafoam and clean mint with teal controls.
+@use "sass:color";
+$theme-Text:             #173e3d;
+$theme-BackGround:       #f7fffd;
+$theme-Heading:          #006b61;
+$theme-Surface:          #d6f1e8;
+$theme-Highlight:        #31bfa0;
+$theme-ButtonBackground: $theme-Heading;
+$theme-ButtonText:       $theme-BackGround;
+$theme-ButtonHover:      color.mix($theme-Text, $theme-Heading, 15%);
 
-  $Text:           black;
-  $BackGround:     #E1F5F4;
-  $LinkColor:      royalblue;
-
-  $Heading:        #05386B;
-  $Subheading:     lighten($Heading, 20%);
-
-  $QuestionPart:   lighten($Heading, 8%);
-
-  $ButtonBG:       #d1f6ff;
-  $ButtonBorder:   darken($ButtonBG, 40%);
-  $ButtonSelected: #1a0ee4;
-  $ButtonHover:    lighten($ButtonSelected, 20%);
-
-  $Dazzle:         #6bb6ff;
-
-  $FeedbackBG:     $ButtonBG;
-  $FeedbackBorder: darken($FeedbackBG, 40%);
-  $FeedbackText:   #0011aa;
-
-  $SideMenuText:   lighten($Text, 10%);
-
-  $WarningBG:      #00ff00;
-  $WarningBorder:  darken($WarningBG, 60%);
-  $WarningFG:      lighten($WarningBG, 90%);
-
-  $BreadCrumbBG:   dodgerblue;
-  $BreadCrumbFG:   lighten($BackGround, 30%);
-  @function breadcrumb-step($step) {
-    @return lighten($BreadCrumbBG, ($step*5%));
-  }
-
-  $DropDownFG:     steelblue;
-
-  $Copyright:      #061fa8;
-  $School:         lighten($Copyright, 10%);
-
-  $ListMarker:    '\027A3';
-
-  $HeadingFont: Verdana, Arial, Helvetica, sans-serif;
-
-  $AnsweredButtonBG:  #FFF8DC;
-  $AnsweredButtonFG:  blue;
-
-  $BlankButtonBG:  #DCFFFE;
-  $BlankButtonFG:  midnightblue;
-
-  $CrossButtonBot: #d1f6ff;
-  $CrossButtonFG:  red;
-  $CrossButtonTop: #1e90ff;
-
-  $StarButtonBot: cyan;
-  $StarButtonFG:  white;
-  $StarButtonTop: #8484f0;
-
-  $TickButtonBot: #d1f6ff;
-  $TickButtonFG:  #ffff88;
-  $TickButtonTop: #1a0ee4;
-
-@import "webquiz";
+@use "webquiz" as * with (
+    $Text: $theme-Text,
+    $BackGround: $theme-BackGround,
+    $Heading: $theme-Heading,
+    $Surface: $theme-Surface,
+    $Highlight: $theme-Highlight,
+    $ButtonBackground: $theme-ButtonBackground,
+    $ButtonText: $theme-ButtonText,
+    $ButtonHover: $theme-ButtonHover
+);

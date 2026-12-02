@@ -1,4 +1,20 @@
+# --------------------------------------------------------------------------
+#   webquiz-french.lang | French translations for the WebQuiz interface
+# --------------------------------------------------------------------------
+#
+#   Copyright (C) Andrew Mathas, University of Sydney
+#
+#   Distributed under the terms of the GNU General Public License (GPL)
+#                 http://www.gnu.org/licenses/
+#
+#   This file is part of the WebQuiz system.
+#
+#   <Andrew.Mathas@sydney.edu.au>
+# --------------------------------------------------------------------------
+
+# WebQuizBodyStart
 html_lang           = fr
+copyright label     = Droit d’auteur
 answer              = Réponse
 check answer        = Vérifier la réponse
 choice              = Le choix {} est
@@ -33,3 +49,20 @@ results not saved   = Votre quiz est terminé, mais les résultats n’ont pas �
 marking failed      = Le serveur de correction n’a pas confirmé l’enregistrement des résultats
 quiz load failed    = Impossible de charger le quiz. Veuillez recharger la page ou contacter l’auteur du quiz.
 runtime load failed = Impossible de charger le programme WebQuiz. Vérifiez votre connexion ou contactez l’auteur du quiz pour vérifier l’adresse et la version des fichiers WebQuiz.
+math load failed    = La correction des réponses numériques est indisponible. Rechargez la page ou contactez l’auteur du quiz.
+request timed out   = Le délai de la requête a expiré. Veuillez réessayer.
+assessment notice            = Ce quiz enregistre vos réponses, votre identifiant et l’état de votre tentative dans ce navigateur. Sur un appareil partagé, une autre personne pourrait reprendre votre tentative.
+assessment submission notice = L’envoi transmet votre identifiant et vos résultats ou réponses au service de correction de l’organisateur du quiz. Renseignez-vous auprès de l’organisateur sur leur utilisation et leur conservation.
+leave quiz                   = Quitter le quiz
+responses ready              = Quiz terminé. Vos réponses sont prêtes à être envoyées.
+responses saved              = Vos réponses ont été enregistrées par le service de correction.
+crypto unavailable  = Ce quiz nécessite HTTPS et un navigateur prenant en charge Web Crypto. Ouvrez son adresse HTTPS ou contactez son auteur.
+loading              = Chargement du quiz…
+skip question        = Aller à la question
+progress             = Question {current} sur {total} ; {answered} réponses données
+answered             = répondu
+retry                = Réessayer
+download answers     = Télécharger mes réponses
+submission failed    = Vos réponses n’ont pas pu être enregistrées. Réessayez ou téléchargez une copie.
+
+# WebQuizBodyEnd

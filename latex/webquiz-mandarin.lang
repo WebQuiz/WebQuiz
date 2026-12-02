@@ -1,4 +1,20 @@
+# --------------------------------------------------------------------------
+#   webquiz-mandarin.lang | Mandarin translations for the WebQuiz interface
+# --------------------------------------------------------------------------
+#
+#   Copyright (C) Andrew Mathas, University of Sydney
+#
+#   Distributed under the terms of the GNU General Public License (GPL)
+#                 http://www.gnu.org/licenses/
+#
+#   This file is part of the WebQuiz system.
+#
+#   <Andrew.Mathas@sydney.edu.au>
+# --------------------------------------------------------------------------
+
+# WebQuizBodyStart
 html_lang           = zh
+copyright label     = 版权
 answer              = 回答
 check answer        = 检查答案
 choice              = 选项 {}：
@@ -33,3 +49,20 @@ results not saved   = 您的测验已完成，但结果未能保存。请再次�
 marking failed      = 评分服务器未确认结果已保存
 quiz load failed    = 无法加载测验。请重新加载页面或联系测验作者。
 runtime load failed = 无法加载WebQuiz程序。请检查网络连接，或联系测验作者核对WebQuiz文件的地址和版本。
+math load failed    = 暂时无法批改数值答案。请重新加载页面或联系测验作者。
+request timed out   = 请求超时。请重试。
+assessment notice            = 本测验会在此浏览器中保存您的答案、身份标识和作答状态。在共用设备上，其他人可能可以继续您的作答。
+assessment submission notice = 提交时，您的身份标识以及成绩或答案会发送到测验组织者的评分服务。请向组织者了解数据的用途和保存期限。
+leave quiz                   = 离开测验
+responses ready              = 测验已完成。您的答案已准备好提交。
+responses saved              = 评分服务已保存您的答案。
+crypto unavailable  = 此测验需要 HTTPS 和支持 Web Crypto 的浏览器。请打开其 HTTPS 地址或联系测验作者。
+loading              = 正在加载测验…
+skip question        = 跳转到题目
+progress             = 第 {current} 题，共 {total} 题；已回答 {answered} 题
+answered             = 已回答
+retry                = 重试
+download answers     = 下载我的答案
+submission failed    = 无法保存答案。请重试或下载副本。
+
+# WebQuizBodyEnd

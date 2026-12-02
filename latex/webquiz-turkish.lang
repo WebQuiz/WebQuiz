@@ -1,4 +1,20 @@
+# --------------------------------------------------------------------------
+#   webquiz-turkish.lang | Turkish translations for the WebQuiz interface
+# --------------------------------------------------------------------------
+#
+#   Copyright (C) Andrew Mathas, University of Sydney
+#
+#   Distributed under the terms of the GNU General Public License (GPL)
+#                 http://www.gnu.org/licenses/
+#
+#   This file is part of the WebQuiz system.
+#
+#   <Andrew.Mathas@sydney.edu.au>
+# --------------------------------------------------------------------------
+
+# WebQuizBodyStart
 html_lang           = tr
+copyright label     = Telif hakkı
 answer              = Yanıt
 check answer        = Yanıtı kontrol et
 choice              = {} seçeneği:
@@ -33,3 +49,20 @@ results not saved   = Test tamamlandı, ancak sonuçlar kaydedilemedi. Lütfen y
 marking failed      = Değerlendirme sunucusu sonuçların kaydedildiğini onaylamadı
 quiz load failed    = Test yüklenemedi. Lütfen sayfayı yeniden yükleyin veya testin yazarıyla iletişime geçin.
 runtime load failed = WebQuiz programı yüklenemedi. Bağlantınızı kontrol edin veya WebQuiz dosyalarının adresini ve sürümünü kontrol etmesi için testin yazarıyla iletişime geçin.
+math load failed    = Sayısal yanıtlar değerlendirilemiyor. Sayfayı yeniden yükleyin veya testin yazarıyla iletişime geçin.
+request timed out   = İstek zaman aşımına uğradı. Lütfen yeniden deneyin.
+assessment notice            = Bu test yanıtlarınızı, kimlik bilginizi ve denemenizin durumunu bu tarayıcıda saklar. Paylaşılan bir cihazda başka biri denemenize devam edebilir.
+assessment submission notice = Gönderdiğinizde kimlik bilginiz ve sonuçlarınız veya yanıtlarınız test düzenleyicisinin değerlendirme hizmetine iletilir. Kullanım ve saklama süresi hakkında düzenleyiciye danışın.
+leave quiz                   = Testten ayrıl
+responses ready              = Test tamamlandı. Yanıtlarınız gönderilmeye hazır.
+responses saved              = Yanıtlarınız değerlendirme hizmeti tarafından kaydedildi.
+crypto unavailable  = Bu sınav HTTPS ve Web Crypto desteği olan bir tarayıcı gerektirir. HTTPS adresini açın veya sınavın yazarına başvurun.
+loading              = Sınav yükleniyor…
+skip question        = Soruya geç
+progress             = Soru {current} / {total}; {answered} yanıtlandı
+answered             = yanıtlandı
+retry                = Yeniden dene
+download answers     = Yanıtlarımı indir
+submission failed    = Yanıtlarınız kaydedilemedi. Yeniden deneyin veya bir kopyasını indirin.
+
+# WebQuizBodyEnd

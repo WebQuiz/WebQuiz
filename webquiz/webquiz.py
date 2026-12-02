@@ -73,7 +73,7 @@ def load_metadata():
     # commands should still explain that installation, rather than crashing.
     fallback = SimpleNamespace(
         version="unknown", description="Create online quizzes from LaTeX",
-        repository="github.com/WebQuiz/release")
+        repository="github.com/WebQuiz/WebQuiz")
     warning = f"Cannot read webquiz.ini ({lookup_error}); check the TeX installation."
     return fallback, warning
 
@@ -551,7 +551,7 @@ class WebQuizSettings:
         # invented @unknown URL if metadata is unavailable during recovery.
         if self["webquiz_url"] == "" and not metadata_warning:
             self["webquiz_url"] = (
-                f"https://cdn.jsdelivr.net/gh/webquiz/release@{self['version']}/"
+                f"https://cdn.jsdelivr.net/gh/WebQuiz/WebQuiz@{self['version']}/"
             )
 
     def __getitem__(self, key):

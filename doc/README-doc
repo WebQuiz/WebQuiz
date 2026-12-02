@@ -1,24 +1,40 @@
-The WebQuiz doc directory contains the follow files:
-    - webquiz.tex                 The LaTeX source for the WebQuiz manual
-    - webquiz.pdf                 A PDF version of the WebQuiz manual
-    - webquiz-online-manual.pdf   A PDF version of the online manual
-    - webquiz.1                   A unix manual page (converted from the ctan README file)
+----------------------------------------------------------------------------
+  WebQuiz | Manual source and build documentation
+----------------------------------------------------------------------------
+  Copyright (C) Andrew Mathas, University of Sydney
 
-The following files are included by the WebQuiz manual:
-    - webquiz.languages           List of languages of the themes supported by WebQuiz.
-    - webquiz.settings            List of settings supported by WebQuiz.
-    - webquiz.themes              List of themes supported by WebQuiz.
-    - webquiz.usage               The command-line options supported by WebQuiz.
-    - examples/                   This directory contains the images that are
-                                  included by the WebQuiz manual. Once WebQuiz
-                                  has been initialised, the source files for
-                                  these images can be found in the WebQuiz web
-                                  directory
+  Distributed under the terms of the GNU General Public License (GPL),
+  version 3 or later. https://www.gnu.org/licenses/
 
-The www subdirectory contains the files that are copied onto the local web
-server when WebQuiz is initialised, In particular, www itself contains a doc 
-subdirectory that contains the source for the online manual:
-    - webquiz-online-manual.tex   The LaTeX source for online WebQuiz manual
-                                  This file can be compiled with webquiz. It
-                                  uses pstricks and so must be compiled latex,
-                                  not pdflatex, to produce a PDF version
+  This file is part of the WebQuiz system.
+  <Andrew.Mathas@sydney.edu.au>
+----------------------------------------------------------------------------
+
+WebQuiz documentation
+=====================
+
+This directory contains:
+
+  webquiz.tex                 LaTeX source of the package manual
+  webquiz.pdf                 PDF package manual
+  webquiz-online-manual.tex    LaTeX source of the interactive online manual
+  webquiz-online-manual.pdf    Printable PDF of the online manual
+  webquiz.1                   Unix manual page generated from the package README
+  examples/                   Quiz sources and screenshots used by the manual
+
+The package manual includes the generated files webquiz.languages,
+webquiz.settings, webquiz.themes and webquiz.usage.
+
+The online manual uses TikZ and can be compiled with pdfLaTeX. To build its
+interactive HTML version, run this command from this directory:
+
+  webquiz webquiz-online-manual.tex
+
+Upload the resulting HTML file and its webquiz-online-manual resource directory
+together. Generated quizzes use the versioned WebQuiz CDN assets by default;
+initialisation no longer copies files to a web server. Local asset hosting is
+optional and can be selected with webquiz --webquiz-url URL.
+
+For an installed package, texdoc webquiz opens the package manual. In a source
+checkout, ./check_release --manual rebuilds the documentation from the package
+root; the repository README describes the maintainer dependencies and commands.

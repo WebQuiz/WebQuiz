@@ -1,9 +1,24 @@
-include CHANGES.rst CONTRIBUTORS.rst LICENCE MANIFEST.in README.rst README-ctan.md
+# ----------------------------------------------------------------------------
+#   WebQuiz | Python source distribution manifest
+# ----------------------------------------------------------------------------
+#   Copyright (C) Andrew Mathas, University of Sydney
+#
+#   Distributed under the terms of the GNU General Public License (GPL),
+#   version 3 or later. https://www.gnu.org/licenses/
+#
+#   This file is part of the WebQuiz system.
+#   <Andrew.Mathas@sydney.edu.au>
+# ----------------------------------------------------------------------------
+
+include CHANGES.md CONTRIBUTORS.md LICENCE MANIFEST.in README.md pyproject.toml
+include check_release
+recursive-include tools *.py *.md
 recursive-include webquiz *.py webquiz.dtd README-scripts
 exclude webquiz/mathquiz_sms.py
-recursive-include doc *.tex  *.png makedoc README-doc
-recursive-include doc/examples *.tex makeimages
-recursive-include latex pgfsys*.def *.cfg *.cls *.lang *.mk4 webquiz.ini
-recursive-include css *.scss
+recursive-include doc *.tex *.png *.md makedoc README-doc
+include doc/.latexmkrc
+recursive-include doc/examples *.tex *.jpg check_images.py README-*
+recursive-include latex pgfsys*.def *.cfg *.cls *.lang *.code.tex webquiz.ini
+recursive-include css *.scss README
 include javascript/webquiz.js
-include tests *.tex README
+recursive-include tests *.py *.cjs *.tex README tester

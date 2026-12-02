@@ -4,6 +4,19 @@
 # dependencies = ["numpy", "selenium", "Pillow"]
 # ///
 
+# ------------------------------------------------------------------------------
+#     check_images.py | Build and compare manual screenshots
+# ------------------------------------------------------------------------------
+#     Copyright (C) Andrew Mathas, University of Sydney
+#
+#     Distributed under the terms of the GNU General Public License (GPL)
+#     version 3 or later: https://www.gnu.org/licenses/gpl-3.0.html
+#
+#     This file is part of the WebQuiz system.
+#
+#     <Andrew.Mathas@sydney.edu.au>
+# ------------------------------------------------------------------------------
+
 """Build manual screenshots and compare them with *-good.png reference images.
 
 Requires WebQuiz, TeX, ImageMagick (magick), and a local server serving the
@@ -19,8 +32,8 @@ Copyright (C) Andrew Mathas, University of Sydney. Distributed under the GPL.
 """
 
 import argparse
-import base64
 from concurrent.futures import ProcessPoolExecutor, as_completed
+from contextlib import nullcontext
 import copy
 import fnmatch
 import hashlib
@@ -43,9 +56,20 @@ from PIL import Image, ImageChops
 
 EXAMPLES_DIR = Path(__file__).resolve().parent
 ROOT = EXAMPLES_DIR.parents[1]
+sys.path.insert(0, str(ROOT / 'webquiz'))
 EXAMPLES_URL = "http://localhost/WebQuiz/doc/examples"
 PIXEL_TOLERANCE = 8
 DEFAULT_WORKERS = min(4, os.cpu_count() or 1)
+
+# Navigation deliberately focuses the new card for keyboard/screen-reader use.
+# Automated answer filling should capture the resting page, without that
+# incidental card outline; author-requested input/button focus remains visible.
+RESTING_CARD_FOCUS = """
+const active = document.activeElement;
+if (active?.matches('.question[tabindex="-1"]') && /^question-?\\d+$/.test(active.id)) {
+    active.blur();
+}
+"""
 
 # Adapted from tests/test_atableau.py. Each clone is padded to a common size
 # so that ImageMagick also handles references whose dimensions have changed.
@@ -223,7 +247,7 @@ class Convert:
                 if not check:
                     value = value[:-1]
                 qnum = int(number)
-                self.js += f'document.forms["Q{qnum}Form"].elements[0].value={json.dumps(value)};'
+                self.js += f'document.forms["Q{qnum}Form"].elements.response.value={json.dumps(value)};'
                 if check:
                     self.js += f'gotoQuestion({qnum});checkAnswer({qnum});'
         if self.question is not None:
@@ -234,7 +258,7 @@ class Convert:
                     choices = choices[:-1]
                 qnum = int(number)
                 for choice in choices.split(','):
-                    self.js += f'document.forms["Q{qnum}Form"].elements[{int(choice)-1}].checked=true;'
+                    self.js += f'document.forms["Q{qnum}Form"].querySelectorAll("input[type=radio],input[type=checkbox]")[{int(choice)-1}].checked=true;'
                 if check:
                     self.js += f'gotoQuestion({qnum});checkAnswer({qnum});'
         self.js += self.js_end
@@ -258,12 +282,7 @@ class Convert:
         # These are shared local inputs copied into each isolated compilation.
         # Include other TeX files conservatively: \input may be constructed by
         # macros, so searching only for literal \input{...} can miss a source.
-        for pattern in ('*.tex', '*.jpg', '*.jpeg', '*.gif', '*.svg', '*.webp', '*.bib', '*.sty', '*.cls', 'quizindex.js'):
-            dependencies.update(directory.glob(pattern))
-        outputs = {page.page_out + '.png' for page in expand_pages(pages, directory)}
-        outputs.add(self.page_out + '.png')
-        dependencies.update(path for path in directory.glob('*.png')
-            if path.name not in outputs and not re.search(r'-(?:good|test|diff)\.png$', path.name))
+        dependencies.update(author_inputs(directory, [self]))
         if options.fast and self.src == 'html':
             # A fast capture reuses generated HTML; it cannot certify that a
             # fresh source compilation still produces that HTML.
@@ -347,6 +366,7 @@ class Convert:
               CaptureDate.UTC = OriginalDate.UTC;
               window.Date = CaptureDate; }
             """})
+        failed = False
         try:
             driver.get(options.url.rstrip('/') + '/' + quote(self.page) + '.html')
             wait_for(driver, """
@@ -356,6 +376,18 @@ class Convert:
                 }
                 return state === 'webquiz_initialised';
             """, options.timeout, 'quiz initialisation')
+            # The index is optional for user quizzes. These examples copy an
+            # authored index into their capture directory; wait for that input
+            # rather than photographing an empty, not-yet-populated menu.
+            index = Path(getattr(options, 'capture_directory', Path.cwd())) / 'quizindex.js'
+            if index.is_file():
+                wait_for(driver, """
+                    const index = document.getElementById('webquiz-quizindex');
+                    if (index?.dataset.webquizLoad === 'failed') {
+                        throw new Error('Quiz index failed to load: ' + index.src);
+                    }
+                    return index?.dataset.webquizLoad === 'loaded';
+                """, options.timeout, 'quiz index to load')
             wait_for_rendering(driver, options.timeout)
             if self.start:
                 driver.execute_script("""
@@ -367,6 +399,7 @@ class Convert:
                 """)
             if self.js:
                 driver.execute_script(self.js)
+            driver.execute_script(RESTING_CARD_FOCUS)
             wait_for_rendering(driver, options.timeout)
             if self.delay:
                 time.sleep(self.delay / 1000)
@@ -380,9 +413,40 @@ class Convert:
                 'clip': dict(x=0, y=0, width=size['width'], height=size['height'], scale=1),
             })
             output.write_bytes(base64.b64decode(screenshot['data'], validate=True))
+        except Exception as error:
+            failed = True
+            # A loading failure can precede quiz readiness. Retain browser
+            # state and console messages without replacing the original error
+            # when the browser itself is unavailable or has already crashed.
+            diagnostics = {}
+            try:
+                diagnostics['state'] = driver.execute_script("""return {
+                    url: location.href, ready: document.readyState,
+                    quiz: document.documentElement.dataset.webquizStatus || window.status,
+                    runtime: typeof window.webQuizInit,
+                    scripts: Array.from(document.scripts, node => node.src).filter(Boolean),
+                    resources: performance.getEntriesByType('resource').map(entry => ({
+                        url: entry.name, status: entry.responseStatus, duration: entry.duration}))
+                };""")
+            except Exception:
+                pass
+            try:
+                diagnostics['console'] = driver.get_log('browser')
+            except Exception:
+                pass
+            if diagnostics:
+                try:
+                    error.webquiz_browser_diagnostics = diagnostics
+                except Exception:
+                    pass
+            raise
         finally:
-            driver.execute_cdp_cmd('Page.removeScriptToEvaluateOnNewDocument',
-                                   {'identifier': reset['identifier']})
+            try:
+                driver.execute_cdp_cmd('Page.removeScriptToEvaluateOnNewDocument',
+                                       {'identifier': reset['identifier']})
+            except Exception:
+                if not failed:
+                    raise
 
     def pdf2png(self, output):
         run_command(['pdflatex', '-halt-on-error', '-interaction=nonstopmode', self.page + '.tex'])
@@ -421,9 +485,14 @@ class Convert:
         if rebuild:
             fingerprint = self.capture_fingerprint(options)
             if self.src == 'html' and not options.fast:
-                run_command(shlex.split(options.webquiz_command) + shlex.split(self.webquiz)
-                            + (['--debugging'] if options.debugging else ['-qq']) +
-                            ['--latex', '--rcfile', 'capture.webquizrc', '--webquiz-layout', 'webquiz_layout', '--make4ht', '', source.name])
+                keys = (nullcontext(options.private_keys) if hasattr(options, 'private_keys')
+                        else tempfile.TemporaryDirectory(prefix='webquiz-image-keys-'))
+                with keys as private_keys:
+                    run_command(shlex.split(options.webquiz_command) + shlex.split(self.webquiz)
+                                + (['--debugging'] if options.debugging else ['-qq']) +
+                                ['--latex', '--rcfile', 'capture.webquizrc', '--webquiz-layout', 'webquiz_layout',
+                                 '--web-directory', str(getattr(options, 'capture_directory', Path.cwd())),
+                                 '--api-directory', str(private_keys), '--make4ht', '', source.name])
             # Keep intermediate PNGs outside the input asset scan. Parallel
             # workers must never fingerprint one another's unfinished captures.
             temporary_dir = self.cache_path(options).parent
@@ -498,7 +567,7 @@ pages = [
     Convert("discussion-Qref"),
     Convert("discussion-ref"),
     Convert("display-as-image", Question='1:ammonia'),
-    Convert("external-marking", js='gotoSourceQuestion(1);document.forms.Q1Form.elements[0].value="42";checkAnswer(1);'),
+    Convert("external-marking", js='gotoSourceQuestion(1);document.forms.Q1Form.elements.response.value="42";checkAnswer(1);'),
     Convert("french",           question='1:1'),
     Convert("index-cz"),
     Convert("index-en"),
@@ -571,6 +640,7 @@ def create_driver(paths=None):
     options.add_argument('--disable-gpu')
     options.add_argument('--force-device-scale-factor=1')
     options.add_argument('--force-color-profile=srgb')
+    options.set_capability('goog:loggingPrefs', {'browser': 'ALL'})
     if paths:
         from selenium.webdriver.chrome.service import Service
         options.binary_location = paths["browser_path"]
@@ -587,6 +657,7 @@ def make_parser():
     parser.add_argument('--fast', action='store_true', help='capture existing HTML without running WebQuiz')
     parser.add_argument('-f', '--force', action='store_true', help='regenerate even when PNGs are current')
     parser.add_argument('-l', '--list', action='store_true', help='list selected output names')
+    parser.add_argument('--summary', action='store_true', help='print only total image pass/failure counts')
     parser.add_argument('-q', '--quiet', action='store_true', help='only report discrepancies and errors')
     action = parser.add_mutually_exclusive_group()
     action.add_argument('-i', '--initialise', action='store_true', help='create missing good images; retain existing references')
@@ -622,15 +693,51 @@ def group_pages(jobs):
     return list(groups.values())
 
 
+def author_inputs(examples, selected=()):
+    """Shared TeX, graphics and other authored inputs, with their relative paths.
+
+    Never copy generated quizzes, private keys, compiler products or capture
+    workspaces. The same input set drives capture freshness checks.
+    """
+    examples = Path(examples)
+    definitions = [*expand_pages(pages, examples), *selected]
+    images = {page.page_out + '.png' for page in definitions}
+    source_names = {path.stem for path in examples.glob('*.tex')}
+    generated = {'.aux', '.log', '.out', '.toc', '.fls', '.fdb_latexmk', '.synctex',
+                 '.dvi', '.idv', '.xdv', '.ps', '.4ct', '.4tc', '.lg', '.xref', '.tmp',
+                 '.html', '.htm', '.xml', '.json', '.csv', '.orig', '.bak', '.pyc', '.pyo', '.md', '.rst'}
+    for folder, directories, filenames in os.walk(examples):
+        folder = Path(folder)
+        directories[:] = [name for name in directories
+                          if not name.startswith(('.', 'wq-capture-')) and name != '__pycache__'
+                          and not (folder / name).is_symlink()]
+        for name in sorted(filenames):
+            path = folder / name
+            relative = path.relative_to(examples)
+            if (name.startswith('.') or name.endswith('.synctex.gz') or path.suffix.lower() in generated
+                    or re.search(r'-(?:good|test|diff)\.png$', name)
+                    or re.match(r'wq-.*\.js$', name) or name == 'wq-version.txt'
+                    or re.fullmatch(r'image-[0-9a-f]{64}\.(?:png|svg|jpe?g|gif|webp)', name, re.I)
+                    or re.search(r'-fig-\d+(?:\.|$)', name)
+                    or any(re.fullmatch(re.escape(stem) + r'\d+x\.(?:svg|png)', name)
+                           for stem in source_names)
+                    or (folder == examples and name in images)
+                    or (folder == examples and path.stem in source_names and path.suffix.lower() == '.pdf')
+                    or (len(relative.parts) == 2 and relative.parts[0] in source_names
+                        and name in {relative.parts[0] + '.css', 'quizindex.js'})
+                    or (folder == examples and name in {'check_images.py', 'capture.webquizrc'})
+                    or not path.is_file()):
+                continue
+            yield path
+
+
 def seed_workspace(directory, pages, options, private_keys):
     examples = options.examples_dir
-    # Inputs only: never seed stale compiler products into a fresh build.
-    for pattern in ('*.jpg', '*.jpeg', '*.gif', '*.bib', '*.sty', '*.cls', 'quizindex.js'):
-        for source in examples.glob(pattern):
-            if source.is_file():
-                shutil.copy2(source, directory / source.name)
+    for source in author_inputs(examples, pages):
+        destination = directory / source.relative_to(examples)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, destination)
     for page in pages:
-        shutil.copy2(examples / (page.page + '.tex'), directory / (page.page + '.tex'))
         if options.fast and page.src == 'html':
             html = examples / (page.page + '.html')
             if not html.is_file():
@@ -643,36 +750,34 @@ def seed_workspace(directory, pages, options, private_keys):
     assets_url = urljoin(options.url.rstrip('/') + '/', '../../').rstrip('/')
     (directory / 'capture.webquizrc').write_text(
         'language = english\nwebquiz-url = ' + assets_url + '\nmarking-api = \n'
-        + 'answer-key-directory = ' + json.dumps(str(private_keys)) + '\n', encoding='utf-8')
+        + 'api-directory = ' + json.dumps(str(private_keys)) + '\n', encoding='utf-8')
 
 
-def read_specifications(path):
-    """Read generated data without executing it, including older wrappers."""
-    encoded = path.read_text(encoding='ascii').strip()
-    legacy = re.fullmatch(r'WQ\.manna\("([A-Za-z0-9_=-]+)"\);?', encoded)
-    if legacy:
-        encoded = legacy[1]
-    if not re.fullmatch(r'[A-Za-z0-9_=-]+', encoded):
-        raise ValueError('Unrecognised quiz specifications: ' + str(path))
-    data = json.loads(base64.urlsafe_b64decode(encoded[::-1]).decode('utf-8'))
-    if not isinstance(data, dict):
-        raise ValueError('Invalid quiz specifications: ' + str(path))
-    return data
+def read_specifications(path, html_path=None):
+    """Read the current format using the key in its matching HTML page."""
+    from webquiz_codec import read_specifications as read_quiz_specifications
+    return read_quiz_specifications(path, html_path=html_path)
 
 
 def check_external_destination(resources, destination, name):
     """Keep earlier browser answer files out of an external quiz's directory."""
     source = resources / ('wq-' + name + '.js')
-    if not source.is_file() or read_specifications(source).get('externalMarking') is not True:
+    if not source.is_file():
+        return
+    current = read_specifications(source)
+    if current.get('markingMode') != 'grade':
         return
     for path in destination.glob('wq-*.js'):
-        data = read_specifications(path)
-        questions = data.get('questions')
-        if (data.get('externalMarking') is not True or data.get('feedback') is not False or
-                not isinstance(questions, list) or not questions or questions[0] is not None or
-                any(not isinstance(q, dict) or q.get('type') not in ('input','single','multiple') or
-                    set(q) - {'type','choices','columns'} for q in questions[1:])):
-            raise ValueError('external marking requires a clean public quiz directory: ' + str(path))
+        try:
+            data = read_specifications(path)
+            questions = data.get('questions')
+            if (data.get('markingMode') != 'grade' or data.get('feedback') is not False or
+                    not isinstance(questions, list) or not questions or questions[0] is not None or
+                    any(not isinstance(q, dict) or q.get('type') not in ('input','single','multiple') or
+                        set(q) - {'type','choices','columns'} for q in questions[1:])):
+                raise ValueError('Existing public data may contain browser answers')
+        except (OSError, ValueError, UnicodeError, AttributeError, TypeError) as error:
+            raise ValueError('markingmode=grade requires a clean public quiz directory: ' + str(path)) from error
 
 
 def publish_quiz(page, directory, examples):
@@ -682,7 +787,8 @@ def publish_quiz(page, directory, examples):
     resources = directory / page.page
     if resources.is_dir():
         check_external_destination(resources, examples / page.page, Path(page.page).name)
-        shutil.copytree(resources, examples / page.page, dirs_exist_ok=True)
+        shutil.copytree(resources, examples / page.page, dirs_exist_ok=True,
+                        ignore=shutil.ignore_patterns('wq-version.txt'))
     # Each rendered quiz retains its own index, avoiding shared quizindex.js races.
     index = directory / 'quizindex.js'
     text = html.read_text(encoding='utf-8')
@@ -691,11 +797,30 @@ def publish_quiz(page, directory, examples):
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(index, destination)
         text = text.replace("index.src = 'quizindex.js'", 'index.src = ' + json.dumps(page.page + '/quizindex.js'))
-    (examples / html.name).write_text(text, encoding='utf-8')
+    def publish(destination, contents):
+        with tempfile.NamedTemporaryFile(dir=destination.parent, prefix='.' + destination.name,
+                                         delete=False) as output:
+            temporary = Path(output.name)
+            output.write(contents)
+        try:
+            temporary.chmod(0o644)
+            os.replace(temporary, destination)
+        finally:
+            temporary.unlink(missing_ok=True)
+    publish(examples / html.name, text.encode('utf-8'))
+    data = resources / ('wq-' + Path(page.page).name + '.js')
+    if data.is_file():
+        from webquiz_codec import obsolete_specifications
+        current = 'wq-' + hashlib.sha256(data.read_bytes()).hexdigest() + '.js'
+        for obsolete in obsolete_specifications(examples / page.page, current):
+            if obsolete.name != data.name:
+                obsolete.unlink()
 
 
 def failure_issue(page, error, options):
     output = str(error) + '\n' + (getattr(error, 'stdout', '') or '') + (getattr(error, 'stderr', '') or '')
+    if diagnostics := getattr(error, 'webquiz_browser_diagnostics', None):
+        output += '\nBrowser diagnostics:\n' + json.dumps(diagnostics, ensure_ascii=False, default=str, indent=2)
     logs = options.examples_dir / '.check-images-logs'
     logs.mkdir(exist_ok=True)
     (logs / (page.page_out + '.log')).write_text(output, encoding='utf-8')
@@ -711,6 +836,7 @@ def run_group(pages, options):
     options.capture_url = options.url
     driver = None
     directory = None
+    build_directory = None
     private_keys = None
     previous = Path.cwd()
     original_env = os.environ.copy()
@@ -722,16 +848,30 @@ def run_group(pages, options):
         return driver
     try:
         if any(needs_render(page, options) for page in pages):
-            # The configured examples server can serve this sibling directory.
+            # Only browser outputs enter the served directory. TeX sources and
+            # intermediates can contain model answers, so compile elsewhere.
             directory = Path(tempfile.mkdtemp(prefix='wq-capture-', dir=options.examples_dir))
+            build_directory = Path(tempfile.mkdtemp(prefix='webquiz-image-build-'))
             private_keys = tempfile.TemporaryDirectory(prefix='webquiz-image-keys-')
-            if Path(private_keys.name).resolve().is_relative_to(options.examples_dir.resolve()):
-                raise ValueError('Temporary answer keys must be outside the served examples directory')
-            seed_workspace(directory, pages, options, Path(private_keys.name))
-            os.chdir(directory)
+            if any(path.resolve().is_relative_to(options.examples_dir.resolve())
+                   for path in (build_directory, Path(private_keys.name))):
+                raise ValueError('Temporary compiler files and answer keys must be outside the served examples directory')
+            seed_workspace(build_directory, pages, options, Path(private_keys.name))
+            # The authored index is a browser input. Conversion publishes the
+            # quiz HTML separately, so make its relative index URL available
+            # before Selenium loads the page, then retain it with final assets.
+            index = build_directory / 'quizindex.js'
+            if index.is_file():
+                shutil.copy2(index, directory / index.name)
+            options.capture_directory = directory
+            options.private_keys = Path(private_keys.name)
+            if options.fast:
+                for page in pages:
+                    publish_quiz(page, build_directory, directory)
+            os.chdir(build_directory)
             os.environ.update(TEXINPUTS=str(ROOT / 'latex') + os.pathsep + original_env.get('TEXINPUTS', '') + os.pathsep,
-                              TEXMFVAR=str(directory / 'texmf-var'), TEXMFCONFIG=str(directory / 'texmf-config'),
-                              VARTEXFONTS=str(directory / 'fonts'))
+                              TEXMFVAR=str(build_directory / 'texmf-var'), TEXMFCONFIG=str(build_directory / 'texmf-config'),
+                              VARTEXFONTS=str(build_directory / 'fonts'))
             options.url = options.url.rstrip('/') + '/' + quote(directory.name)
         for page in pages:
             try:
@@ -758,12 +898,16 @@ def run_group(pages, options):
                 private_keys.cleanup()
             if directory is not None and options.cleaning:
                 shutil.rmtree(directory)
+            if build_directory is not None and options.cleaning:
+                shutil.rmtree(build_directory)
     return results
 
 
 def main(argv=None):
     parser = make_parser()
     options = parser.parse_args(argv)
+    if options.summary:
+        options.quiet = True
     options.examples_dir = options.examples_dir.expanduser().resolve()
     if not 0 <= options.threshold <= 100 or not math.isfinite(options.timeout) or options.timeout <= 0 or not math.isfinite(options.scale) or options.scale <= 0 or options.workers < 1:
         parser.error('threshold must be 0..100; timeout, scale and workers must be positive')
@@ -786,14 +930,20 @@ def main(argv=None):
         try:
             options.driver_paths = resolve_driver()
         except Exception as error:
-            for page in jobs:
-                report_image(page.page_out, False, f"Chrome driver setup failed: {error}")
+            if options.summary:
+                report_image('Manual images', False, f'{len(jobs)} failures (Chrome driver setup failed)')
+            else:
+                for page in jobs:
+                    report_image(page.page_out, False, f"Chrome driver setup failed: {error}")
             return 1
     failed = False
+    failures = 0
     def show(results):
-        nonlocal failed
+        nonlocal failed, failures
         for name, ok, issue in results:
-            report_image(name, ok, issue, options.quiet)
+            if not options.summary:
+                report_image(name, ok, issue, options.quiet)
+            failures += not ok
             failed |= not ok
     if options.workers == 1 or len(groups) == 1:
         for group in groups:
@@ -806,6 +956,8 @@ def main(argv=None):
                     show(future.result())
                 except Exception as error:
                     show([(page.page_out, False, str(error)) for page in pending[future]])
+    if options.summary:
+        report_image('Manual images', not failed, f'{failures} of {len(jobs)} failed' if failed else f'all {len(jobs)} passed')
     return 1 if failed else 0
 
 

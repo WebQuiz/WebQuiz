@@ -1,45 +1,10 @@
-#!/bin/bash
-
-# test each of the test files and compare output with expected output
-
-function test_expected() {
-  for file in *.tex;
-  do
-    file=${file/.tex/}
-    /bin/rm -f $file.output
-    echo "Testing $file.tex"
-    latex -interaction=nonstopmode $file | ag "Package webquiz Error"> $file.output
-    diff $file.output $file.expected
-  done
-}
-
-function generate_expected() {
-  for file in *.tex;
-  do
-    file=${file/.tex/}
-    /bin/rm -f $file.expected
-    echo "Generating test file for $file.tex"
-    file=${file/.tex/}
-    latex -interaction=nonstopmode $file | ag "Package webquiz Error"> $file.expected
-  done
-}
-
-function help() {
-   echo "$0 [-generate_expected|--test]"
-}
-
-if [ $# -eq 0 ]; then
-  test_expected
-else
-  while [ $# -gt 0 ]
-  do
-     case $1 in
-       -g|--g** ) generate_expected
-                  shift;;
-       -t|--t** ) test_expected
-                  shift;;
-       *        ) help
-                  exit ;;
-      esac
-  done
-fi
+#!/bin/sh
+# WebQuiz shortcut for all native LaTeX and HTML integration tests.
+# Run each test in the checkout using its Python catalogue and temporary files.
+case "${1-}" in
+  -t|--test) shift ;;
+  -g|--generate_expected|--generate-expected)
+    echo 'Expected diagnostics describe intended behaviour; review and edit tests/latex_cases.py.' >&2
+    exit 2 ;;
+esac
+exec python3 -m unittest discover -s "$(dirname "$0")" -p 'test_latex*.py' "$@"

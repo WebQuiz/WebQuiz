@@ -1,4 +1,20 @@
+# --------------------------------------------------------------------------
+#   webquiz-spanish.lang | Spanish translations for the WebQuiz interface
+# --------------------------------------------------------------------------
+#
+#   Copyright (C) Andrew Mathas, University of Sydney
+#
+#   Distributed under the terms of the GNU General Public License (GPL)
+#                 http://www.gnu.org/licenses/
+#
+#   This file is part of the WebQuiz system.
+#
+#   <Andrew.Mathas@sydney.edu.au>
+# --------------------------------------------------------------------------
+
+# WebQuizBodyStart
 html_lang           = es
+copyright label     = Derechos de autor
 answer              = Respuesta
 check answer        = Comprobar la respuesta
 choice              = Opción {}:
@@ -33,3 +49,20 @@ results not saved   = El cuestionario ha finalizado, pero los resultados no se h
 marking failed      = El servidor de evaluación no ha confirmado que se hayan guardado los resultados
 quiz load failed    = No se ha podido cargar el cuestionario. Recargue la página o contacte con el autor del cuestionario.
 runtime load failed = No se ha podido cargar el programa WebQuiz. Compruebe su conexión o contacte con el autor del cuestionario para verificar la dirección y la versión de los archivos WebQuiz.
+math load failed    = La corrección de respuestas numéricas no está disponible. Recargue la página o contacte con el autor del cuestionario.
+request timed out   = Se agotó el tiempo de espera de la solicitud. Inténtelo de nuevo.
+assessment notice            = Este cuestionario guarda sus respuestas, su identificador y el estado del intento en este navegador. En un dispositivo compartido, otra persona podría continuar su intento.
+assessment submission notice = Al enviar, se transmiten su identificador y sus resultados o respuestas al servicio de evaluación del organizador. Consulte al organizador sobre su uso y conservación.
+leave quiz                   = Salir del cuestionario
+responses ready              = Cuestionario finalizado. Sus respuestas están listas para enviar.
+responses saved              = El servicio de evaluación ha guardado sus respuestas.
+crypto unavailable  = Este cuestionario requiere HTTPS y un navegador compatible con Web Crypto. Abra su dirección HTTPS o contacte con el autor del cuestionario.
+loading              = Cargando el cuestionario…
+skip question        = Ir a la pregunta
+progress             = Pregunta {current} de {total}; {answered} respondidas
+answered             = respondida
+retry                = Reintentar
+download answers     = Descargar mis respuestas
+submission failed    = No se pudieron guardar las respuestas. Reinténtalo o descarga una copia.
+
+# WebQuizBodyEnd

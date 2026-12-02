@@ -1,110 +1,278 @@
 <!--
-    This is the WebQuiz DTD
+    WebQuiz XML vocabulary, emitted by latex/webquiz.cfg.
+    Authors: Don Taylor & Andrew Mathas
 
-    Author: Don Taylor & Andrew Mathas
+    Copyright (C) Don Taylor and Andrew Mathas, University of Sydney
 
-    2019       Version 5.0 - substantially revised
-    2004/01/08 Version 3.0 - added discussion and quiz_index elements
-    2003/01/08 Version 2.0
-    2002/11/26 Version 2.0
-    2001/03/21 Version 1.2
+    Distributed under the terms of the GNU General Public License (GPL)
+    version 3 or later: https://www.gnu.org/licenses/gpl-3.0.html
 
+    This file is part of the WebQuiz system.
+    <Andrew.Mathas@sydney.edu.au>
+
+    Quiz text and feedback are HTML/MathML inside CDATA sections. Metadata
+    (including titles and discussion headings) can also contain TeX4ht inline
+    markup. The declarations below validate the WebQuiz structure while keeping
+    this inline markup permissive. They do not replace an HTML/MathML validator.
+    This DTD is self-contained: validation requires no network or external DTDs.
+
+    Validate an intermediate XML file using xmllint with its nonet, noout
+    and dtdvalid options.
 -->
-<!ENTITY % xhtml SYSTEM "xhtml-core.dtd">
 
-<!--
-  The definition of body in xhtml-core.dtd is <!ELEMENT body %Flow;>
-  We use cut down versions of <meta> and <link>
--->
+<!ENTITY % boolean "(true|false|DeFaUlT)">
+<!ENTITY % common "id CDATA #IMPLIED class CDATA #IMPLIED style CDATA #IMPLIED
+    title CDATA #IMPLIED lang CDATA #IMPLIED xml:lang CDATA #IMPLIED
+    dir CDATA #IMPLIED xmlns CDATA #IMPLIED role CDATA #IMPLIED
+    aria-label CDATA #IMPLIED">
+<!ENTITY % inline "a|span|em|strong|b|i|u|s|small|big|sub|sup|code|tt|kbd|samp|var|dfn|abbr|cite|br|img|object|p|div|ul|ol|li|dl|dt|dd|table|tbody|thead|tfoot|tr|td|th|math|mrow|mi|mn|mo|mtext|ms|mspace|mfrac|msqrt|mroot|mstyle|merror|mpadded|mphantom|mfenced|menclose|msub|msup|msubsup|munder|mover|munderover|mmultiscripts|mprescripts|none|mtable|mtr|mlabeledtr|mtd|maction|semantics|annotation|annotation-xml|maligngroup|malignmark">
 
-<!ELEMENT webquiz
-   (title, meta*, link*, breadcrumb, breadcrumbs, a,
-    unitname, unitcode, department, institution,
-    (quizindex |(question?, discussion?))
-   )
->
+<!-- TeX4ht appends head metadata after the WebQuiz metadata, and inserts
+     anchors before questions, discussions and choices. All may be repeated. -->
+<!ELEMENT webquiz (title, breadcrumb?, unit_name?, unit_code?, department?,
+                  institution?, (meta|link|a|quizindex|question|discussion)*)>
 <!ATTLIST webquiz
-   debugging     CDATA #REQUIRED
-   feedback      CDATA #REQUIRED
-   language      CDATA #REQUIRED
-   marking_ap    CDATA #REQUIRED
-   one_page      CDATA #REQUIRED
-   pst2pdf       CDATA #REQUIRED
-   random_order  CDATA #REQUIRED
-   showsidemenu  CDATA #REQUIRED
-   src           CDATA #REQUIRED
-   submit_button (true|false) CDATA #REQUIRED
-   theme         CDATA #REQUIRED
-   time_limit    CDATA #REQUIRED
+    debugging          %boolean; #IMPLIED
+    feedback           %boolean; #IMPLIED
+    marking_mode       (store|grade|DeFaUlT) #IMPLIED
+    check_on CDATA #IMPLIED
+    answer_width CDATA #IMPLIED
+    menu_style CDATA #IMPLIED
+    layout CDATA #IMPLIED
+    show_progress CDATA #IMPLIED
+    hide_side_menu     %boolean; #IMPLIED
+    language           CDATA #IMPLIED
+    marking_api        CDATA #IMPLIED
+    web_directory      CDATA #IMPLIED
+    api_directory      CDATA #IMPLIED
+    one_page           %boolean; #IMPLIED
+    pst2pdf            %boolean; #IMPLIED
+    shuffle_questions  %boolean; #IMPLIED
+    shuffle_parts      %boolean; #IMPLIED
+    src                CDATA #IMPLIED
+    store              CDATA #IMPLIED
+    submit_button      %boolean; #IMPLIED
+    theme              CDATA #IMPLIED
+    time_limit         CDATA #IMPLIED
 >
 
 <!ELEMENT meta EMPTY>
 <!ATTLIST meta
-  http-equiv     CDATA #IMPLIED
-  name           CDATA #IMPLIED
-  content        CDATA #REQUIRED
-  scheme         CDATA #IMPLIED
+    http-equiv CDATA #IMPLIED
+    name       CDATA #IMPLIED
+    content    CDATA #IMPLIED
+    scheme     CDATA #IMPLIED
+    charset    CDATA #IMPLIED
 >
-
 <!ELEMENT link EMPTY>
 <!ATTLIST link
-  href           CDATA #IMPLIED
-  type           CDATA #IMPLIED
-  rel            CDATA #IMPLIED
-  target         CDATA #IMPLIED
->
-<!ELEMENT breadcrumb (text)>
-<!ATTLIST breadcrumb
-    breadcrumbs   CDATA #REQUIRED
+    href   CDATA #IMPLIED
+    type   CDATA #IMPLIED
+    rel    CDATA #IMPLIED
+    target CDATA #IMPLIED
+    media  CDATA #IMPLIED
 >
 
-<!ELEMENT department (text)>
-<!ATTLIST departmment url CDATA #REQUIRED>
-
-<!ELEMENT institution (text)>
+<!ELEMENT title (#PCDATA|text|%inline;)*>
+<!ELEMENT breadcrumb (#PCDATA|text|%inline;)*>
+<!ATTLIST breadcrumb breadcrumbs CDATA #REQUIRED>
+<!ELEMENT unit_name (#PCDATA|text|%inline;)*>
+<!ATTLIST unit_name url CDATA #REQUIRED quizzes_url CDATA #IMPLIED>
+<!ELEMENT unit_code (#PCDATA|text|%inline;)*>
+<!ELEMENT department (#PCDATA|text|%inline;)*>
+<!ATTLIST department url CDATA #REQUIRED>
+<!ELEMENT institution (#PCDATA|text|%inline;)*>
 <!ATTLIST institution url CDATA #REQUIRED>
 
-<!ELEMENT quizindex (indexitem*)>
-<!ELEMENT indexitem (text)>
-<!ATTLIST indexitem
-    prompt       CDATA #REQUIRED
-    url          CDATA #REQUIRED
->
+<!ELEMENT quizindex (a|index_item)*>
+<!ELEMENT index_item (#PCDATA|text|%inline;)*>
+<!ATTLIST index_item prompt (true|false) #REQUIRED url CDATA #REQUIRED>
 
-<!ELEMENT discussion (heading, short_heading, text)>
-<!ELEMENT heading (#PCDATA)>
-<!ELEMENT short_heading (#PCDATA)>
+<!ELEMENT discussion ((short_heading,heading,text)|(heading,short_heading,text))>
+<!ELEMENT heading (#PCDATA|text|%inline;)*>
+<!ELEMENT short_heading (#PCDATA|text|%inline;)*>
 
-<!ELEMENT question (text,(choice|answer))>
-
-<!ELEMENT title (text)>
-
-<!ELEMENT unit_name (text)>
-<!ATTLIST unit_name
-    quizzes      CDATA #REQUIRED
-    url          CDATA #REQUIRED
->
-<!ELEMENT unitcode (text)>
-
-<!ELEMENT choice (item*)>
-<!ATTLIST choice type (single|multiple) #REQUIRED
-    columns      CDATA #REQUIRED
->
-<!ELEMENT item (text,response?)>
-<!ATTLIST item
-    correct (true|false) #REQUIRED
-    symbol        CDATA #REQUIRED
->
-
-<!ELEMENT response (#CDATA)>
-
-<!ELEMENT answer (when*)>
-<!ATTLIST answer
-    prompt     CDATA #REQUIRED
-    comparison CDATA #REQUIRED
->
-
+<!-- Text after a choice can be unwrapped character data or TeX4ht markup.
+     The reader checks that each question has exactly one answer or choice. -->
+<!ELEMENT question (#PCDATA|text|choice|answer|when|%inline;)*>
+<!ELEMENT choice (a*,(item,feedback?,a*)+)>
+<!ATTLIST choice type (single|multiple) #REQUIRED columns CDATA #REQUIRED>
+<!ELEMENT item (symbol?,text)>
+<!ATTLIST item correct (true|false) #REQUIRED symbol CDATA #IMPLIED>
+<!ELEMENT symbol (#PCDATA)>
+<!ELEMENT feedback (text)>
+<!ELEMENT answer (text)>
+<!ATTLIST answer prompt (true|false) #REQUIRED comparison CDATA #REQUIRED>
 <!ELEMENT when (text)>
 <!ATTLIST when type (right|wrong) #REQUIRED>
+<!ELEMENT text (#PCDATA)>
 
-<!ELEMENT text (#CDATA)>
+<!-- Inline TeX4ht markup can appear outside CDATA in metadata and in the
+     trailing text of a choice question. Shared attributes are intentionally
+     permissive, as output varies between TeX4ht and MathML versions. -->
+<!ENTITY % mathattrs "mathvariant CDATA #IMPLIED mathsize CDATA #IMPLIED mathcolor CDATA #IMPLIED
+    mathbackground CDATA #IMPLIED displaystyle CDATA #IMPLIED scriptlevel CDATA #IMPLIED
+    stretchy CDATA #IMPLIED form CDATA #IMPLIED fence CDATA #IMPLIED separator CDATA #IMPLIED
+    lspace CDATA #IMPLIED rspace CDATA #IMPLIED minsize CDATA #IMPLIED maxsize CDATA #IMPLIED
+    symmetric CDATA #IMPLIED largeop CDATA #IMPLIED movablelimits CDATA #IMPLIED
+    accent CDATA #IMPLIED accentunder CDATA #IMPLIED linethickness CDATA #IMPLIED
+    numalign CDATA #IMPLIED denomalign CDATA #IMPLIED bevelled CDATA #IMPLIED
+    subscriptshift CDATA #IMPLIED superscriptshift CDATA #IMPLIED
+    columnalign CDATA #IMPLIED rowalign CDATA #IMPLIED groupalign CDATA #IMPLIED
+    columnspacing CDATA #IMPLIED rowspacing CDATA #IMPLIED columnlines CDATA #IMPLIED
+    rowlines CDATA #IMPLIED frame CDATA #IMPLIED framespacing CDATA #IMPLIED
+    equalrows CDATA #IMPLIED equalcolumns CDATA #IMPLIED align CDATA #IMPLIED
+    columnspan CDATA #IMPLIED rowspan CDATA #IMPLIED columnwidth CDATA #IMPLIED
+    side CDATA #IMPLIED minlabelspacing CDATA #IMPLIED
+    notation CDATA #IMPLIED open CDATA #IMPLIED close CDATA #IMPLIED separators CDATA #IMPLIED
+    width CDATA #IMPLIED height CDATA #IMPLIED depth CDATA #IMPLIED
+    voffset CDATA #IMPLIED lquote CDATA #IMPLIED rquote CDATA #IMPLIED
+    actiontype CDATA #IMPLIED selection CDATA #IMPLIED">
+<!ELEMENT a ANY>
+<!ATTLIST a %common; href CDATA #IMPLIED name CDATA #IMPLIED target CDATA #IMPLIED onClick CDATA #IMPLIED onclick CDATA #IMPLIED>
+<!ELEMENT span ANY>
+<!ATTLIST span %common;>
+<!ELEMENT em ANY>
+<!ATTLIST em %common;>
+<!ELEMENT strong ANY>
+<!ATTLIST strong %common;>
+<!ELEMENT b ANY>
+<!ATTLIST b %common;>
+<!ELEMENT i ANY>
+<!ATTLIST i %common;>
+<!ELEMENT u ANY>
+<!ATTLIST u %common;>
+<!ELEMENT s ANY>
+<!ATTLIST s %common;>
+<!ELEMENT small ANY>
+<!ATTLIST small %common;>
+<!ELEMENT big ANY>
+<!ATTLIST big %common;>
+<!ELEMENT sub ANY>
+<!ATTLIST sub %common;>
+<!ELEMENT sup ANY>
+<!ATTLIST sup %common;>
+<!ELEMENT code ANY>
+<!ATTLIST code %common;>
+<!ELEMENT tt ANY>
+<!ATTLIST tt %common;>
+<!ELEMENT kbd ANY>
+<!ATTLIST kbd %common;>
+<!ELEMENT samp ANY>
+<!ATTLIST samp %common;>
+<!ELEMENT var ANY>
+<!ATTLIST var %common;>
+<!ELEMENT dfn ANY>
+<!ATTLIST dfn %common;>
+<!ELEMENT abbr ANY>
+<!ATTLIST abbr %common;>
+<!ELEMENT cite ANY>
+<!ATTLIST cite %common;>
+<!ELEMENT br EMPTY>
+<!ATTLIST br %common;>
+<!ELEMENT img EMPTY>
+<!ATTLIST img %common; src CDATA #REQUIRED alt CDATA #IMPLIED width CDATA #IMPLIED height CDATA #IMPLIED>
+<!ELEMENT object ANY>
+<!ATTLIST object %common; data CDATA #IMPLIED type CDATA #IMPLIED width CDATA #IMPLIED height CDATA #IMPLIED>
+<!ELEMENT p ANY>
+<!ATTLIST p %common;>
+<!ELEMENT div ANY>
+<!ATTLIST div %common;>
+<!ELEMENT ul ANY>
+<!ATTLIST ul %common; type CDATA #IMPLIED>
+<!ELEMENT ol ANY>
+<!ATTLIST ol %common; type CDATA #IMPLIED start CDATA #IMPLIED>
+<!ELEMENT li ANY>
+<!ATTLIST li %common; value CDATA #IMPLIED>
+<!ELEMENT dl ANY>
+<!ATTLIST dl %common;>
+<!ELEMENT dt ANY>
+<!ATTLIST dt %common;>
+<!ELEMENT dd ANY>
+<!ATTLIST dd %common;>
+<!ELEMENT table ANY>
+<!ATTLIST table %common; align CDATA #IMPLIED valign CDATA #IMPLIED border CDATA #IMPLIED cellpadding CDATA #IMPLIED cellspacing CDATA #IMPLIED>
+<!ELEMENT tbody ANY>
+<!ATTLIST tbody %common; align CDATA #IMPLIED valign CDATA #IMPLIED>
+<!ELEMENT thead ANY>
+<!ATTLIST thead %common; align CDATA #IMPLIED valign CDATA #IMPLIED>
+<!ELEMENT tfoot ANY>
+<!ATTLIST tfoot %common; align CDATA #IMPLIED valign CDATA #IMPLIED>
+<!ELEMENT tr ANY>
+<!ATTLIST tr %common; align CDATA #IMPLIED valign CDATA #IMPLIED>
+<!ELEMENT td ANY>
+<!ATTLIST td %common; colspan CDATA #IMPLIED rowspan CDATA #IMPLIED align CDATA #IMPLIED valign CDATA #IMPLIED>
+<!ELEMENT th ANY>
+<!ATTLIST th %common; colspan CDATA #IMPLIED rowspan CDATA #IMPLIED align CDATA #IMPLIED valign CDATA #IMPLIED>
+<!ELEMENT math ANY>
+<!ATTLIST math %common; %mathattrs; display CDATA #IMPLIED alttext CDATA #IMPLIED>
+<!ELEMENT mrow ANY>
+<!ATTLIST mrow %common; %mathattrs;>
+<!ELEMENT mi ANY>
+<!ATTLIST mi %common; %mathattrs;>
+<!ELEMENT mn ANY>
+<!ATTLIST mn %common; %mathattrs;>
+<!ELEMENT mo ANY>
+<!ATTLIST mo %common; %mathattrs;>
+<!ELEMENT mtext ANY>
+<!ATTLIST mtext %common; %mathattrs;>
+<!ELEMENT ms ANY>
+<!ATTLIST ms %common; %mathattrs;>
+<!ELEMENT mspace EMPTY>
+<!ATTLIST mspace %common; %mathattrs;>
+<!ELEMENT mfrac ANY>
+<!ATTLIST mfrac %common; %mathattrs;>
+<!ELEMENT msqrt ANY>
+<!ATTLIST msqrt %common; %mathattrs;>
+<!ELEMENT mroot ANY>
+<!ATTLIST mroot %common; %mathattrs;>
+<!ELEMENT mstyle ANY>
+<!ATTLIST mstyle %common; %mathattrs;>
+<!ELEMENT merror ANY>
+<!ATTLIST merror %common; %mathattrs;>
+<!ELEMENT mpadded ANY>
+<!ATTLIST mpadded %common; %mathattrs;>
+<!ELEMENT mphantom ANY>
+<!ATTLIST mphantom %common; %mathattrs;>
+<!ELEMENT mfenced ANY>
+<!ATTLIST mfenced %common; %mathattrs;>
+<!ELEMENT menclose ANY>
+<!ATTLIST menclose %common; %mathattrs;>
+<!ELEMENT msub ANY>
+<!ATTLIST msub %common; %mathattrs;>
+<!ELEMENT msup ANY>
+<!ATTLIST msup %common; %mathattrs;>
+<!ELEMENT msubsup ANY>
+<!ATTLIST msubsup %common; %mathattrs;>
+<!ELEMENT munder ANY>
+<!ATTLIST munder %common; %mathattrs;>
+<!ELEMENT mover ANY>
+<!ATTLIST mover %common; %mathattrs;>
+<!ELEMENT munderover ANY>
+<!ATTLIST munderover %common; %mathattrs;>
+<!ELEMENT mmultiscripts ANY>
+<!ATTLIST mmultiscripts %common; %mathattrs;>
+<!ELEMENT mprescripts EMPTY>
+<!ATTLIST mprescripts %common; %mathattrs;>
+<!ELEMENT none EMPTY>
+<!ATTLIST none %common; %mathattrs;>
+<!ELEMENT mtable ANY>
+<!ATTLIST mtable %common; %mathattrs;>
+<!ELEMENT mtr ANY>
+<!ATTLIST mtr %common; %mathattrs;>
+<!ELEMENT mlabeledtr ANY>
+<!ATTLIST mlabeledtr %common; %mathattrs;>
+<!ELEMENT mtd ANY>
+<!ATTLIST mtd %common; %mathattrs;>
+<!ELEMENT maction ANY>
+<!ATTLIST maction %common; %mathattrs;>
+<!ELEMENT semantics ANY>
+<!ATTLIST semantics %common; %mathattrs;>
+<!ELEMENT annotation ANY>
+<!ATTLIST annotation %common; %mathattrs; encoding CDATA #IMPLIED>
+<!ELEMENT annotation-xml ANY>
+<!ATTLIST annotation-xml %common; %mathattrs; encoding CDATA #IMPLIED>
+<!ELEMENT maligngroup EMPTY>
+<!ATTLIST maligngroup %common; %mathattrs;>
+<!ELEMENT malignmark EMPTY>
+<!ATTLIST malignmark %common; %mathattrs;>

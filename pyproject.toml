@@ -1,19 +1,29 @@
+# ----------------------------------------------------------------------------
+#   WebQuiz | Python package metadata
+# ----------------------------------------------------------------------------
+#   Copyright (C) Andrew Mathas, University of Sydney
+#
+#   Distributed under the terms of the GNU General Public License (GPL),
+#   version 3 or later. https://www.gnu.org/licenses/
+#
+#   This file is part of the WebQuiz system.
+#   <Andrew.Mathas@sydney.edu.au>
+# ----------------------------------------------------------------------------
+
 [project]
 name = "webquiz"
 version = "6.0.0"
 description = "A LaTeX package for writing online quizzes"
-requires-pythonb = ">=3.12"
-readme = "README.rst"
-authors = [{
-  name="Andrew Mathas",
-  email="andrew.mathas@gmail.com"
-}]
+requires-python = ">=3.12"
+dependencies = []
+readme = "README.md"
+authors = [{name = "Andrew Mathas", email = "andrew.mathas@gmail.com"}]
 keywords = [
   "LaTeX",
   "quiz",
   "web"
 ]
-licence = "GNU General Public License, Version 3, 29 June 2007"
+license = {text = "GPL-3.0-or-later"}
 classifiers = [
   "Development Status :: 5 - Production/Stable",
   "Environment :: Console",
@@ -33,6 +43,6 @@ classifiers = [
 requires = ["setuptools"]
 build-backend = "setuptools.build_meta"
 [tool.setuptools.package-data]
-package_data     = {"webfiles" : ["/"]}
+webquiz = ["webquiz.dtd"]
 [project.scripts]
-webquiz = "webquiz._main__:main"
+webquiz = "webquiz.webquiz_console:main"

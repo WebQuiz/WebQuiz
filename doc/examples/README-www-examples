@@ -1,3 +1,30 @@
-The WebQuiz doc directory contains additional example files that are used in
-the WebQuiz manual. On most systems you iwll find these files in the directory
-    TEXMFMAIN/doc/examples
+----------------------------------------------------------------------------
+  WebQuiz | Published quiz example documentation
+----------------------------------------------------------------------------
+  Copyright (C) Andrew Mathas, University of Sydney
+
+  Distributed under the terms of the GNU General Public License (GPL),
+  version 3 or later. https://www.gnu.org/licenses/
+
+  This file is part of the WebQuiz system.
+  <Andrew.Mathas@sydney.edu.au>
+----------------------------------------------------------------------------
+
+WebQuiz static web assets
+========================
+
+This directory contains the css/ and javascript/ assets for optional local
+hosting. Generated quizzes use the versioned WebQuiz CDN by default, so these
+files do not need to be installed on your web server.
+
+To host them yourself, copy this directory to a web-accessible location and
+select its URL when converting a quiz, for example:
+
+  webquiz --webquiz-url https://example.org/webquiz quiz.tex
+
+Upload the generated quiz HTML and its complete resource directory together.
+Deploy matching CSS and JavaScript when upgrading existing quizzes.
+
+The example quiz sources are supplied in the package's doc/examples directory,
+and the online manual source is doc/webquiz-online-manual.tex. Use texdoc webquiz
+to find the installed package manual; documentation paths vary by TeX system.

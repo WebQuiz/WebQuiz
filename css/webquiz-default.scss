@@ -1,6 +1,6 @@
-/*
+/*!
  * -----------------------------------------------------------------------
- *   webquiz-default.css | colour specifications for light theme
+ *   webquiz-default.css | colour specifications for default theme
  * -----------------------------------------------------------------------
  *
  *   Copyright (C) Andrew Mathas, University of Sydney
@@ -14,69 +14,19 @@
  * ----------------------------------------------------------------------
  */
 
-// sass variables for the colours used in the quizzes
+@use "sass:color";
 
-  $Text:           black;
-  $BackGround:     white;
-  $LinkColor:      #990000;
+// Warm brown on soft ivory.
+// The shared stylesheet derives controls and status surfaces from this palette.
+$theme-Text:       #332b25;
+$theme-BackGround: #fffdfa;
+$theme-Heading:    #79543d;
+// Preserve the familiar default while the other themes use stronger canvases.
+$theme-Muted:      color.mix($theme-Text, $theme-BackGround, 75%);
 
-  $Heading:        #CE1126;
-  $Subheading:     lighten($Heading, 10%);
-  $QuestionPart:   lighten($Heading, 20%);
-
-  $ButtonBG:       #FFF8DC;
-  $ButtonBorder:   #F2BB66;
-  $ButtonHover:    #5B2C6F;
-  $ButtonSelected: #DB0B3E;
-
-  $FeedbackBG:     #E9E0D8;
-  $FeedbackBorder: #C9A798;
-  $FeedbackText:   $Heading;
-
-  $SideMenuText:   #000000;
-
-  $WarningBG:      #EC7063;
-  $WarningBorder:  #5B2C6F;
-  $WarningFG:      #FFCC00;
-
-  $White:          #FFFFFF;
-
-  $BreadCrumbBG:   #994d00;
-  $BreadCrumbFG:   $White;
-  @function breadcrumb-step($step) {
-    @return lighten($BreadCrumbBG, ($step*5%));
-  }
-
-  $Dazzle:         #FF1A1A;
-
-  $DropDownFG:     $BreadCrumbBG;
-
-  $Copyright:      $BreadCrumbBG;
-  $School:         lighten($Copyright, 10%);
-
-  $ListMarker:    '\027A3';
-
-  $HeadingFont: Verdana, Arial, Helvetica, sans-serif;
-
-  $AnsweredButtonBG:  #FFF8DC;
-  $AnsweredButtonFG:  blue;
-
-  $BlankButtonBG:  #FFF8DC;
-  $BlankButtonFG:  black;
-
-  $AnsweredButtonBG:  #FFF8DC;
-  $AnsweredButtonFG:  blue;
-
-  $CrossButtonBot: slateblue;
-  $CrossButtonFG:  red;
-  $CrossButtonTop: white;
-
-  $StarButtonBot: green;
-  $StarButtonFG:  yellow;
-  $StarButtonTop: yellow;
-
-  $TickButtonBot: yellow;
-  $TickButtonFG:  green;
-  $TickButtonTop: red;
-
-@import "webquiz";
+@use "webquiz" as * with (
+    $Text: $theme-Text,
+    $BackGround: $theme-BackGround,
+    $Heading: $theme-Heading,
+    $Muted: $theme-Muted
+);

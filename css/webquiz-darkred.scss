@@ -1,6 +1,6 @@
-/*
+/*!
  * -----------------------------------------------------------------------
- *   webquiz-darkred.css | colour specifications for dark red theme
+ *   webquiz-darkred.css | colour specifications for darkred theme
  * -----------------------------------------------------------------------
  *
  *   Copyright (C) Andrew Mathas, University of Sydney
@@ -14,65 +14,24 @@
  * ----------------------------------------------------------------------
  */
 
-// sass variables for the colours used in the quizzes
+// Deep wine with rose and raspberry accents.
+@use "sass:color";
+$theme-Text:             #f9e8ee;
+$theme-BackGround:       #3b1629;
+$theme-Heading:          #ffb1c5;
+$theme-Surface:          #270b19;
+$theme-Highlight:        #ef577e;
+$theme-ButtonBackground: $theme-Heading;
+$theme-ButtonText:       $theme-BackGround;
+$theme-ButtonHover:      color.mix($theme-Text, $theme-Heading, 20%);
 
-  $Text:           white;
-  $BackGround:     #2d2d2d;
-  $LinkColor:      darkorange;
-
-  $Heading:        #E31230;
-  $Subheading:     lighten($Heading, 10%);
-
-  $QuestionPart:   lighten($Heading, 20%);
-
-  $BreadCrumbBG:   #990000;
-  $BreadCrumbFG:   #ffe6e6;
-  @function breadcrumb-step($step) {
-    @return lighten($BreadCrumbBG, $step*5%);
-  }
-
-  $ButtonBG:       $BreadCrumbBG;
-  $ButtonBorder:   #FF0033;
-  $ButtonHover:    #F2BAC2;
-  $ButtonSelected: #FF007F;
-
-  $DropDownFG:     #FFE5E7;
-
-  $Dazzle:         #e31230;
-
-  $SideMenuText:   lighten($Text, 10%);
-
-  $WarningBG:      red;
-  $WarningBorder:  darken($WarningBG, 60%);
-  $WarningFG:      lighten($WarningBG, 90%);
-
-  $FeedbackBG:     #99182C;
-  $FeedbackBorder: darken($FeedbackBG, 40%);
-  $FeedbackText:   #f2bac2;
-
-  $Copyright:      #FF0033;
-  $School:         darken($Copyright, 10%);
-
-  $ListMarker:    '\027A3';
-
-  $HeadingFont: Verdana, Arial, Helvetica, sans-serif;
-
-  $AnsweredButtonBG:  #FFF8DC;
-  $AnsweredButtonFG:  blue;
-
-  $BlankButtonBG:  $BreadCrumbBG;
-  $BlankButtonFG:  #FEE7EC;
-
-  $CrossButtonBot: #f2bac2;
-  $CrossButtonFG:  red;
-  $CrossButtonTop: #e60000;
-
-  $StarButtonBot: purple;
-  $StarButtonFG:  white;
-  $StarButtonTop: red;
-
-  $TickButtonBot: #e31230;
-  $TickButtonFG:  #ffff88;
-  $TickButtonTop: #f3687c;
-
-@import "webquiz";
+@use "webquiz" as * with (
+    $Text: $theme-Text,
+    $BackGround: $theme-BackGround,
+    $Heading: $theme-Heading,
+    $Surface: $theme-Surface,
+    $Highlight: $theme-Highlight,
+    $ButtonBackground: $theme-ButtonBackground,
+    $ButtonText: $theme-ButtonText,
+    $ButtonHover: $theme-ButtonHover
+);

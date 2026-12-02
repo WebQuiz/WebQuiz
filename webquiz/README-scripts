@@ -1,16 +1,114 @@
-The WebQuiz executable is webquiz.py. On unix-like systems it is enough to
-create a soft link to this file using something like:
-    ln -s $(pwd)/webquiz.py /usr/local/bin/webquiz
+----------------------------------------------------------------------------
+  WebQuiz | Standalone runtime documentation
+----------------------------------------------------------------------------
+  Copyright (C) Andrew Mathas, University of Sydney
 
-The batch file webquiz.bat comes from
-    https://tex.stackexchange.com/questions/40937/how-to-publish-a-package-that-includes-scripts-and-or-executables/40971
+  Distributed under the terms of the GNU General Public License (GPL),
+  version 3 or later. https://www.gnu.org/licenses/
 
-The files in this directory are:
-    - webquiz.py*          = processes command-line options and settings
-    - webquiz_layout.py    = determines the final layout of the web pages
-    - webquiz_makequiz.py  = converts the XML into HTML
-    - webquiz_templates.py = template strings for HTML and
-    - webquiz_util.py      = utility functions
-    - webquiz_xml.py       = read and interpret the webquiz XML file
-    - CHANGES.rst          = list of changes to program
-    - LICENCE              = copy of the GPL licence
+  This file is part of the WebQuiz system.
+  <Andrew.Mathas@sydney.edu.au>
+----------------------------------------------------------------------------
+
+WebQuiz standalone runtime
+==========================
+
+webquiz.py is the standalone executable. Prefer installation through your TeX
+package manager. On Unix-like systems an executable launcher named webquiz may
+be a symbolic link to webquiz.py; Windows installations use webquiz.bat.
+
+Quiz generation uses only Python's standard library. webquiz_aes.py bundles
+pyaes 1.6.1's AES block cipher under its original MIT licence; webquiz_codec.py
+implements the GCM wrapper. No additional Python packages are needed.
+
+Browser-marked data uses AES-256-GCM, with a fresh random key in its matching
+HTML page. The wq-*.js file alone does not include that key. The full page can
+still be inspected to recover answers. Use HTTPS, or localhost for previews.
+The key is independent of URLs and filesystem paths, so moving a quiz does not
+invalidate its encryption. Grade-mode public data contains no model answers
+or feedback and stays readable for publication checks. Rebuild old unreleased
+data files and publish to a fresh directory; there is no old-format fallback.
+
+The runtime files are:
+
+  webquiz.py             Command-line options, settings and conversion startup
+  webquiz_makequiz.py    TeX4ht conversion and publication of complete quizzes
+  webquiz_xml.py         Reader for the intermediate quiz XML
+  webquiz_layout.py      Default page layout
+  webquiz_templates.py   Shared HTML templates
+  webquiz_config.py      Shared rc-file reader and marking-mode validation
+  webquiz_aes.py         Bundled AES block cipher (pyaes, MIT licence)
+  webquiz_codec.py       AES-GCM quiz data and separate HTML key handling
+  webquiz_util.py        Shared utilities
+  webquiz_record.py      Optional server-side quiz-results receiver and marker
+  webquiz_grading.py     Restricted server-side answer-key validation and grading
+  webquiz.dtd            Intermediate XML vocabulary
+  webquiz.bat            Windows launcher
+
+The www/css and www/javascript directories contain optional local web assets.
+Generated quizzes use the WebQuiz CDN by default, so installing these files on
+a web server is unnecessary. The package's CHANGES.md and LICENCE files are in
+the package root, not this runtime directory.
+
+Marking modes and receiver settings
+==================================
+
+The `markingmode` class option accepts store (default) or grade. Store marks in
+the browser and an optional `markingapi={URL}` records the scores. Grade requires
+an API, enables the identifier Start page and submits responses for server
+marking. Correct answers, comparison rules and feedback are omitted from public
+files. The retired `external marking` class flag is an error: use marking
+mode=grade. Grade rejects --debugging, which could retain answer-bearing output.
+
+Use --web-directory for public HTML/resources and --api-directory for private
+QUIZ.json and immutable QUIZ-VERSION.json configurations. The defaults are the
+source directory and .webquiz-private beside it. Relative build paths are source-
+relative. Equivalent rc settings are web-directory, api-directory, marking-mode
+and marking-api; class keys are webdirectory, apidirectory, markingmode and
+markingapi. The converter reads these class options
+during conversion. CLI overrides class options, which override rc defaults. Store mode also writes private configuration
+when an API is set, without model answers; self-study quizzes need none.
+
+Never upload private configuration, source TeX, XML or answer-containing PDFs.
+An API directory name does not prevent HTTP access. Keep it outside the public
+web tree. Converting a browser-marked quiz to grade requires a fresh quiz URL or
+explicitly removing previous answer-bearing published assets first. Previously
+downloaded answers cannot be withdrawn.
+
+Install webquiz_record.py with webquiz_grading.py and webquiz_config.py. Copy each
+private configuration to the server before its public page. Retain versioned
+files while cached pages may submit. Configure a trusted CGI wrapper with e.g.:
+
+  exec python3 /opt/webquiz/webquiz_record.py --rcfile /srv/quiz-private/webquizrc
+
+The server rc-file might contain:
+
+  api-directory = /srv/quiz-private
+  results-directory = results
+
+The receiver accepts --api-directory, --results-directory and --marking-mode
+store|grade. The optional mode flag restricts the endpoint to that mode, rejecting
+conflicting private quiz configurations. The private file decides how to mark.
+A relative API directory is relative to an explicit --rcfile, or cwd without one.
+The marking API chooses the results destination: --results-directory overrides
+results-directory in the receiver's server rc-file, then the default is results.
+Relative results paths are under the API directory. Quiz conversion does not
+choose this destination.
+
+Store CSV contains Student, Q1, ... and Total. Grade CSV contains responses, marks
+and a total, plus attempt/version metadata. Response cells contain JSON values.
+Use separate result directories when changing mode: their CSV columns differ.
+Acknowledgements contain no answers or marks. The marker uses a restricted
+arithmetic parser rather than eval or the full mathjs language; see the manual.
+
+Keep results/NAME.csv and results/NAME.attempts.json together when moving,
+backing up or resetting results. The journal prevents duplicate retry rows and
+recovers interrupted appends. Neither this receiver nor browser storage
+authenticates students or enforces one attempt per person. Institutional server
+controls are needed for those policies and authoritative assessment deadlines.
+
+Successful rebuilds retire older public wq-<SHA256>.js files. Open/cached pages
+check the quiz revision embedded in the HTML and reload when a new quiz is ready;
+no separate version file is produced. For a manual upload, publish resources
+before HTML, then remove obsolete hashed data from the web server. Private API configuration versions
+are retained separately for pending submissions.

@@ -1,4 +1,17 @@
 @echo off
+rem ------------------------------------------------------------------------------
+rem     webquiz.bat : Find and launch the WebQuiz Python executable
+rem ------------------------------------------------------------------------------
+rem     Copyright (C) Andrew Mathas, University of Sydney
+rem
+rem     Distributed under the terms of the GNU General Public License (GPL)
+rem     version 3 or later: https://www.gnu.org/licenses/gpl-3.0.html
+rem
+rem     This file is part of the WebQuiz system.
+rem
+rem     Andrew.Mathas@sydney.edu.au
+rem ------------------------------------------------------------------------------
+
 rem WebQuiz batch file to find and launch python executable
 
 rem Set TEXMF to root TeX directory and look for webquiz.py in scripts/webquiz

@@ -1,5 +1,19 @@
+<!--
+============================================================================
+  WebQuiz | Repository overview and maintainer documentation
+============================================================================
+  Copyright (C) Andrew Mathas, University of Sydney
+
+  Distributed under the terms of the GNU General Public License (GPL),
+  version 3 or later. https://www.gnu.org/licenses/
+
+  This file is part of the WebQuiz system.
+  <Andrew.Mathas@sydney.edu.au>
+============================================================================
+-->
+
 <!-- BEGIN WEBQUIZ BADGES -->
-[![Checkout version](https://img.shields.io/badge/version-6.0.0--r1-success)](https://github.com/WebQuiz/release)
+[![Checkout version](https://img.shields.io/badge/version-6.0.0--r2-success)](https://github.com/WebQuiz/WebQuiz)
 [![CTAN](https://img.shields.io/ctan/v/webquiz?color=blue)](https://ctan.org/pkg/webquiz)
 [![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-important?logo=python&logoColor=white)](https://www.python.org/)
 [![LaTeX](https://img.shields.io/badge/LaTeX-008080?logo=latex&logoColor=white)](https://www.latex-project.org/)
@@ -45,13 +59,13 @@ and
     brew install imagemagick pandoc uv
     pnpm install -g uglify sass
 
-The `makeimages` script has several Python dependencies, however, [uv](https://astral.sh/blog/uv)
+The `check_images.py` script has several Python dependencies, however, [uv](https://astral.sh/blog/uv)
 automatically installs these in a virtual environment the first time that the
 script is run.
 
 ## Checkout development
 
-First clone or download the [WebQuiz github repository](https://github.com/webquiz/release). On a unix-like system,
+First clone or download the [WebQuiz github repository](https://github.com/WebQuiz/WebQuiz). On a unix-like system,
 such as linux or macosx, to set up links for the latex and web files for the
 development version run:
 
@@ -101,19 +115,40 @@ combine with `--rcfile PATH` to select a particular existing settings file.
 `--settings` alone lists all values; `--settings help` describes them.
 
 For shared previews, push a commit containing matching JavaScript and compiled
-CSS, then use `https://cdn.jsdelivr.net/gh/webquiz/release@<commit-sha>/` as the
+CSS, then use `https://cdn.jsdelivr.net/gh/WebQuiz/WebQuiz@<commit-sha>/` as the
 asset URL. A commit URL fixes the preview to that snapshot without creating or
 changing a release tag.
 
-The structure of the files in the [WebQuiz github repository](https://github.com/webquiz/release) is not suitable
+The structure of the files in the [WebQuiz github repository](https://github.com/WebQuiz/WebQuiz) is not suitable
 for uploading to [ctan](https://www.ctan.org/). [WebQuiz](https://www.ctan.org/pkg/webquiz/) is not distributed as a [Python3](https://www.python.org/) package
 because it fits more naturally into the [LaTeX](https://www.latex-project.org/) ecosystem, since [LaTeX](https://www.latex-project.org/) is a hard
 dependency for the program (and [LaTeX](https://www.latex-project.org/) cannot be installed with `pip`!).
 
 The CDN supplies shared JavaScript and styles. Upload the generated HTML **and**
 its matching quiz subdirectory (plus any shared `quizindex.js` and authored
-images). Serve these through HTTP or HTTPS; opening the HTML directly with a
+images). Browser-marked quizzes require HTTPS, or a localhost server for local
+previews; opening the HTML directly with a
 `file://` URL cannot fetch the encoded quiz specification in normal browsers.
+
+Browser-marked quiz specifications, including answers and feedback, use
+AES-256-GCM with a fresh random key for each build. The key stays in the
+matching HTML page, separately from the `wq-*.js` ciphertext. Copying the data
+file alone is insufficient to decrypt it. Someone with the complete page can
+still recover the key and answers; use `markingmode=grade` for private server
+marking. Grade-mode public data contains no model answers or feedback and is
+readable so publication checks can verify its contents.
+
+Quiz generation needs only Python's standard library. WebQuiz bundles the AES
+block implementation from [pyaes 1.6.1](https://github.com/ricmoo/pyaes/tree/v1.6.1)
+under its MIT licence, with a GCM wrapper checked against test vectors and native
+Web Crypto. No extra Python package or encryption executable is needed. The
+bundled implementation is intended for public quiz data, not general-purpose
+secret storage; pure Python does not provide constant-time execution.
+
+Existing unreleased quiz data uses a different format and must be rebuilt.
+Successful rebuilds remove obsolete generated `wq-<SHA256>.js` files from the
+local quiz directory. Remove obsolete copies from the web server too when
+uploading manually. The new runtime rejects the previous data format.
 
 Keep the exact WebQuiz release version in CDN URLs, and publish matching CSS
 and JavaScript under a fresh release tag whenever the runtime changes. Never
@@ -129,19 +164,19 @@ access and permits those third parties to serve scripts on the quiz page.
 
 The commands in this section require the source checkout. The CTAN archive
 contains the installed package layout and does not include `setup.py`,
-`make_release` or the `tools/` helpers. Run maintenance commands from the
+`check_release` or the `tools/` helpers. Run maintenance commands from the
 repository root unless a different directory is shown.
 
 ### Preparing a release
 
 Before tagging, run the offline release checks without changing release files:
 
-    ./make_release --check-only --skip-cdn
+    ./check_release --check-only --skip-cdn
 
 Once the final source and compiled CSS are committed, tag and push that version.
 Verify its published assets and a generated quiz with:
 
-    ./make_release --check-cdn
+    ./check_release --check-cdn
 
 This compares the JavaScript and all CSS themes with the checkout byte for
 byte. It then compiles a temporary quiz and checks loading, Unicode feedback,
@@ -152,9 +187,9 @@ managed by uv. No tags, pushes or uploads are performed by the checker.
 
 To check a pushed preview commit before making a release tag:
 
-    ./make_release --check-cdn --cdn-url https://cdn.jsdelivr.net/gh/webquiz/release@<commit-sha>/
+    ./check_release --check-cdn --cdn-url https://cdn.jsdelivr.net/gh/WebQuiz/WebQuiz@<commit-sha>/
 
-Normal `./make_release` and `./make_release --check-only` include the online
+Normal `./check_release` and `./check_release --check-only` include the online
 check using the exact version from `latex/webquiz.ini`. A mismatch blocks normal
 packaging. `--skip-cdn` is limited to `--check-only`; `--force` remains the explicit
 escape hatch for packaging despite failed checks. Development conversions,
@@ -167,7 +202,9 @@ README/language/theme lists, manuals and LaTeX logs, existing screenshot
 comparisons, CDN assets/browser compatibility, and the regression tests. Node.js, Poppler's `pdfinfo`,
 NumPy, Pillow and LaTeX (including TeX4ht/make4ht) are needed for the checks.
 Screenshot checking uses existing PNGs and does not start Chrome or rebuild
-quizzes.
+quizzes. It also checks a capture fingerprint against the current sources and
+settings. Missing or stale capture evidence fails even when a PNG still matches
+its reference; run `./check_release --images` to rebuild it.
 
 The ini and `pyproject.toml` versions must agree. The first [CHANGES.md](CHANGES.md)
 heading must name that version (`Version 6.0` also matches `6.0.0`). Release
@@ -176,7 +213,7 @@ match the release year.
 
 Build the checked CTAN ZIP and upload configuration with:
 
-    ./make_release
+    ./check_release
 
 `--skip-tests` skips only the test suite. `--force` permits packaging after
 failed checks, but required files must still exist. `--minify` optionally
@@ -186,28 +223,33 @@ excluded from the archive.
 
 These maintenance actions can be run separately:
 
-    ./make_release --tests
-    ./make_release --manual
-    ./make_release --images
-    ./make_release -it
+    ./check_release --tests
+    ./check_release --manual
+    ./check_release --images
+    ./check_release -it
     python3 setup.py ctan
 
-`make_release` forwards its options to
+`check_release` forwards its options to
 `python3 setup.py release`. All build commands use the shared Python helper in
 `tools/webquiz_build.py`; `doc/makedoc` remains a compatible standalone entry point.
 Reports use green ticks and red crosses in a terminal. Release commands print
-only failing image comparisons, followed by a summary. Messages announce the
-regression tests, CDN checks and PDF builds before those slower stages begin.
+only whether all images pass or how many fail. Run the screenshot tool directly
+for individual failures and optional diffs. Regression tests are grouped under
+thematic headings, with one result per group; failure details go into
+`tests/.check-test-logs/`. CDN assets and the browser probe each receive a
+one-line result; detailed CDN diagnostics are saved in the same log directory.
+A final **Test outcome** section separates the overall result from the checks.
+PDF builds announce when compilation starts.
 
 | Shortcut | Action |
 | --- | --- |
-| `./make_release -m` | Rebuild generated sources, CSS themes, images and both manuals |
-| `./make_release -p` | Build the main PDF with existing supporting files |
-| `./make_release -g` | Regenerate badges, CTAN README, man page, lists, usage and defaults |
-| `./make_release -b` | Rebuild CSS themes and theme example sources |
-| `./make_release -i` | Rebuild and compare all manual images |
-| `./make_release -t` | Run all regression tests |
-| `./make_release -it` | Rebuild images and run tests, returning failure if either fails |
+| `./check_release -m` | Rebuild generated sources, CSS themes, images and both manuals |
+| `./check_release -p` | Build the main PDF with existing supporting files |
+| `./check_release -g` | Regenerate badges, CTAN README, man page, lists, usage and defaults |
+| `./check_release -b` | Rebuild CSS themes and theme example sources |
+| `./check_release -i` | Rebuild and compare all manual images |
+| `./check_release -t` | Run all regression tests |
+| `./check_release -it` | Rebuild images and run tests, returning failure if either fails |
 
 `-m` includes the image build, so combining `-mi` rebuilds images once.
 Maintenance options can be combined and do not create a release archive.
@@ -276,7 +318,7 @@ webquiz-ini.code.tex
 code for reading and accessing the ini fle in latex
 
 webquiz-\*.lang  
-language support files. These are used by `webquiz_main.py` when writing
+language support files. These are used by `webquiz_makequiz.py` when writing
 the quiz web pages but we find them by putting them in the LaTeX search
 path
 
@@ -287,7 +329,9 @@ The `CSS` files for [WebQuiz](https://www.ctan.org/pkg/webquiz/) are written usi
 - `webquiz.scss`
 - `webquiz-THEME.scss`
 
-The theme files all set the colours and then load the main sass file `webquiz.scss`.
+The theme files set their palettes using Dart Sass modules and load
+`webquiz.scss` with `@use ... with (...)`. Ruby Sass is no longer supported.
+See `css/README` for custom themes and CSS custom properties.
 Use the documentation command:
 
     doc/makedoc -t
@@ -300,10 +344,149 @@ themes.
 There is one javascript file, `webquiz.js`, in the javascript directory. In
 addition, the `quizindex` environment generates the javascript file
 `quizindex.js`, that specifies the drop-down menu of quiz titles for the
-quizzes in the current directory. If it exits, This file is automatically
-loaded at the end of each quiz HTML file, For each quiz, [WebQuiz](https://www.ctan.org/pkg/webquiz/) writes
-another javascript file, `wq-file.js`, that describes the questions in the
-quiz. This file is automatically loaded by the quiz page.
+quizzes in the current directory. If it exists, this file is automatically
+loaded at the end of each quiz HTML file. For each quiz,
+[WebQuiz](https://www.ctan.org/pkg/webquiz/) writes encoded data describing its
+questions and answers, which the quiz page loads automatically.
+
+Each generated page references its own `wq-<SHA256>.js` answer file and embeds
+its quiz revision in HTML metadata. WebQuiz publishes resources before the HTML,
+then removes older generated hashed data files. The stable `wq-file.js` copy
+remains for inspection and capture tools. No separate version file is needed;
+old unreleased `wq-version.txt` files are removed on rebuilding. Local images
+and private API configuration versions are retained separately.
+
+An open quiz checks its HTML every minute while visible and when returning to
+its tab. It compares the quiz revision, independently of the WebQuiz software
+version, and reloads if a new build is available. Where the host supplies strong
+ETags, HTTP cache revalidation avoids downloading unchanged HTML again. Other
+hosts get fresh checks, since Last-Modified timestamps alone can miss two builds
+in the same second. The checker parses only the revision metadata, without
+loading page images or executing scripts.
+
+A cache-busting URL parameter prevents reusing stale HTML, and a guard prevents
+repeated reloads. A cached page whose data has been removed uses the same
+recovery path. Failed checks leave an already loaded quiz running and retry
+later. Saved progress is restored only if the quiz specification is unchanged;
+a changed quiz starts a new attempt.
+
+For a manual upload, copy the new resources before the HTML, then delete obsolete
+hashed data files from the server. Deploy the matching `javascript/webquiz.js` when upgrading. A failed conversion,
+formatter or publication preserves the previous HTML and answer data. Existing printable PDFs and TeX sidecars are
+preserved. Debugging retains TeX4ht diagnostics in the printed build-directory
+location.
+
+Numeric, complex and significant-figures answers require the numerical grading
+library. If it fails to load or stops working, WebQuiz reports that grading is
+unavailable and preserves the previous grade. Integer and text comparisons do
+not require this library. Quiz-data and result requests have a 30-second deadline,
+including response-body reads, so a stalled submission can be retried.
+
+Timed quizzes retain input as it is entered before the deadline. Expiry grades
+that saved snapshot and restores the displayed responses; edits arriving after
+the deadline do not count, even when a background tab delays the timer callback.
+
+Each attempt has a stable `attempt_id`, reused on retries and reloads. The sample
+CGI recorder deduplicates it under a file lock, with a private write-ahead journal
+that recovers partial writes. For browser-calculated scores, the CSV columns
+remain `Student`, `Q1`,
+..., `Total`. Keep `results/quiz.attempts.json` with `results/quiz.csv` when backing
+up, moving or resetting results. A custom receiver should also deduplicate
+`attempt_id`; older requests without it retain the legacy append behaviour.
+Attempt IDs distinguish retries from separate attempts, and do not authenticate
+students or enforce a single-attempt policy.
+
+### Marking modes and private server files
+
+`markingmode=store` is the default: the browser marks the quiz, and an optional
+`markingapi={URL}` records its scores. Use `markingmode=grade` to keep correct
+answers, comparison rules and feedback out of public quiz data and send responses
+for server marking instead:
+
+```latex
+\documentclass[markingmode=grade,
+  markingapi={/cgi-bin/webquiz_record.py}]{webquiz}
+```
+
+Grade mode enables the identifier Start page and Submit button, disables browser
+grading and requires a working server endpoint. Static hosting alone cannot run
+the supplied receiver. Invalid marking modes fail; the former `external marking`
+class option is retired and must be replaced. Grade mode rejects `--debugging`,
+whose retained compiler output could expose answers.
+
+Choose separate public and private build destinations with:
+
+```sh
+webquiz --marking-mode grade --marking-api /cgi-bin/webquiz_record.py \
+  --web-directory /srv/www/quizzes --api-directory /srv/quiz-private quiz.tex
+```
+
+The public directory receives `quiz.html` and `quiz/`. The private directory
+receives `quiz.json` and immutable `quiz-VERSION.json` files, containing the
+mode and, in grade mode, the correct answers. Versioned files keep cached quiz
+pages paired with their original marking data: retain them while those pages
+may still submit. Store mode with a marking API also generates private
+configuration, without model answers. Ordinary self-study quizzes need none.
+
+These flags can be saved as `marking-mode`, `marking-api`, `web-directory` and
+`api-directory` in `webquizrc`. The corresponding class keys are `markingmode`,
+`markingapi`, `webdirectory` and `apidirectory`. Command-line flags override
+class options, which override rc defaults. The converter reads the class options
+during conversion, just as it reads command-line settings. Relative build
+directories are relative to the source quiz. Without a web directory the public files stay beside the
+source; the default API directory is `.webquiz-private` beside it.
+
+The private directory name does not prevent HTTP access. Keep it outside the
+public web tree; never upload private JSON, source TeX, XML or answer-containing
+PDFs. The converter rejects an API directory inside an explicitly selected public
+web directory. When converting a browser-marked quiz to grade mode, use a fresh
+quiz name/URL or explicitly remove its old published assets first: previously
+published answers cannot be withdrawn from downloaded files.
+
+Install `webquiz_record.py`, `webquiz_grading.py` and `webquiz_config.py` together
+on the server. Deploy the private JSON before the matching public quiz, and
+launch the receiver with trusted server configuration, for example in a CGI
+wrapper:
+
+```sh
+#!/bin/sh
+exec python3 /opt/webquiz/webquiz_record.py --rcfile /srv/quiz-private/webquizrc
+```
+
+The receiver's rc-file might contain:
+
+```ini
+api-directory = /srv/quiz-private
+results-directory = results
+```
+
+It also accepts `--api-directory`, `--results-directory` and
+`--marking-mode store|grade`. The mode flag restricts which quiz configurations
+that endpoint accepts; it cannot override a grade quiz into trusting browser
+scores. The receiver uses each quiz's private JSON to select its mode. A relative
+receiver API directory is relative to an explicitly selected `--rcfile`;
+otherwise it uses the working directory.
+
+The marking API chooses where results are stored. For the sample receiver,
+`--results-directory` overrides `results-directory` in its server rc-file; the
+default is `results`. Relative results directories are relative to its API
+directory. Quiz conversion does not set this destination. Keep results private too.
+Store mode writes per-question marks and a total; grade mode writes responses, per-question marks
+and a total. Use separate result directories when changing mode: the CSV columns
+differ. The acknowledgement exposes no marks or answers. Numerical server marking
+uses a restricted arithmetic parser; consult the manual for supported expressions.
+
+Start pages explain browser storage and any submission to the marking endpoint.
+These factual notices do not replace an institution's assessment privacy notice.
+Institutions remain responsible for retention, authentication and any
+single-attempt policy. Grade mode hides the answer key and recomputes marks on
+the server; browser storage and self-entered IDs still do not provide student
+authentication or trusted deadlines.
+
+An explicit `--rcfile` must name an existing file and replaces personal defaults
+for that run. Missing explicit files fail without updating another file. Saved
+text values are quoted, so values such as `Laboratory #1` round-trip. Help and
+diagnostics remain available when personal settings or TeX tools are broken.
 
 JavaScript behaviour is exercised by `tests/encoding_runtime.cjs`, invoked by the
 Python regression suite.
@@ -337,10 +520,11 @@ a summary
 examples  
 directory of [WebQuiz](https://www.ctan.org/pkg/webquiz/) code snippets that are included in the manual
 
-examples/makeimages.py  
-python script for generating the images used in the manual. Requires
-[mogrify](https://imagemagick.org/script/mogrify.php). As with `makedoc`, `makeimages -h` prints a
-summary of the command-line options
+`examples/check_images.py`
+
+Python script for rebuilding manual screenshots and comparing them with reviewed
+references. It uses Chrome, Pillow and NumPy; ImageMagick is needed for optional
+`--diff` output. Run `check_images.py -h` for its command-line options.
 
 examples/\*.tex  
 LaTeX source files for manual. Use `python3 setup.py images --force` to automatically
@@ -353,7 +537,7 @@ should use the development version. It is not required to build the manual.
 From the repository root, build the main PDF with existing screenshots and
 lists using:
 
-    ./make_release --pdf
+    ./check_release --pdf
 
 Or, from `doc`, run `latexmk -pdf webquiz.tex`. The local `.latexmkrc`
 selects this checkout's `latex` directory. `makedoc` also sets `TEXINPUTS`
@@ -376,11 +560,16 @@ For a direct single LaTeX pass from `doc`, use:
 
 ### Screenshot testing
 
-`doc/examples/makeimages.py` compares each manual image with its
+`doc/examples/check_images.py` compares each manual image with its
 `*-good.png` reference. Existing `*-test.png` references are also accepted.
 The good images are reviewed renderings at a fixed scale of two pixels per CSS
 pixel; ordinary checking never replaces them. Missing references are reported as
-failures rather than silently accepting the current output.
+failures rather than silently accepting the current output. Successful source
+builds record local provenance in `doc/examples/.check-images-cache/`, including
+source and asset hashes, capture settings and the resulting PNG hash. These
+ignored cache files are separate from the reviewed references; after a clean
+checkout or source changes, rebuild with `./check_release --images`. A `--fast`
+capture reuses HTML and cannot certify a normal source build for release checks.
 
 Run these commands from the repository root, with the examples available at
 `http://localhost/WebQuiz/doc/examples`:
@@ -408,7 +597,9 @@ Independent sources run in parallel (up to four workers); `--workers` (`-w`)
 sets the limit. Aliases of the same source share a worker. Each build uses an
 isolated directory and the checkout's LaTeX files. `--scale` sets the pixel
 scale (default 2); changing it requires reviewing and updating references.
-Random choices and the clock are fixed during capture for repeatable images.
+Question and choice permutations use a fixed seed during capture, saved progress
+is cleared, and the clock is frozen. Ordinary quizzes retain their normal random
+behaviour.
 `*-good.png` files belong in Git: they record the previously reviewed result,
 so a rendering change remains visible in the diff. Generated screenshots,
 comparison images and worker directories are not reference sources.
@@ -425,13 +616,13 @@ navigation control, for example, can be either an intended layout change or a
 regression; check what the page actually does before accepting the image.
 
 Release shortcuts (`-i`, `-m`, and `-it`) suppress passing image results and
-report the failing names and reasons. Direct `makeimages.py` runs show every
+report the failing names and reasons. Direct `check_images.py` runs show every
 result by default; add `--quiet` to get failures only. The pause after the image
 stage in `-it` is the regression suite, including real TeX builds; in `-m`, the
 next stages compile the online and main manuals. Progress messages announce
 these stages before waiting for their captured output.
 Each image prints a compact tick or cross; detailed build failures are saved
-in `doc/examples/.makeimages-logs/`.
+in `doc/examples/.check-images-logs/`.
 `--check-only` compares existing PNGs without rebuilding or opening Chrome.
 The readiness marker is independent of MathJax's use of `window.status`;
 timeouts include the stage and page diagnostics. Quizzes are started before
@@ -443,7 +634,7 @@ reference with `--update`. A missing reference can be created with
 
 ## Tests
 
-`./make_release --tests` (or `-t`) runs Python unittest discovery over
+`./check_release --tests` (or `-t`) runs Python unittest discovery over
 `tests/test_*.py` in this checkout. These regression tests cover:
 
 - `test_encoding.py`: Unicode encoding, feedback, grading, timers,
@@ -454,44 +645,53 @@ reference with `--update`. A missing reference can be created with
 - `test_manual.py`: manual compilation with Unicode listings, checkout precedence
   and preservation of existing TeX search paths.
 - `test_pst2pdf.py`: failed/incomplete PSTricks conversion and safe filenames.
-- `test_makeimages.py`: screenshot orchestration, reference preservation,
+- `test_check_images.py`: screenshot orchestration, reference preservation,
   comparisons and ImageMagick diffs. Chrome and TeX are simulated.
 - `test_setup.py`: release checks, archive contents, maintenance commands and
   development links, using isolated fixtures.
-- `test_latex.py`: the 13 legacy TeX fixtures, each checked with `latex`,
-  `pdflatex` and the WebQuiz HTML converter. It also checks valid quizzes
-  and release-date handling. These use real TeX in temporary directories,
-  with the checkout's class, configuration and ini files.
+- `test_latex.py`: named syntax cases from `tests/latex_cases.py`, including
+  the original 13 TeX reproductions under `tests/fixtures/latex/`, checked with
+  real LaTeX and TeX4ht in temporary directories.
+- `test_latex_constructs.py` and `test_latex_languages.py`: native matrices for
+  answers, choices, references, metadata, class options and all interface
+  languages, checking XML, quiz data and HTML. See the coverage map in
+  [tests/README](tests/README).
 - `test_tex_pipeline.py`: failed compiler runs and stale-output handling.
 
 `--tests` now includes the older syntax tests automatically. It needs
 `latex`, `pdflatex`, `latexmk`, `make4ht`, `kpsewhich` and Pandoc; missing tools are reported
 as failures. It does not need Chrome or a local web server. Manual screenshots
-are rebuilt separately with `./make_release --images`.
+are rebuilt separately with `./check_release --images`.
 
-Each `*.expected` file records the first intended compiler error, ignoring
-line wrapping. A blank file means printable compilation must succeed.
-`choice-many` and `bad_language` are valid printable documents, but HTML
-conversion must reject them for multiple correct single-choice answers and an
-unknown language respectively; their `*.web.expected` files record those
-errors. Tests check exit codes and the expected diagnostic, so an unrelated
+Expected printable and HTML outcomes are defined together in the Python case
+catalogue. A successful printable document may still have an intentional HTML
+error, such as an unknown interface language or multiple correct single-choice
+answers. Tests check exit codes and a specific diagnostic, so an unrelated
 compiler failure cannot count as a passing negative test.
 
-`tests/tester` remains available as a shortcut for just these TeX/HTML tests.
-It delegates to `test_latex.py`, works from any directory, and no longer
-requires `ag` or writes build artifacts into `tests/`. Expected diagnostics
-should be reviewed when behaviour changes, rather than regenerated blindly.
+`tests/tester` discovers all native `test_latex*.py` modules and works from any
+directory. The standalone `.tex` inputs remain useful reproductions; separate
+`.expected` files are no longer needed. Update the reviewed Python expectations
+when intended behaviour changes.
 
 The main sets of tests for [WebQuiz](https://www.ctan.org/pkg/webquiz/) check that all of the [WebQuiz](https://www.ctan.org/pkg/webquiz/) quizzes in
 the doc/examples directory compile properly *and* that they produce appropriate images in
 the manual, for example using:
 
-    ./make_release --images
+    ./check_release --images
 
-Unfortunately, this test is not completely automatic because it is not
-sufficient to only check that these files compile. In addition, it is
-necessary to eyeball all of the images in the manual and make sure that
-every one of them is correct. In addition:
+`check_images.py` rebuilds the quizzes, captures them in Chrome and compares the
+images against reviewed `*-good.png` references. It also checks capture freshness.
+Passing images need no manual inspection. To write a comparison image for each
+mismatch, run:
+
+```sh
+uv run --script doc/examples/check_images.py --force --diff
+```
+
+Review a changed image before accepting it with `--update`; use `--initialise`
+for a reviewed example that has no reference. Regenerating references without
+review would hide regressions. In addition:
 
     doc/makedoc --check-examples
 
@@ -530,4 +730,4 @@ This repository README is maintained by hand; documentation generation only
 refreshes its marked badge block. `doc/README.md`, used as the CTAN archive's
 single top-level README, is generated from `doc/README-top.md`, the CLI help,
 and `doc/README-bottom.md`. Edit those fragments for the CTAN README, then run
-`./make_release -g` to regenerate it and the man page.
+`./check_release -g` to regenerate it and the man page.

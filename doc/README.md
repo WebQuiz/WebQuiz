@@ -1,5 +1,19 @@
+<!--
+============================================================================
+  WebQuiz | Package README overview
+============================================================================
+  Copyright (C) Andrew Mathas, University of Sydney
+
+  Distributed under the terms of the GNU General Public License (GPL),
+  version 3 or later. https://www.gnu.org/licenses/
+
+  This file is part of the WebQuiz system.
+  <Andrew.Mathas@sydney.edu.au>
+============================================================================
+-->
+
 <!-- BEGIN WEBQUIZ BADGES -->
-[![Checkout version](https://img.shields.io/badge/version-6.0.0--r1-success)](https://github.com/WebQuiz/release)
+[![Checkout version](https://img.shields.io/badge/version-6.0.0--r2-success)](https://github.com/WebQuiz/WebQuiz)
 [![CTAN](https://img.shields.io/ctan/v/webquiz?color=blue)](https://ctan.org/pkg/webquiz)
 [![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-important?logo=python&logoColor=white)](https://www.python.org/)
 [![LaTeX](https://img.shields.io/badge/LaTeX-008080?logo=latex&logoColor=white)](https://www.latex-project.org/)
@@ -27,7 +41,13 @@ command; the manual includes an example for TeXShop.
 
 ```text
 usage: webquiz [-h] [-q] [-d] [--shell-escape] [-l | -x] [-r RCFILE]
-                  [--webquiz-url URL] [-e | -s [NAME[=VALUE]]] [--diagnostics]
+                  [--webquiz-url URL] [--marking-mode {store,grade}]
+                  [--marking-api URL] [--web-directory DIRECTORY]
+                  [--api-directory DIRECTORY] [-e | -s [NAME[=VALUE]]]
+                  [--diagnostics] [--check-on {button,change}]
+                  [--answer-width ANSWER_WIDTH]
+                  [--menu-style {auto,sidebar,drawer}]
+                  [--layout {wide,reading}] [--show-progress {true,false}]
                   [quiz_file ...]
 
 A LaTeX package for writing online quizzes
@@ -45,19 +65,37 @@ options:
   -r, --rcfile RCFILE   Specify location of the webquiz rc-file
   --webquiz-url URL     Use this JavaScript/CSS base URL for this run,
                         overriding rc-file settings
+  --marking-mode {store,grade}
+                        Mark in the browser (store) or privately at the API
+                        (grade) for this run
+  --marking-api URL     Result receiver URL for this run
+  --web-directory DIRECTORY
+                        Write public quiz files to this directory for this run
+  --api-directory DIRECTORY
+                        Write private API configuration and answer files here
+                        for this run
   -e, --edit-settings   Edit default settings for webquiz
   -s, --settings [NAME[=VALUE]]
                         List settings, print NAME, or save NAME=VALUE (NAME=
                         clears a text setting)
   --diagnostics         Print diagnostic messages for WebQuiz (use when
                         submitting bug reports)
+  --check-on {button,change}
+  --answer-width ANSWER_WIDTH
+  --menu-style {auto,sidebar,drawer}
+  --layout {wide,reading}
+  --show-progress {true,false}
 ```
 
 ## Installation
 
 Install WebQuiz with your TeX distribution's package manager. You need Python
-3.12+ and a LaTeX distribution including TeX4ht and
+3.12+ and LaTeX 2020-10-01 or later, including TeX4ht and
 [make4ht](https://ctan.org/pkg/make4ht).
+
+The converter uses only Python's standard library. Its AES implementation is
+bundled with WebQuiz, so no additional Python packages or encryption tools need
+to be installed.
 
 Generated quizzes use the WebQuiz CSS and JavaScript from a CDN by default.
 Upload the generated HTML and its resource directory together to your web host.
@@ -101,20 +139,47 @@ The optional `pst2pdf` path additionally needs `pst2pdf`, `dvips`, Ghostscript a
 ## Documentation and development
 
 - [Package documentation on CTAN](https://ctan.org/pkg/webquiz)
-- [Development repository](https://github.com/webquiz/release)
-- [Issue tracker](https://github.com/webquiz/release/issues)
+- [Development repository](https://github.com/WebQuiz/WebQuiz)
+- [Issue tracker](https://github.com/WebQuiz/WebQuiz/issues)
 
-The [repository README](https://github.com/webquiz/release#maintainer-commands)
+The [repository README](https://github.com/WebQuiz/WebQuiz#maintainer-commands)
 describes maintainer commands, screenshot testing and checkout development.
-These tools require the source checkout rather than the installed CTAN layout. Quizzes run in the browser; no quiz-marking server is required.
-Answers and feedback are obfuscated to discourage casual inspection. Browser-side
-quiz data remains accessible to anyone who examines the page's code.
+These tools require the source checkout rather than the installed CTAN layout.
+Ordinary quizzes run in the browser without a marking server.
+Browser-marked answers and feedback are encrypted with AES-256-GCM. Each build
+has a fresh random key in its matching HTML page, separately from the
+`wq-*.js` data file. The data file alone cannot be decrypted without that key;
+the complete working page still allows its answers to be recovered. These
+quizzes require HTTPS and Web Crypto support, with localhost allowed for local
+previews. The page can be moved to another directory without changing its key.
+The new runtime rejects older unreleased data files: rebuild those quizzes.
+Successful builds remove obsolete generated hashed data files locally. Open
+pages check their HTML every minute while visible and when returning to the
+tab, and reload if its embedded quiz revision has changed. This is independent
+of the WebQuiz software version and needs no separate version file. Failed
+checks leave a loaded quiz running. For a manual upload, copy resources before
+HTML, then remove obsolete hashed data from the web server. Saved progress is restored only if the quiz
+specification is unchanged.
+
+For server marking, use `markingmode=grade` and `markingapi={URL}` class
+options. This omits answers from public data and writes private `QUIZ.json`
+and versioned `QUIZ-VERSION.json` files for the receiver. Keep these outside
+publicly accessible directories. `--web-directory` and `--api-directory`
+select public and private destinations; corresponding rc settings and class
+options are described in the manual. Install the sample receiver with
+`webquiz_grading.py` and `webquiz_config.py`, and configure it using `--rcfile`,
+`--api-directory`, `--results-directory` and, optionally, `--marking-mode`.
+The receiver chooses the results destination using its own CLI or rc settings;
+quiz conversion does not set it. The sample CGI receiver uses Unix file locking
+(`fcntl`) and needs a Unix-like server; this requirement does not apply to the
+computer used to create quizzes. Static hosting alone cannot run the receiver. Neither mode authenticates
+students or enforces a single attempt per person.
 
 ## Authors and licence
 
 Andrew Mathas maintains WebQuiz, based on the original prototype by Donald Taylor.
 
-Copyright (C) 2004-2025 Andrew Mathas and Donald Taylor, University of Sydney.
+Copyright (C) 2004-2026 Andrew Mathas.
 
 WebQuiz is free software under the
 [GNU General Public License, version 3 or later](https://www.gnu.org/licenses/gpl-3.0.en.html).

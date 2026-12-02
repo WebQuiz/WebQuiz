@@ -1,3 +1,186 @@
-All of these files should result in error messages when run through
-pdflatex and through webquiz. More test filess, each of which compiles,
-are in the manual in the doc/examples directory
+Run all regression tests from the repository root:
+
+    ./check_release --tests
+
+Unittest discovers tests/test_*.py, covering encoding, JavaScript behaviour,
+screenshot comparisons, release tooling, and the real LaTeX/TeX4ht pipeline.
+Review regressions also cover unavailable browser storage, incompatible saved
+sessions, integer truncation, settings isolation and URL handling, translated
+JavaScript handlers, safe CSV recording and preservation of unrelated launchers.
+The package review regressions also exercise private screenshot build isolation,
+shared input assets, failed manual-build preservation, generated-help/default
+freshness, local image URL forms, spaced filenames, formatted choice labels,
+dropdown actions, navigation focus and opt-in normalised Unicode comparisons.
+
+LaTeX expectations live in latex_cases.py. The 13 original standalone TeX
+reproductions are retained under fixtures/latex/; shorter syntax cases are
+Python raw strings in the catalogue. There are no separate .expected files.
+Each case explicitly states its printable and HTML outcome: None means success;
+a specific diagnostic identifies an intended failure. This preserves the two
+important differences: choice-many is printable but invalid as single-choice
+HTML, and bad_language is printable but HTML conversion requires a known language.
+
+The original fixtures still run with latex, pdflatex and WebQuiz. New syntax
+cases normally run with pdflatex and WebQuiz; positive controls also exercise
+DVI output. The runner prepends this checkout's latex directory to TEXINPUTS
+and checks compiler input records, so installed WebQuiz files cannot silently
+satisfy a test. All generated files and font caches stay in temporary directories.
+
+The runner checks exit codes as well as diagnostics, rejects unrelated errors,
+and includes valid quizzes as positive controls. It requires latex, pdflatex,
+make4ht and kpsewhich; missing tools fail explicitly. No browser or local web
+server is needed for these tests. The manual build test also requires latexmk
+and checks Unicode listings and checkout precedence over installed files.
+Documentation generation tests require Pandoc and check Markdown/man-page output,
+badges, factory defaults and preservation of existing files on failure.
+Node.js, NumPy and Pillow are needed by the
+other regression modules; ImageMagick enables the image-diff integration test.
+DTD tests require xmllint (libxml2); test_dtd.py validates both representative
+XML and real TeX4ht output, including mathematical metadata and quiz indexes.
+Publication and cleanup regressions cover formatter/compiler failures, atomic
+HTML replacement, cached pages keeping matching answers, and existing PDFs,
+sidecars and symlinks surviving conversion.
+Screenshot tests reject stale or unverified captures independently of the
+image comparison; rebuild missing capture provenance with ./check_release --images.
+
+
+LaTeX construct coverage
+-----------------------
+
+The following is a coverage map of public WebQuiz constructs. Assertions check
+real compiler diagnostics, XML, decoded quiz data and HTML structure. Browser
+interaction and reviewed screenshots provide separate checks of runtime behaviour
+and appearance. This map covers representative valid/invalid uses and meaningful
+interactions, rather than every possible combination of engines and options.
+
+| Construct | Native coverage |
+| --- | --- |
+| question; missing/duplicate responses; illegal nesting and commands after closing an environment | latex_cases.py, run by test_latex.py |
+| answer/answer*, implicit string and all six comparison methods; Unicode, wrapped models, prompts, whenRight/whenWrong and trailing text | test_latex_constructs.py: answer matrix |
+| choice; single/multiple; zero/one/several correct choices; columns and argument order; correct/incorrect/feedback; custom thechoice labels | test_latex_constructs.py: choice matrix; latex_cases.py: invalid contexts/columns; original choice-many fixture |
+| discussion with zero/one/two optional headings; mathematical/formatted headings; qref/dref/Qref with stars and custom captions | test_latex_constructs.py: discussion/reference matrix; test_latex_headings.py and test_xml_headings.py: heading markup, escaping and RTL; existing reference and shuffle regressions in test_latex.py |
+| quizindex and quiz/quiz*, automatic/custom URLs and numbering | test_latex_constructs.py: index matrix; test_dtd.py and test_url_emission.py |
+| title; UnitCode/UnitName/UnitURL/QuizzesURL; Department/Institution and URL macros; University/UniversityURL aliases; BreadCrumb/BreadCrumbs | test_latex_constructs.py: metadata matrix; test_url_emission.py |
+| feedback/nofeedback, onepage/separatepages, showsidemenu/hidesidemenu, submit/nosubmit, time, store, theme, debugging | test_latex_constructs.py: opposed option profiles and defaults |
+| randomised/randomparts/randomquestions/randomorder/fixedorder and rc overrides | test_latex.py: random-mode matrix |
+| markingmode/markingapi/webdirectory/apidirectory, compact/spaced aliases and CLI > document > rc precedence | test_latex.py, test_url_emission.py, test_external_generation.py and test_output_directories.py |
+| every interface language, case-insensitive language names, translated controls/notices, HTML language/direction, Unicode and Arabic math isolation | test_latex_languages.py: individually named native conversions |
+| DisplayAsImage attributes, reconfiguration and group scope; tikz and preamble libraries | existing graphics regressions in test_latex.py |
+| pst2pdf/PSTricks SVG generation and failure handling | native smoke test in test_latex.py when optional tools are installed; test_pst2pdf.py |
+| ordinary and nested TeX groups around choices, feedback and answers; local formatting scope; duplicate feedback diagnostics | test_latex_groups.py |
+| formatted and mathematical choice labels; printable/HTML compatibility and supported kernel checks | test_latex_labels.py |
+| spaced source filenames/directories, relative includes, assets and failed-build preservation | test_latex_filenames.py |
+| invalid document times, unlimited/timed controls and opt-in normalised model answers | test_latex_validation_review.py |
+| empty and discussion-only quizzes; sequential questions and choices | test_latex_constructs.py: boundary and choice cases |
+
+Adding a syntax case
+--------------------
+
+Add a named LatexCase in latex_cases.py, using an inline body or a fixture path.
+Use short, specific WebQuiz diagnostics instead of whole compiler logs. Keep
+printable_error and html_error independent; engines selects the targets.
+The catalogue rejects duplicate names, missing/unregistered fixtures and ambiguous
+success/failure expectations during discovery. Invalid documents must return a
+failure with the intended diagnostic and must not publish usable quiz files.
+For valid constructs, add structural assertions to the native matrices. Batch
+related examples into one document where possible to keep TeX4ht startup costs
+reasonable. The shared latex_support.py helper invokes the actual CLI and can
+retain its intermediate XML only within the test's temporary workspace.
+
+Run just the LaTeX/HTML fixtures from any directory with:
+
+    /path/to/WebQuiz/tests/tester -v
+
+The tester discovers test_latex*.py, including syntax, construct and language
+coverage, from any working directory. Expected diagnostics in latex_cases.py
+are reviewed specifications; automatic regeneration (-g) is not supported.
+
+To rebuild and compare the manual screenshots separately:
+
+    ./check_release --images
+
+That command requires Chrome, the screenshot toolchain, and the local examples
+server. Native LaTeX tests use real compilers without Chrome or a web server.
+The browser runtime unit tests use Node.js with a simulated DOM.
+
+Browser-marked specification fixtures use real AES-GCM through the bundled pure-Python
+implementation and Node's native Web Crypto implementation. The shared
+specifications.py helper keeps each data payload paired with the separate key
+from its matching HTML. test_quiz_codec.py and test_crypto_runtime.py cover
+Unicode and feedback, tampering, missing/wrong keys, absent Web Crypto, insecure
+contexts, moved pages, CDN compatibility and progress across fresh encryption
+keys. test_content_signature.py also checks question-only edits with unchanged
+answers, and the visible text included in saved-progress invalidation.
+Grade data is independently checked for an answer-free public schema.
+Install the declared Python dependency before running the suite; settings/help
+and the standalone results receiver remain usable without it.
+
+CDN verification tests mock HTTP responses and do not contact the network or
+start Chrome. The online release check is separate:
+
+    ./check_release --check-cdn
+
+It requires matching published assets, uv, Chrome, TeX and internet access.
+For offline checks before tagging, use --check-only --skip-cdn. The normal
+--tests command remains independent of CDN publication.
+
+`test_encoding.py` generates encoded quiz data and starts Node.js with
+`encoding_runtime.cjs`, a CommonJS helper that runs the shipped JavaScript in a
+small simulated browser. It checks decoding, grading, feedback, storage, timers
+and result submission. Run it with:
+
+    python3 -m unittest discover -s tests -p test_encoding.py
+
+The *-good.png files are reviewed expectations, kept in Git so a changed render
+can be compared with the previous approved output. Regenerating both sides of a
+comparison would hide regressions. Ordinary screenshots and diff images remain
+ignored; --update accepts a new reference after review.
+
+Optional real-browser dependency checks (requires uv and Chrome):
+
+    uv run --script tests/browser_encryption.py --output /tmp/webquiz-crypto-checks
+
+This checks native Web Crypto, encrypted feedback, moved pages, a separate CDN
+origin, altered ciphertext, missing/wrong keys and a genuine insecure HTTP
+origin. All fixtures and servers are temporary; it does not contact a CDN.
+
+Numerical dependency checks:
+
+    uv run --script tests/browser_dependencies.py
+
+This serves local fixtures with failed/stalled mathjs scripts. It verifies that
+numeric, complex and significant comparisons show an infrastructure warning
+without an incorrect grade, and integer quizzes still work without mathjs. The
+production 30-second deadline is accelerated only inside this test. Ordinary
+--tests remains independent of Chrome. Add --output /tmp/webquiz-browser-checks
+to retain screenshots and the JSON report.
+
+Marking-mode and output-directory regressions check that public files contain no model answers,
+private configurations are published coherently, CLI/class/rc precedence is
+respected, public and private directories remain separate, shuffled responses use source indices,
+and the server recomputes marks and deduplicates retries. Results-directory tests
+check that only the receiver's CLI/rc settings select the CSV destination.
+The sample arithmetic
+parser is tested against invalid and expensive expressions without using eval.
+An optional end-to-end check starts a local receiver and Chrome:
+
+    uv run --script tests/browser_external.py --output /tmp/webquiz-external-checks
+
+It checks English, French and Arabic layouts, missing browser mathjs, server
+marks, and a lost acknowledgement followed by an idempotent retry. Its temporary
+keys, source and CSV remain outside the served public quiz files.
+
+Optional real-browser start-page checks (requires uv and Chrome):
+
+    uv run --script tests/browser_start_page.py --output /tmp/webquiz-start-checks
+
+These check timed, untimed, one-page and grade-mode quizzes on desktop
+and mobile: questions remain inert until Start, empty identifiers do not unlock,
+mouse and keyboard navigation work after Start, and reloading resumes attempts.
+
+`test_reload_runtime.py` checks the production revision monitor with Node, including
+HTML revision detection, HTTP cache revalidation, offline checks and protection against reload loops.
+`browser_reload.py` rebuilds an open quiz in real Chrome and checks automatic
+reload, saved progress and recovery from stale HTML without version files:
+
+    uv run --script tests/browser_reload.py --output /tmp/webquiz-reload

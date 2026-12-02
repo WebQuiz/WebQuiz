@@ -1,4 +1,0 @@
-#!/bin/sh
-# Check and package a release, or use -m/-p/-g/-b/-t/-i for manual/tests/images maintenance.
-# Options can be combined, for example -it or -mt.
-exec python3 "$(dirname "$0")/setup.py" release "$@"
