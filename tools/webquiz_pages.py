@@ -97,7 +97,9 @@ def build_site(root=ROOT, output=None):
         rcfile = work / 'manual.webquizrc'
         rcfile.write_text('\n'.join(f'{key} = {value}' for key, value in settings.items()) + '\n',
                           encoding='utf-8')
-        command = [sys.executable, str(root / 'webquiz/webquiz.py'), '-qq', '--latex',
+        # Capture compiler output instead of suppressing it: on failure the
+        # Actions log must explain the TeX error, not just its exit status.
+        command = [sys.executable, str(root / 'webquiz/webquiz.py'), '--latex',
                    '--rcfile', str(rcfile), '--webquiz-url', './_assets',
                    '--webquiz-layout', 'webquiz_layout', '--make4ht', '',
                    '--web-directory', str(site), MANUAL + '.tex']
