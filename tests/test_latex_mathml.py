@@ -7,6 +7,7 @@ This file is part of the WebQuiz system.
 """
 from pathlib import Path
 import shutil
+import subprocess
 import unittest
 
 from latex_support import LatexTestCase, ROOT
@@ -40,6 +41,14 @@ After: $y+2$.
                     target = destination / path.relative_to(self.directory)
                     target.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copyfile(path, target)
+            support = destination / 'tex4ht-support'
+            support.mkdir(exist_ok=True)
+            for name in ('tex4ht.sty', 'html-mml.4ht', 'mathml.4ht', 'svg-option.4ht',
+                         'pgf.4ht', 'pgfsys-tex4ht.def', 'graphics.4ht'):
+                result = self.run_command(['kpsewhich', name])
+                source = Path(result.stdout.strip())
+                if result.returncode == 0 and source.is_file():
+                    shutil.copyfile(source, support / name)
             self.fail(str(error) + '\n' + fragment[:7000])
         self.assertIn('<mi', html)
         self.assertIn('<mn', html)
@@ -60,7 +69,14 @@ Before the listing: $u+5$.
     def test_mathematics_after_a_tikz_picture(self):
         self.check_tokens('picture-mathml', r'''\begin{tikzpicture}
 \draw (0,0) circle (1);
-\end{tikzpicture}''', preamble=r'\usepackage{tikz}', options='tikz')
+\end{tikzpicture}
+Between pictures: $w+4$.
+\begin{tikzpicture}\draw (0,0) rectangle (1,1);\end{tikzpicture}''',
+                          preamble=r'\usepackage{tikz}', options='tikz')
+
+    def test_mathematics_after_display_as_image(self):
+        self.check_tokens('command-picture-mathml', r'''\DisplayAsImage{boxedword}
+\boxedword{Demo}''', preamble=r'\newcommand\boxedword[1]{\textbf{#1}}')
 
 
 if __name__ == '__main__':

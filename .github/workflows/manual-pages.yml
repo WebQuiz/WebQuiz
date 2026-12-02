@@ -63,6 +63,7 @@ jobs:
           name: manual-diagnostics
           path: build/manual-diagnostics
           if-no-files-found: ignore
+          include-hidden-files: true
 
   deploy:
     needs: build
