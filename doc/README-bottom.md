@@ -63,6 +63,7 @@ The optional `pst2pdf` path additionally needs `pst2pdf`, `dvips`, Ghostscript a
 
 ## Documentation and development
 
+- [Interactive online manual](https://webquiz.github.io/WebQuiz/webquiz-online-manual.html)
 - [Package documentation on CTAN](https://ctan.org/pkg/webquiz)
 - [Development repository](https://github.com/WebQuiz/WebQuiz)
 - [Issue tracker](https://github.com/WebQuiz/WebQuiz/issues)

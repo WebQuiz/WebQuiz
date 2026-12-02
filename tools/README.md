@@ -23,6 +23,15 @@ failure logs under `tests/.check-test-logs/`. Image checks invoked through
 for individual discrepancies. Theme builds require Dart Sass 1.79 or newer.
 Use `./check_release --help` for the supported entry points.
 
+`webquiz_pages.py` builds the interactive manual in `build/pages`, using
+fresh TeX4ht output and copies of the matching JavaScript and compiled themes.
+It uses factory settings, keeps compiler products outside the published tree,
+checks local resource links, and preserves the previous site if a rebuild
+fails. It needs no Python dependencies beyond the standard library.
+`.github/workflows/manual-pages.yml` publishes this output through GitHub
+Pages on a published release or a manual workflow run. The workflow's copy
+on the default branch must be kept in sync when the workflow changes.
+
 These helpers are included in Python source distributions, but are excluded
 from the installed Python package and the CTAN runtime archive. `build/` is
 reserved for generated packaging output.

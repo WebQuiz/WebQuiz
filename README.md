@@ -13,7 +13,7 @@
 -->
 
 <!-- BEGIN WEBQUIZ BADGES -->
-[![Checkout version](https://img.shields.io/badge/version-6.0.0--r2-success)](https://github.com/WebQuiz/WebQuiz)
+[![Checkout version](https://img.shields.io/badge/version-6.0.0--r3-success)](https://github.com/WebQuiz/WebQuiz)
 [![CTAN](https://img.shields.io/ctan/v/webquiz?color=blue)](https://ctan.org/pkg/webquiz)
 [![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-important?logo=python&logoColor=white)](https://www.python.org/)
 [![LaTeX](https://img.shields.io/badge/LaTeX-008080?logo=latex&logoColor=white)](https://www.latex-project.org/)
@@ -161,6 +161,27 @@ mathjs currently uses a fixed CDN URL). The default CDN setup requires internet
 access and permits those third parties to serve scripts on the quiz page.
 
 ## Maintainer commands
+
+The [interactive online manual](https://webquiz.github.io/WebQuiz/webquiz-online-manual.html)
+is hosted on GitHub Pages. To build a local copy with the checkout's matching
+JavaScript and CSS, run:
+
+```sh
+python3 tools/webquiz_pages.py
+python3 -m http.server --directory build/pages
+```
+
+Open `http://localhost:8000/` to try the manual. The build requires TeX4ht,
+make4ht and dvisvgm, and reads the checkout's class files and factory settings.
+It leaves the source directory's generated HTML and PDFs alone. MathJax and
+mathjs still load from their usual public CDN URLs.
+
+The **Publish online manual** GitHub Actions workflow rebuilds and publishes
+the manual when a GitHub release is published. It can also be run manually
+from the Actions tab with a branch, tag or commit; the initial default is
+`develop`. GitHub Pages must use **GitHub Actions** as its publishing source.
+The workflow also lives on the repository's default branch so that release
+events and the manual Run workflow button are available there.
 
 The commands in this section require the source checkout. The CTAN archive
 contains the installed package layout and does not include `setup.py`,

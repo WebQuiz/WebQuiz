@@ -23,7 +23,7 @@ from webquiz_config import DEFAULT_MATHJS_URL
 # html meta statements
 html_meta = r'''<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1.0">
-  <meta name="generator" content="WebQuiz {version} (http://www.maths.usyd.edu.au/u/mathas/WebQuiz/webquiz-online-manual.html)">
+  <meta name="generator" content="WebQuiz {version} (https://webquiz.github.io/WebQuiz/webquiz-online-manual.html)">
   <meta name="description" content="{description}">
   <meta name="authors" content="WebQuiz: {authors}">
   <meta name="organization" content="{department}, {institution}">

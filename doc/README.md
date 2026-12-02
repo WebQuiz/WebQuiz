@@ -13,7 +13,7 @@
 -->
 
 <!-- BEGIN WEBQUIZ BADGES -->
-[![Checkout version](https://img.shields.io/badge/version-6.0.0--r2-success)](https://github.com/WebQuiz/WebQuiz)
+[![Checkout version](https://img.shields.io/badge/version-6.0.0--r3-success)](https://github.com/WebQuiz/WebQuiz)
 [![CTAN](https://img.shields.io/ctan/v/webquiz?color=blue)](https://ctan.org/pkg/webquiz)
 [![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-important?logo=python&logoColor=white)](https://www.python.org/)
 [![LaTeX](https://img.shields.io/badge/LaTeX-008080?logo=latex&logoColor=white)](https://www.latex-project.org/)
@@ -138,6 +138,7 @@ The optional `pst2pdf` path additionally needs `pst2pdf`, `dvips`, Ghostscript a
 
 ## Documentation and development
 
+- [Interactive online manual](https://webquiz.github.io/WebQuiz/webquiz-online-manual.html)
 - [Package documentation on CTAN](https://ctan.org/pkg/webquiz)
 - [Development repository](https://github.com/WebQuiz/WebQuiz)
 - [Issue tracker](https://github.com/WebQuiz/WebQuiz/issues)
