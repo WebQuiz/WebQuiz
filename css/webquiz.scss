@@ -201,18 +201,25 @@ span.button { padding: 0.2rem 0.5rem; }
             margin-top: 0;
             margin-bottom: 1rem;
         }
-        span.arrows { float: right; display: inline-flex; align-items: center; gap: 0.25rem; font-size: 0.8rem; }
+        span.arrows { float: right; display: inline-flex; align-items: center; gap: 0.6rem; font-size: 0.8rem; }
         span.arrows :is(a,button) {
             display: inline-grid;
             place-items: center;
-            min-width: 44px;
-            min-height: 44px;
-            border-radius: 0.4rem;
+            box-sizing: border-box;
+            min-width: 2.25rem;
+            min-height: 1.75rem;
+            padding: 0.2rem 0.5rem;
+            border-radius: 0.3rem;
+            font-size: 0.75rem;
+            line-height: 1;
             text-decoration: none;
-            color: $Accent; background: $BackGround; padding: 0;
+            color: $ButtonText;
+            background: $ButtonBackground;
             border: 1px solid $ControlBorder;
+            box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
         }
-        span.arrows :is(a,button):hover { background: $Surface; }
+        span.arrows :is(a,button):hover { background: $ButtonHover; }
+        span.arrows :is(a,button):active { box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.16); }
     }
     div.question {
         display: none;
