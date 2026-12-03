@@ -2,6 +2,10 @@
 WebQuiz_
 ========
 
+`Read the interactive online manual <https://webquiz.github.io/WebQuiz/webquiz-online-manual.html>`_
+— try worked quiz examples directly in your browser. This manual describes
+the development version of WebQuiz.
+
 *This is the development version of* WebQuiz_. *Most users should use* WebQuiz_
 *as a standard* LaTeX_ *package by downloading and installing the* WebQuiz_
 *package from* ctan_.
