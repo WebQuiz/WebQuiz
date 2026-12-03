@@ -21,6 +21,8 @@ class CdnTests(unittest.TestCase):
         (self.root / 'latex').mkdir()
         (self.root / 'latex/webquiz.ini').write_text('version = 6.0.0\n')
         for filename, data in [('javascript/webquiz.js', b'runtime'),
+                               ('javascript/webquiz.min.js', b'minified'),
+                               ('javascript/webquiz.min.js.map', b'source map'),
                                ('css/webquiz-default.css', b'default'), ('css/webquiz-blue.css', b'blue')]:
             (self.root / filename).write_bytes(data)
 
@@ -41,8 +43,10 @@ class CdnTests(unittest.TestCase):
             return io.BytesIO((self.root / request.full_url.removeprefix('https://assets.invalid/')).read_bytes())
         with patch.object(cdn, 'urlopen', side_effect=fetch):
             self.assertEqual(cdn.verify_assets(self.root, 'https://assets.invalid'),
-                             '3 assets match the checkout byte for byte')
+                             '5 assets match the checkout byte for byte')
         self.assertEqual(set(requested), {'https://assets.invalid/javascript/webquiz.js',
+                         'https://assets.invalid/javascript/webquiz.min.js',
+                         'https://assets.invalid/javascript/webquiz.min.js.map',
                          'https://assets.invalid/css/webquiz-blue.css',
                          'https://assets.invalid/css/webquiz-default.css'})
         with patch.object(cdn, 'urlopen', return_value=io.BytesIO(b'<html>Error</html>')):
@@ -112,6 +116,8 @@ class CdnTests(unittest.TestCase):
             rows=cdn.asset_results(self.root,'https://assets.invalid')
         self.assertEqual([(row['name'],row['passed'],row['summary']) for row in rows],[
             ('CDN javascript/webquiz.js',False,'differs from checkout'),
+            ('CDN javascript/webquiz.min.js',True,'matches checkout'),
+            ('CDN javascript/webquiz.min.js.map',True,'matches checkout'),
             ('CDN css/webquiz-blue.css',False,'could not fetch'),
             ('CDN css/webquiz-default.css',True,'matches checkout')])
         self.assertIn('SHA256',rows[0]['detail'])

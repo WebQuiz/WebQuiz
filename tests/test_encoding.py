@@ -78,12 +78,12 @@ class EncodingTests(unittest.TestCase):
     def decode(self, script):
         return decode_specifications(str(script), key=getattr(script, 'key', None))
 
-    def browser(self, script, mode, **data):
+    def browser(self, script, mode, *, runtime=None, **data):
         if not shutil.which('node'):
             self.skipTest('Node.js is needed for browser-runtime regression tests')
         result = subprocess.run(
             ['node', str(ROOT / 'tests/encoding_runtime.cjs'),
-             str(ROOT / 'javascript/webquiz.js')],
+             str(runtime or ROOT / 'javascript/webquiz.js')],
             input=json.dumps({'script': script, 'mode': mode,
                 'encryptionKey': getattr(script, 'key', None),
                 'fixtureSpecifications': decode_specifications(str(script), key=getattr(script, 'key', None)), **data}),

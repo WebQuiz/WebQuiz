@@ -18,6 +18,8 @@ class PagesTests(unittest.TestCase):
         (self.root / 'doc' / (pages.MANUAL + '.tex')).write_text('manual source')
         (self.root / 'latex/webquiz.ini').write_text('version = 6.0.0-r2\n')
         (self.root / 'javascript/webquiz.js').write_text('matching runtime')
+        (self.root / 'javascript/webquiz.min.js').write_text('matching minified runtime')
+        (self.root / 'javascript/webquiz.min.js.map').write_text('matching source map')
         (self.root / 'css/webquiz-default.css').write_text('matching theme')
         self.output = self.root / 'build/pages'
         self.defaults = patch.object(pages.docs, 'default_settings', return_value={})
@@ -38,7 +40,7 @@ class PagesTests(unittest.TestCase):
         (data / (pages.MANUAL + '.css')).write_text('quiz style')
         (site / (pages.MANUAL + '.html')).write_text(
             '<meta name="webquiz-data-version" content="' + 'a' * 64 + '">'
-            '<script src="./_assets/javascript/webquiz.js"></script>'
+            '<script src="./_assets/javascript/webquiz.min.js"></script>'
             '<link rel="stylesheet" href="./_assets/css/webquiz-default.css">'
             '<math><mi>x</mi><mo>+</mo><mn>2</mn></math>')
 
@@ -79,7 +81,7 @@ class PagesTests(unittest.TestCase):
                 path.write_text(path.read_text() + '<math><mrow>x + 2</mrow></math>')
             else:
                 path = site / (pages.MANUAL + '.html')
-                path.write_text(path.read_text().replace('./_assets/javascript/webquiz.js', self.fault))
+                path.write_text(path.read_text().replace('./_assets/javascript/webquiz.min.js', self.fault))
         for self.fault in ('source', 'missing data', 'mathml', 'http://localhost/runtime.js',
                            '/_assets/javascript/webquiz.js', '../runtime.js', 'missing.js'):
             with self.subTest(fault=self.fault), patch.object(pages.subprocess, 'run', side_effect=bad):

@@ -23,8 +23,21 @@ failure logs under `tests/.check-test-logs/`. Image checks invoked through
 for individual discrepancies. Theme builds require Dart Sass 1.79 or newer.
 Use `./check_release --help` for the supported entry points.
 
+The LaTeX and TeX4ht group uses up to four separate worker processes. Each
+worker loads its tests afresh and keeps its own working directory and captured
+output. `./check_release --tests --jobs 1` runs that group serially for debugging;
+`--jobs N` also works with full release checks. To run just the native group:
+
+```sh
+python3 -B tools/check_tests.py --group "LaTeX and TeX4ht" --jobs 4 --report /tmp/webquiz-tex-tests.json
+```
+
+The JSON report includes each group's elapsed time, worker count and skipped
+tests. Console output remains grouped, and failure logs include output from
+all workers and their child processes.
+
 `webquiz_pages.py` builds the interactive manual in `build/pages`, using
-fresh TeX4ht output and copies of the matching JavaScript and compiled themes.
+fresh TeX4ht output and copies of the matching JavaScript source, minified runtime, source map and compiled themes.
 It uses factory settings, keeps compiler products outside the published tree,
 checks local resource links, and preserves the previous site if a rebuild
 fails. It needs no Python dependencies beyond the standard library.
@@ -35,6 +48,27 @@ on the default branch must be kept in sync when the workflow changes.
 These helpers are included in Python source distributions, but are excluded
 from the installed Python package and the CTAN runtime archive. `build/` is
 reserved for generated packaging output.
+
+## JavaScript release assets
+
+`webquiz_assets.py` keeps `webquiz.js` readable and builds `webquiz.min.js` plus
+`webquiz.min.js.map` with UglifyJS 3.19.3. The builder uses `npm exec` and caches
+the pinned maintainer tool; it adds no Python runtime dependency. Source maps
+use relative filenames and include the original source and licence notice.
+
+Normal release builds generate these assets before running checks. Use
+`./check_release --minify` to rebuild them while developing, optionally followed
+by `--tests`. Commit the source, bundle and map together before creating a tag.
+`--check-only` never rebuilds them. Content hashes detect stale or modified
+assets independently of checkout timestamps.
+
+The release gate exercises the actual minified file in Chrome on localhost,
+including Web Crypto, Unicode grading and feedback-list layout, without a
+published CDN tag or external marking endpoint. Detailed failures are saved in
+`tests/.check-test-logs/local-web-assets.log`. CDN verification separately
+compares the published source, bundle, source map and themes with the checkout.
+The Node regression suite also exercises precision, shuffling, feedback and
+saved progress against the minified runtime.
 
 ## Browser dependencies
 

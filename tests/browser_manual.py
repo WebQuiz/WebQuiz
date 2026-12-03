@@ -114,7 +114,7 @@ def run(url, output):
             'return document.documentElement?.dataset.webquizStatus') == 'webquiz_initialised')
         assert driver.current_url.split('?')[0].endswith('/webquiz-online-manual.html')
         runtime = driver.execute_script("return document.querySelector('#webquiz-runtime').src")
-        assert runtime == urljoin(driver.current_url, '_assets/javascript/webquiz.js')
+        assert runtime == urljoin(driver.current_url, '_assets/javascript/webquiz.min.js')
         check_list_labels(driver)
         checks += 2
         maximum = check_math(driver)

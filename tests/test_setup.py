@@ -87,6 +87,12 @@ webquiz = "webquiz.webquiz_console:main"
         cdn = patch.object(build, 'check_cdn', return_value='Published assets and browser passed')
         self.cdn_check = cdn.start()
         self.addCleanup(cdn.stop)
+        local = patch.object(build, 'check_local_assets', return_value='Local minified runtime passed')
+        local.start()
+        self.addCleanup(local.stop)
+        asset_build = patch.object(build.assets, 'build_assets', return_value='Assets already current')
+        asset_build.start()
+        self.addCleanup(asset_build.stop)
         self.real_checked = build.run_checked
         def checked(command, directory=build.ROOT):
             if command[0] == 'git':
@@ -321,32 +327,27 @@ webquiz = "webquiz.webquiz_console:main"
         os.utime(self.root / 'doc/webquiz.tex', ns=(self.newer + 1, self.newer + 1))
         self.assert_failure('Manual webquiz')
 
-    def test_optional_minification_keeps_one_public_license_notice(self):
+    def test_minified_assets_are_separate_and_readable_source_is_preserved(self):
         notice = '/*! WebQuiz fixture. Copyright (C) Example Author. GNU General Public License. */'
-        self.write('javascript/webquiz.js', notice + '\nconsole.log("source");\n')
-        for keep_notice in (False, True):
-            with self.subTest(minifier_preserves_notice=keep_notice):
-                def minify(command, directory):
-                    if command[0] == 'uglifyjs':
-                        output = Path(command[command.index('--output') + 1])
-                        output.write_text((notice + '\n' if keep_notice else '') + 'console.log("minified");')
-                    elif command[0] == 'node':
-                        self.assertIn(notice, Path(command[-1]).read_text())
-                    else:
-                        self.fail('Unexpected packaging command: ' + repr(command))
-                with patch.object(build, 'run_checked', side_effect=minify), redirect_stdout(io.StringIO()):
-                    archive = build.build_ctan_package(self.root, minify=True)
-                with zipfile.ZipFile(archive) as package:
-                    output = package.read('webquiz/scripts/www/javascript/webquiz.js').decode()
-                self.assertTrue(output.startswith(notice))
-                self.assertEqual(output.count(notice), 1)
-                self.assertIn('console.log("minified");', output)
+        source = notice + '\nconsole.log("source");\n'
+        self.write('javascript/webquiz.js', source)
+        def minify(root):
+            self.write('javascript/webquiz.min.js', notice + '\nconsole.log("minified");')
+            self.write('javascript/webquiz.min.js.map', '{"version":3}')
+        with patch.object(build.assets, 'build_assets', side_effect=minify), redirect_stdout(io.StringIO()):
+            archive = build.build_ctan_package(self.root, minify=True)
+        with zipfile.ZipFile(archive) as package:
+            self.assertEqual(package.read('webquiz/scripts/www/javascript/webquiz.js').decode(), source)
+            output = package.read('webquiz/scripts/www/javascript/webquiz.min.js').decode()
+            self.assertEqual(output.count(notice), 1)
+            self.assertIn('console.log("minified");', output)
+            self.assertIn('webquiz/scripts/www/javascript/webquiz.min.js.map', package.namelist())
 
     def test_failed_minifier_preserves_previous_release(self):
         archive = self.write('webquiz-1.2.3.zip', 'previous archive')
         config = self.write('webquiz.ctan', 'previous configuration')
-        with patch.object(build, 'run_checked', side_effect=ValueError('minifier failed')):
-            with self.assertRaisesRegex(ValueError, 'minifier failed'):
+        with patch.object(build.assets, 'build_assets', side_effect=RuntimeError('minifier failed')):
+            with self.assertRaisesRegex(RuntimeError, 'minifier failed'):
                 build.build_ctan_package(self.root, minify=True)
         self.assertEqual(archive.read_text(), 'previous archive')
         self.assertEqual(config.read_text(), 'previous configuration')
@@ -381,6 +382,19 @@ webquiz = "webquiz.webquiz_console:main"
                 return subprocess.CompletedProcess(command, 0)
             with patch.object(build.subprocess, 'run', side_effect=run):
                 self.assertIn('OK', build.run_tests(self.root))
+
+    def test_parallel_worker_option_reaches_tests_and_release_and_rejects_unused_values(self):
+        with patch.object(build, 'run_tests', return_value='4 tests; OK') as tests, redirect_stdout(io.StringIO()):
+            self.assertEqual(build.main(['release', '--tests', '--jobs', '2']), 0)
+        tests.assert_called_once_with(jobs=2)
+        with patch.object(build, 'release', return_value=True) as release, redirect_stdout(io.StringIO()):
+            self.assertEqual(build.main(['release', '--check-only', '--jobs', '3']), 0)
+        self.assertEqual(release.call_args.kwargs['jobs'], 3)
+        for arguments in (['--jobs', '0'], ['--jobs', '-1'], ['--jobs', '2', '--skip-tests'],
+                          ['--jobs', '2', '--images'], ['--jobs', '2', '--check-cdn']):
+            with self.subTest(arguments=arguments), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
+                build.main(['release', *arguments])
+            self.assertEqual(error.exception.code, 2)
 
     def test_existing_links_are_idempotent_and_backups_are_preserved(self):
         source = self.write('source', 'new')

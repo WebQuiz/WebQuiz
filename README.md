@@ -22,6 +22,9 @@
 
 # WebQuiz
 
+**[Read the interactive online manual](https://webquiz.github.io/WebQuiz/webquiz-online-manual.html)**
+— try worked quiz examples directly in your browser.
+
 *This is the development version of* [WebQuiz](https://www.ctan.org/pkg/webquiz/). *Most users should use* [WebQuiz](https://www.ctan.org/pkg/webquiz/)
 *as a standard* [LaTeX](https://www.latex-project.org/) *package by downloading and installing the* [WebQuiz](https://www.ctan.org/pkg/webquiz/)
 *package from* [ctan](https://www.ctan.org/).
@@ -51,13 +54,17 @@ also need
 [mogrify](https://imagemagick.org/script/mogrify.php),
 [pandoc](https://pandoc.org/),
 [sass](https://sass-lang.com/),
-[uglifyjs](https://www.npmjs.com/package/uglify-js)
+[Node.js/npm](https://nodejs.org/)
 and
 [uv](https://astral.sh/blog/uv)
 . On a mac, these dependencies can be installed with:
 
-    brew install imagemagick pandoc uv
-    pnpm install -g uglify sass
+    brew install imagemagick pandoc uv node
+    pnpm add -g sass
+
+Release builds run a pinned version of UglifyJS through `npm exec`; the first
+build downloads it into npm's cache. This is a maintainer dependency. Normal
+quiz conversion still uses Python's standard library and TeX.
 
 The `check_images.py` script has several Python dependencies, however, [uv](https://astral.sh/blog/uv)
 automatically installs these in a virtual environment the first time that the
@@ -236,11 +243,20 @@ Build the checked CTAN ZIP and upload configuration with:
 
     ./check_release
 
-`--skip-tests` skips only the test suite. `--force` permits packaging after
-failed checks, but required files must still exist. `--minify` optionally
-uses `uglifyjs`; otherwise the current JavaScript source is packaged.
-Failed packaging retains the previous archive. Reference and diff images are
-excluded from the archive.
+Release builds generate `javascript/webquiz.min.js` and its source map,
+`webquiz.min.js.map`, while retaining the readable `webquiz.js`. Generated quiz
+pages load the minified file. Rebuild these assets after changing the runtime
+with `./check_release --minify`; commit all three files before tagging a release,
+since the CDN serves the files in the repository.
+
+Release checks verify the source and bundle hashes, their matching source map
+and a real Chrome quiz using the exact minified file. This local browser check
+works before a CDN tag is published. `--check-only` validates existing assets
+without rebuilding them. A stale bundle reports the rebuild command.
+
+`--skip-tests` skips only the regression suite. `--force` permits packaging after
+failed checks, but required files must still exist. Failed packaging retains the
+previous archive. Reference and diff images are excluded from the archive.
 
 These maintenance actions can be run separately:
 
@@ -268,8 +284,10 @@ PDF builds announce when compilation starts.
 | `./check_release -p` | Build the main PDF with existing supporting files |
 | `./check_release -g` | Regenerate badges, CTAN README, man page, lists, usage and defaults |
 | `./check_release -b` | Rebuild CSS themes and theme example sources |
+| `./check_release --minify` | Build the minified JavaScript and matching source map |
 | `./check_release -i` | Rebuild and compare all manual images |
 | `./check_release -t` | Run all regression tests |
+| `./check_release -t -j N` | Run tests with at most N parallel LaTeX workers |
 | `./check_release -it` | Rebuild images and run tests, returning failure if either fails |
 
 `-m` includes the image build, so combining `-mi` rebuilds images once.
@@ -392,7 +410,7 @@ later. Saved progress is restored only if the quiz specification is unchanged;
 a changed quiz starts a new attempt.
 
 For a manual upload, copy the new resources before the HTML, then delete obsolete
-hashed data files from the server. Deploy the matching `javascript/webquiz.js` when upgrading. A failed conversion,
+hashed data files from the server. Deploy the matching `javascript/webquiz.js`, `webquiz.min.js` and `webquiz.min.js.map` when upgrading. A failed conversion,
 formatter or publication preserves the previous HTML and answer data. Existing printable PDFs and TeX sidecars are
 preserved. Debugging retains TeX4ht diagnostics in the printed build-directory
 location.
@@ -679,10 +697,24 @@ reference with `--update`. A missing reference can be created with
   [tests/README](tests/README).
 - `test_tex_pipeline.py`: failed compiler runs and stale-output handling.
 
-`--tests` now includes the older syntax tests automatically. It needs
-`latex`, `pdflatex`, `latexmk`, `make4ht`, `kpsewhich` and Pandoc; missing tools are reported
-as failures. It does not need Chrome or a local web server. Manual screenshots
-are rebuilt separately with `./check_release --images`.
+`--tests` includes the older syntax tests automatically. It needs
+`latex`, `pdflatex`, `latexmk`, `make4ht`, `kpsewhich` and Pandoc; missing required
+tools are reported as failures. Some optional integrations are skipped when
+their tools are unavailable. Manual screenshots are rebuilt separately with
+`./check_release --images`. Run the standalone Chrome checks separately as
+described in [tools/README.md](tools/README.md).
+
+The LaTeX and TeX4ht group runs in up to four separate worker processes.
+Choose a smaller worker count on a busy machine, or use one worker when
+debugging a failure:
+
+```sh
+./check_release --tests --jobs 2
+./check_release --tests --jobs 1
+```
+
+Full release checks accept the same `--jobs` option. Each group still reports
+one summary, with detailed failure output saved under `tests/.check-test-logs/`.
 
 Expected printable and HTML outcomes are defined together in the Python case
 catalogue. A successful printable document may still have an intentional HTML

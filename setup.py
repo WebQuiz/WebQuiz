@@ -40,6 +40,7 @@ from contextlib import chdir
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 from tools import webquiz_build as docs
+from tools import webquiz_assets as assets
 METADATA_KEYS = {'program', 'version', 'authors', 'author_email', 'description',
                  'license', 'url', 'copyright', 'release_date'}
 # The CTAN runtime is standalone; Python-package launchers and experiments
@@ -58,6 +59,8 @@ STATIC_FILES = (
     ('webquiz/webquiz.dtd', 'scripts/webquiz.dtd'),
     ('webquiz/webquiz.bat', 'scripts/webquiz.bat'),
     ('javascript/webquiz.js', 'scripts/www/javascript/webquiz.js'),
+    ('javascript/webquiz.min.js', 'scripts/www/javascript/webquiz.min.js'),
+    ('javascript/webquiz.min.js.map', 'scripts/www/javascript/webquiz.min.js.map'),
     ('doc/examples/README-www-examples', 'scripts/www/README.examples'),
     ('doc/README-doc', 'doc/README'),
     ('doc/examples/README-examples', 'doc/examples/README'),
@@ -227,14 +230,17 @@ def distribution_files(directory=ROOT):
     return files
 
 
-def run_tests(directory=ROOT):
+def run_tests(directory=ROOT, jobs=None):
     directory = Path(directory)
     if not any((directory / 'tests').glob('test_*.py')):
         raise ValueError('no tests found')
     with tempfile.TemporaryDirectory(prefix='webquiz-test-report-') as temporary:
         report_path = Path(temporary)/'result.json'
-        result = subprocess.run([sys.executable, str(ROOT/'tools/check_tests.py'),
-                                '--root',str(directory),'--report',str(report_path)], cwd=directory,
+        command = [sys.executable, str(ROOT/'tools/check_tests.py'),
+                   '--root', str(directory), '--report', str(report_path)]
+        if jobs is not None:
+            command += ['--jobs', str(jobs)]
+        result = subprocess.run(command, cwd=directory,
                                 env={**os.environ, 'PYTHONDONTWRITEBYTECODE':'1'})
         if not report_path.is_file():
             raise ValueError('test runner did not produce a result')
@@ -263,6 +269,34 @@ def check_manual_images(directory=ROOT):
     if result.returncode:
         raise ValueError(message)
     return message
+
+
+def check_local_assets(directory=ROOT):
+    """Exercise the exact minified bundle on localhost, independently of a tag."""
+    directory = Path(directory).resolve()
+    detail = assets.validate_assets(directory)
+    with tempfile.TemporaryDirectory(prefix='webquiz-local-assets-') as temporary:
+        result_path = Path(temporary) / 'result.json'
+        command = ['uv', 'run', '--script', str(directory / 'tools/webquiz_cdn.py'),
+                   '--local', '--root', str(directory), '--report', str(result_path)]
+        result = subprocess.run(command, cwd=directory, text=True, capture_output=True,
+                                timeout=180, env={**os.environ, 'PYTHONDONTWRITEBYTECODE': '1'})
+        diagnostic = result.stdout + result.stderr
+        rows = []
+        if result_path.is_file():
+            structured = result_path.read_text(encoding='utf-8')
+            diagnostic += '\n' + structured
+            try:
+                rows = __import__('json').loads(structured)['results']
+            except (ValueError, KeyError, TypeError):
+                pass
+        if (result.returncode or not isinstance(rows, list) or not rows
+                or not all(isinstance(row, dict) and row.get('passed') is True for row in rows)):
+            log = directory / 'tests/.check-test-logs/local-web-assets.log'
+            log.parent.mkdir(parents=True, exist_ok=True)
+            log.write_text(diagnostic, encoding='utf-8')
+            raise ValueError('Local browser check failed; details: tests/.check-test-logs/local-web-assets.log')
+    return detail + '; Chrome loading, grading and feedback passed'
 
 
 class CdnCheckError(ValueError):
@@ -354,7 +388,6 @@ def manual_inputs(directory, name):
     sources.update(directory.glob('latex/webquiz-*.lang'))
     sources.update(directory.glob('latex/webquiz.cls'))
     if name == 'webquiz':
-        sources.add(doc / 'webquiz-online-manual.pdf')
         sources.update(directory.glob('doc/webquiz.*'))
         sources.update(directory.glob('doc/examples/*.tex'))
         sources.update(path for path in directory.glob('doc/examples/*.png')
@@ -382,14 +415,14 @@ def manual_inputs(directory, name):
     ignored = {'.pdf', '.log', '.aux', '.out', '.toc', '.idx', '.ind', '.ilg', '.bak',
                '.dvi', '.fls', '.fdb_latexmk', '.gz', '.ps'}
     fallback = {path for path in sources if path.is_file()
-                and (path.suffix not in ignored or path.name == 'webquiz-online-manual.pdf')}
+                and path.suffix not in ignored}
     # Recorded source PDFs, images and included text are genuine inputs even
     # when their extension also occurs among generated compiler artifacts.
     return fallback | {path for path in recorded_inputs if path.is_file()
                        and path != doc / (name + '.pdf')}
 
 
-def check_release(directory=ROOT, skip_tests=False, skip_cdn=False):
+def check_release(directory=ROOT, skip_tests=False, skip_cdn=False, jobs=None):
     """Report failures without changing release files; CDN checks use temporary files."""
     directory = Path(directory).resolve()
     failures = []
@@ -473,9 +506,7 @@ def check_release(directory=ROOT, skip_tests=False, skip_cdn=False):
 
     def python_syntax():
         sources = [directory / 'setup.py', directory / 'doc/examples/check_images.py']
-        for helper in ('tools/__init__.py', 'tools/webquiz_build.py', 'tools/webquiz_cdn.py'):
-            if (directory / helper).is_file():
-                sources.append(directory / helper)
+        sources.extend(sorted((directory / 'tools').glob('*.py')))
         sources.extend(sorted((directory / 'webquiz').glob('*.py')))
         for path in sources:
             ast.parse(path.read_text(encoding='utf-8'), filename=str(path))
@@ -495,6 +526,7 @@ def check_release(directory=ROOT, skip_tests=False, skip_cdn=False):
         require(not stale, 'missing or stale CSS: ' + ', '.join(stale) + '; run doc/makedoc --themes')
         return f'{len(sources)} themes'
     check('CSS themes', themes)
+    check('Minified JavaScript and browser', lambda: check_local_assets(directory))
 
     def generated_sources():
         doc = directory / 'doc'
@@ -541,7 +573,7 @@ def check_release(directory=ROOT, skip_tests=False, skip_cdn=False):
     if skip_tests:
         report('skip', 'Test suite skipped (--skip-tests)')
     else:
-        check('Test suite', lambda: run_tests(directory))
+        check('Test suite', lambda: run_tests(directory, **({'jobs': jobs} if jobs is not None else {})))
     return failures
 
 
@@ -552,25 +584,12 @@ def build_ctan_package(directory=ROOT, minify=False):
     version = metadata['version']
     if not re.fullmatch(r'\d+(?:\.\d+){1,2}(?:-[A-Za-z0-9.]+)?', version):
         raise ValueError('unsafe version in archive filename: ' + repr(version))
+    if minify:
+        assets.build_assets(directory)
     files = distribution_files(directory)
     archive_name = f'webquiz-{version}.zip'
     with tempfile.TemporaryDirectory(prefix='.ctan-', dir=directory) as temporary:
         temporary = Path(temporary)
-        if minify:
-            result = temporary / 'webquiz-min.js'
-            run_checked(['uglifyjs', str(directory / 'javascript/webquiz.js'), '--compress',
-                         '--output', str(result)], directory)
-            if not result.is_file() or not result.stat().st_size:
-                raise ValueError('JavaScript minification produced no output')
-            # Minification may discard comments; retain the exact public source notice.
-            source_text = (directory / 'javascript/webquiz.js').read_text(encoding='utf-8')
-            notice = re.match(r'\s*(/\*![\s\S]*?\*/)', source_text)
-            minified = result.read_text(encoding='utf-8')
-            if notice is not None and notice[1] not in minified:
-                result.write_text(notice[1] + '\n' + minified, encoding='utf-8')
-            run_checked(['node', '--check', str(result)], directory)
-            files = [(result if target.endswith('/javascript/webquiz.js') else source, target)
-                     for source, target in files]
         archive = temporary / archive_name
         with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED) as package:
             for source, target in files:
@@ -599,8 +618,11 @@ def build_ctan_package(directory=ROOT, minify=False):
     return directory / archive_name
 
 
-def release(directory=ROOT, check_only=False, force=False, skip_tests=False, minify=False, skip_cdn=False):
-    failures = check_release(directory, skip_tests=skip_tests, skip_cdn=skip_cdn)
+def release(directory=ROOT, check_only=False, force=False, skip_tests=False, minify=False, skip_cdn=False, jobs=None):
+    if not check_only:
+        assets.build_assets(directory)
+    failures = check_release(directory, skip_tests=skip_tests, skip_cdn=skip_cdn,
+                             **({'jobs': jobs} if jobs is not None else {}))
     report('heading', 'Test outcome')
     report('failure' if failures else 'success',
            f'{len(failures)} release check(s) failed.' if failures else 'All release checks passed.',
@@ -681,7 +703,7 @@ def main(argv=None):
             parser.add_argument('--bindir', type=Path, help='directory for the executable link')
             parser.add_argument('--web-dir', type=Path, help='optional link to this checkout on a local web server')
         else:
-            parser.add_argument('--minify', action='store_true', help='minify JavaScript with uglifyjs (otherwise ship the source)')
+            parser.add_argument('--minify', action='store_true', help='build webquiz.min.js and its source map (release builds do this automatically)')
             if command == 'release':
                 parser.add_argument('-c', '--check-only', action='store_true', help='run checks without changing release files')
                 parser.add_argument('-f', '--force', action='store_true', help='package despite failed checks')
@@ -695,6 +717,8 @@ def main(argv=None):
                 parser.add_argument('-b', '--themes', action='store_true', help='rebuild CSS themes and example sources')
                 parser.add_argument('-i', '--images', action='store_true', help='rebuild and compare manual screenshots with check_images.py --force --diff')
                 parser.add_argument('-t', '--tests', action='store_true', help='run only the test suite (with --manual, rebuild first)')
+                parser.add_argument('-j', '--jobs', type=int, metavar='N',
+                                    help='parallel LaTeX test workers (default: up to 4; 1 runs serially)')
         options = parser.parse_args(argv[1:])
         maintenance_failed = False
         test_summary = None
@@ -702,8 +726,19 @@ def main(argv=None):
             if command == 'develop':
                 develop(texmf=options.texmf, bindir=options.bindir, web_dir=options.web_dir)
             elif command == 'ctan':
-                build_ctan_package(minify=options.minify)
+                assets.build_assets(ROOT)
+                build_ctan_package()
             else:
+                test_options = {'jobs': options.jobs} if options.jobs is not None else {}
+                if options.jobs is not None:
+                    if options.jobs < 1:
+                        parser.error('--jobs must be at least 1')
+                    if options.skip_tests or options.check_cdn or (
+                            any((options.manual, options.pdf, options.generated, options.themes, options.images, options.minify))
+                            and not options.tests):
+                        parser.error('--jobs requires regression tests; use --tests or a full release check')
+                if options.minify and any((options.manual, options.pdf, options.generated, options.themes, options.images)):
+                    parser.error('--minify can be combined with --tests; run other maintenance builds separately')
                 if options.cdn_url is not None and not options.check_cdn:
                     parser.error('--cdn-url requires --check-cdn')
                 if options.skip_cdn and not options.check_only:
@@ -718,8 +753,10 @@ def main(argv=None):
                     report('heading', 'Test outcome')
                     report('failure' if error else 'success', 'CDN checks failed.' if error else 'All CDN checks passed.')
                     return 1 if error else 0
-                if (options.manual or options.pdf or options.generated or options.themes or options.tests or options.images) and (options.check_only or options.force or options.skip_tests or options.minify or options.skip_cdn):
-                    parser.error('-m/-p/-g/-b/-t/-i cannot be combined with release-check or packaging options')
+                if (options.manual or options.pdf or options.generated or options.themes or options.tests or options.images or options.minify) and (options.check_only or options.force or options.skip_tests or options.skip_cdn):
+                    parser.error('maintenance builds cannot be combined with release-check or packaging options')
+                if options.minify:
+                    report('success', 'JavaScript assets rebuilt', details=assets.build_assets(ROOT))
                 if options.manual:
                     maintenance_failed = bool(docs.main(['--all', '--quiet'], root=ROOT))
                     report('failure' if maintenance_failed else 'success',
@@ -739,12 +776,13 @@ def main(argv=None):
                         docs.build_pdf(ROOT)
                         report('success', 'Main manual PDF rebuilt.')
                 if options.tests:
-                    test_summary = run_tests()
-                if not (options.manual or options.pdf or options.generated or options.themes or options.tests or options.images):
+                    test_summary = run_tests(**test_options)
+                if not (options.manual or options.pdf or options.generated or options.themes or options.tests or options.images or options.minify):
                     return 0 if release(check_only=options.check_only, force=options.force,
-                                        skip_tests=options.skip_tests, minify=options.minify, skip_cdn=options.skip_cdn) else 1
+                                        skip_tests=options.skip_tests, minify=options.minify,
+                                        skip_cdn=options.skip_cdn, **test_options) else 1
         except (ImportError, OSError, ValueError, RuntimeError, zipfile.BadZipFile, subprocess.SubprocessError) as error:
-            if command == 'release' and any((options.manual, options.pdf, options.generated, options.themes, options.tests, options.images, options.check_cdn)):
+            if command == 'release' and any((options.manual, options.pdf, options.generated, options.themes, options.tests, options.images, options.check_cdn, options.minify)):
                 report('heading', 'Test outcome')
             report('failure', f'{command} failed: {error}')
             return 1

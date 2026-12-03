@@ -32,7 +32,7 @@ html_meta = r'''<meta http-equiv="Content-Type" content="text/html; charset=utf-
   <link rel="icon" href="https://avatars.githubusercontent.com/u/66367670?s=96&v=4">
   <link href="{webquiz_url}/css/webquiz-{theme}.css" type="text/css" rel="stylesheet">
   <link href="{quiz_name}/{quiz_name}.css" type="text/css" rel="stylesheet">
-  <script id="webquiz-runtime" async src="{webquiz_url}/javascript/webquiz.js" onload="this.dataset.webquizLoad='loaded'" onerror="this.dataset.webquizLoad='failed'"></script>
+  <script id="webquiz-runtime" async src="{webquiz_url}/javascript/webquiz.min.js" onload="this.dataset.webquizLoad='loaded'" onerror="this.dataset.webquizLoad='failed'"></script>
   <script id="webquiz-mathjax" async src="{mathjax}" onload="this.dataset.webquizLoad='loaded'" onerror="this.dataset.webquizLoad='failed'"></script>
 '''
 

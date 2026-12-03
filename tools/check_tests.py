@@ -11,6 +11,8 @@
 # ------------------------------------------------------------------------------
 """Discover every regression test and report compact thematic groups."""
 import argparse
+from concurrent.futures import ProcessPoolExecutor
+import multiprocessing
 from contextlib import contextmanager, redirect_stdout, redirect_stderr
 import os
 import json
@@ -26,12 +28,12 @@ sys.path.insert(0, str(ROOT))
 from setup import report
 
 GROUPS = [
-    ('Browser behaviour', r'encoding|choice_review|content_signature|crypto_runtime|external_runtime|normalised_text|reload_runtime|start_page|ui|aes|quiz_codec'),
+    ('Browser behaviour', r'minified_runtime|encoding|choice_review|content_signature|crypto_runtime|external_runtime|normalised_text|reload_runtime|start_page|ui|aes|quiz_codec'),
     ('LaTeX and TeX4ht', r'latex|tex_pipeline|pst2pdf|dtd|xml_headings'),
     ('Settings and results', r'cli_review|marking_options|recorder_options|external_recording|external_generation|submission_dedup|settings_recovery'),
     ('Conversion and publication', r'publication|cleanup|filename|generation|output_directories|url_emission|review'),
     ('Appearance and documentation', r'themes|languages|manual|build_docs|check_images|assets_review'),
-    ('Packaging and release', r'setup|cdn|public_headers|grouped_tests'),
+    ('Packaging and release', r'setup|cdn|public_headers|grouped_tests|javascript_assets'),
 ]
 
 
@@ -69,11 +71,56 @@ def captured_output():
                 os.close(original)
 
 
+
+def run_suite(suite):
+    """Run a suite with Python and child-process diagnostics kept together."""
+    with captured_output() as stream:
+        result = unittest.TextTestRunner(stream=stream, verbosity=2).run(suite)
+        stream.flush()
+        stream.seek(0)
+        output = stream.read()
+    bad = [test for test, _ in result.failures + result.errors] + result.unexpectedSuccesses
+    return dict(tests=result.testsRun, skipped=len(result.skipped), output=output,
+                bad=sorted({test.id().split(' (', 1)[0] for test in bad}))
+
+
+def run_worker(root, identifiers):
+    """Load tests afresh in a separate process, with its own cwd and patches."""
+    root = Path(root)
+    sys.path[:0] = [str(root / 'tests'), str(root)]
+    os.chdir(root)
+    return run_suite(unittest.defaultTestLoader.loadTestsFromNames(identifiers))
+
+
+def run_parallel_suite(tests, root, jobs):
+    """Split individual TeX tests so a large module cannot monopolise a worker."""
+    workers = min(jobs, len(tests))
+    identifiers = [test.id() for test in tests]
+    batches = [identifiers[index::workers] for index in range(workers)]
+    # Spawn also on Unix: forking would inherit imported modules and patched
+    # state from discovery. Each worker needs a fresh test environment.
+    with ProcessPoolExecutor(max_workers=workers,
+                             mp_context=multiprocessing.get_context('spawn')) as pool:
+        results = list(pool.map(run_worker, [str(root)] * workers, batches))
+    return dict(tests=sum(result['tests'] for result in results),
+                skipped=sum(result['skipped'] for result in results),
+                bad=sorted({test for result in results for test in result['bad']}),
+                output='\n'.join(f'Worker {index + 1}\n' + result['output']
+                                 for index, result in enumerate(results)))
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root', type=Path, default=ROOT)
     parser.add_argument('--report', type=Path, required=True)
+    parser.add_argument('-j', '--jobs', type=int, default=min(4, os.cpu_count() or 1),
+                        help='parallel LaTeX test workers (default: up to 4; 1 runs serially)')
+    parser.add_argument('--group', action='append',
+                        choices=[title for title, _ in GROUPS] + ['Other checks'],
+                        help='run only this group (repeatable)')
     args = parser.parse_args(argv)
+    if args.jobs < 1:
+        parser.error('--jobs must be at least 1')
     root = args.root.resolve()
     sys.path.insert(0, str(root / 'tests'))
     groups = {title: [] for title, _ in GROUPS}
@@ -81,32 +128,35 @@ def main(argv=None):
     for test in flatten(unittest.defaultTestLoader.discover(str(root / 'tests'))):
         groups[group_name(test.id().split('.')[0])].append(test)
     total = failures = number = 0
+    timings = []
     for title, tests in groups.items():
-        if not tests:
+        if not tests or (args.group and title not in args.group):
             continue
-        report('heading', title)
+        workers = min(args.jobs, len(tests)) if title == 'LaTeX and TeX4ht' else 1
+        heading = f'{title} ({len(tests)} tests, {workers} workers)' if workers > 1 else title
+        report('heading', heading)
         start = time.monotonic()
-        with captured_output() as stream:
-            result = unittest.TextTestRunner(stream=stream, verbosity=2).run(unittest.TestSuite(tests))
-            stream.flush()
-            stream.seek(0)
-            output = stream.read()
+        result = (run_parallel_suite(tests, root, workers) if workers > 1
+                  else run_suite(unittest.TestSuite(tests)))
+        elapsed = time.monotonic() - start
+        timings.append(dict(group=title, tests=result['tests'], seconds=round(elapsed, 2),
+                            workers=workers, skipped=result['skipped']))
+        output = result['output']
         number += 1
-        total += result.testsRun
-        # Multiple failed subtests still represent one failing test method.
-        bad = [test for test, _ in result.failures + result.errors] + result.unexpectedSuccesses
-        count = len({test.id().split(' (', 1)[0] for test in bad})
+        total += result['tests']
+        count = len(result['bad'])
         failures += count
         if count:
             logs = root / 'tests/.check-test-logs'
             logs.mkdir(parents=True, exist_ok=True)
             log = logs / (re.sub(r'\W+', '-', title.lower()) + '.log')
             log.write_text(output, encoding='utf-8')
-            report('failure', f'{count} of {result.testsRun} tests failed', details='Details: ' + str(log.relative_to(root)))
+            report('failure', f"{count} of {result['tests']} tests failed", details='Details: ' + str(log.relative_to(root)))
         else:
-            skipped = f'; {len(result.skipped)} skipped' if result.skipped else ''
-            report('success', f'{result.testsRun} tests passed ({time.monotonic()-start:.1f}s){skipped}')
-    args.report.write_text(json.dumps(dict(tests=total, failures=failures, groups=number)), encoding='utf-8')
+            skipped = f"; {result['skipped']} skipped" if result['skipped'] else ''
+            report('success', f"{result['tests']} tests passed ({elapsed:.1f}s){skipped}")
+    args.report.write_text(json.dumps(dict(tests=total, failures=failures, groups=number,
+                                          timings=timings)), encoding='utf-8')
     return 1 if failures or not total else 0
 
 

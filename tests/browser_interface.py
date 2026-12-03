@@ -42,7 +42,7 @@ class Handler(EncryptionHandler):
             self.send_header('Content-Type', 'text/javascript')
             self.end_headers()
             try:
-                self.wfile.write((ROOT/'javascript/webquiz.js').read_bytes() if 'runtime' in path else b'/* MathJax fixture */')
+                self.wfile.write((ROOT/'javascript/webquiz.min.js').read_bytes() if 'runtime' in path else b'/* MathJax fixture */')
             except (BrokenPipeError, ConnectionResetError):
                 pass
             return
@@ -82,9 +82,9 @@ def run(output):
         build(directory,public,'drawer',INPUT+CHOICE,menu_style='drawer',layout='reading',show_progress='false')
         build(directory,public,'submit',INPUT,submit_button='true',marking_api='/mark')
         html=(public/'button.html').read_text()
-        for name,old,new in (('slow','/_assets/javascript/webquiz.js','/delayed-runtime.js'),
+        for name,old,new in (('slow','/_assets/javascript/webquiz.min.js','/delayed-runtime.js'),
                              ('mathslow','/noop.js?config=MML_CHTML','/delayed-math.js'),
-                             ('broken','/_assets/javascript/webquiz.js','/missing-runtime.js'),
+                             ('broken','/_assets/javascript/webquiz.min.js','/missing-runtime.js'),
                              ('timeout','/noop.js?config=MML_CHTML','/timeout-math.js')):
             (public/(name+'.html')).write_text(html.replace('src="'+old+'"','src="'+new+'"'))
         Handler.gates={path:threading.Event() for path in ('/delayed-runtime.js','/delayed-math.js','/timeout-math.js')}

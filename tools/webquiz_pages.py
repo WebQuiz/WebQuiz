@@ -85,7 +85,7 @@ def validate_site(site):
     if not version or not (site / MANUAL / ('wq-' + version[1] + '.js')).is_file():
         raise ValueError('The manual is missing its matching encrypted quiz data')
     allowed = {'.html', '.js', '.css', '.svg', '.png', '.jpg', '.jpeg', '.gif',
-               '.webp', '.ico', '.woff', '.woff2', '.ttf', '.eot'}
+               '.webp', '.ico', '.woff', '.woff2', '.ttf', '.eot', '.map'}
     for path in site.rglob('*'):
         if path.is_symlink() or (path.is_file() and path.suffix not in allowed
                                  and path.name not in (MARKER, '.nojekyll')):
@@ -133,7 +133,8 @@ def build_site(root=ROOT, output=None, *, verbose=False):
         assets = site / '_assets'
         (assets / 'javascript').mkdir(parents=True)
         (assets / 'css').mkdir()
-        shutil.copyfile(root / 'javascript/webquiz.js', assets / 'javascript/webquiz.js')
+        for filename in ('webquiz.js', 'webquiz.min.js', 'webquiz.min.js.map'):
+            shutil.copyfile(root / 'javascript' / filename, assets / 'javascript' / filename)
         for style in (root / 'css').glob('webquiz-*.css'):
             shutil.copyfile(style, assets / 'css' / style.name)
         index = site / 'quizindex.js'

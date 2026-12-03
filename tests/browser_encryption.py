@@ -170,7 +170,7 @@ def inspect_context(driver):
     return driver.execute_script('''return {
       origin: location.origin, secure: isSecureContext,
       crypto: !!(window.crypto && window.crypto.subtle),
-      runtime: new URL([...document.scripts].find(s => /javascript\\/webquiz\\.js/.test(s.src)).src).origin,
+      runtime: new URL([...document.scripts].find(s => /javascript\\/webquiz(?:\\.min)?\\.js/.test(s.src)).src).origin,
       status: document.documentElement.dataset.webquizStatus};''')
 
 

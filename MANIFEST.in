@@ -20,5 +20,5 @@ include doc/.latexmkrc
 recursive-include doc/examples *.tex *.jpg check_images.py README-*
 recursive-include latex pgfsys*.def *.cfg *.cls *.lang *.code.tex webquiz.ini
 recursive-include css *.scss README
-include javascript/webquiz.js
+include javascript/webquiz.js javascript/webquiz.min.js javascript/webquiz.min.js.map
 recursive-include tests *.py *.cjs *.tex README tester

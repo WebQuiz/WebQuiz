@@ -100,6 +100,29 @@ class LatexConstructTests(LatexTestCase):
         html = (self.directory / (name + '.html')).read_text(encoding='utf-8')
         return self.read_xml(name), self.read_spec(name), html, Page(html)
 
+    def test_issue_15_lists_in_feedback_keep_counters_and_list_structure(self):
+        body = r"""\begin{question}How many letters are there in `old'?
+\begin{choice}[multiple]
+\incorrect Two.\feedback We have:\begin{enumerate}\item O\item L\item D\end{enumerate}
+\correct Three.\feedback We have:\begin{itemize}\item O\item L\item D\end{itemize}
+\incorrect Four.\feedback We have:\begin{description}\item[1st] O\item[2nd] L\item[3rd] D\end{description}
+\typeout{ISSUE-15-CHOICES=\arabic{choice}}
+\end{choice}\end{question}
+\begin{question}\typeout{ISSUE-15-QUESTION=\thequestion}Write x.\answer{x}\end{question}"""
+        self.write_document('feedback-lists', body)
+        result = self.compile('pdflatex', 'feedback-lists')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('ISSUE-15-CHOICES=3', self.log('feedback-lists'))
+        self.assertIn('ISSUE-15-QUESTION=2', self.log('feedback-lists'))
+        result = self.convert('feedback-lists')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        question = self.read_spec('feedback-lists')['questions'][1]
+        self.assertEqual(question['answer'], [1])
+        feedback = Page(question['feedback']['q1feedback0'])
+        self.assertEqual([node.text for node in feedback.nodes if node.tag == 'dt'], ['1st', '2nd', '3rd'])
+        self.assertEqual(len([node for node in feedback.nodes if node.tag == 'ol']), 2)
+        self.assertEqual(len([node for node in feedback.nodes if node.tag == 'ul']), 1)
+
     def test_each_answer_comparison_and_star_preserves_model_prompt_and_feedback(self):
         cases = [(method, answer, star) for method, answer in ANSWER_MODELS
                  for star in (False, True)]

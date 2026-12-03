@@ -262,12 +262,26 @@ span.button { padding: 0.2rem 0.5rem; }
             border-radius: 0.4rem;
             background: color.mix($Accent, $BackGround, 5%);
             color: $Ink;
-            ol {
+            > ol[data-webquiz-parts] {
                 list-style: none;
                 margin: 0;
                 padding: 0;
-                li { margin: 0.4rem 0; }
+                > li { margin: 0.4rem 0; }
                 span[data-webquiz-part] { color: $Accent; }
+            }
+            // Author lists inside feedback keep their own markers and indent.
+            ol:not([data-webquiz-parts]), ul {
+                margin-block: 0.5rem;
+                padding-inline-start: 1.5rem;
+                > li { margin: 0.15rem 0; }
+            }
+            dl.description {
+                display: grid;
+                grid-template-columns: fit-content(40%) minmax(0, 1fr);
+                gap: 0.25rem 0.75rem;
+                align-items: baseline;
+                > dt, > dd { margin: 0; }
+                > dt { font-weight: 600; }
             }
             em { font-style: normal; font-weight: 600; }
         }
