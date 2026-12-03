@@ -7,7 +7,6 @@ This file is part of the WebQuiz system.
 """
 from pathlib import Path
 import shutil
-import subprocess
 import unittest
 
 from latex_support import LatexTestCase, ROOT
@@ -77,6 +76,29 @@ Between pictures: $w+4$.
     def test_mathematics_after_display_as_image(self):
         self.check_tokens('command-picture-mathml', r'''\DisplayAsImage{boxedword}
 \boxedword{Demo}''', preamble=r'\newcommand\boxedword[1]{\textbf{#1}}')
+
+    def test_older_image_closing_configuration_is_repaired(self):
+        self.check_tokens('old-image-mathml', r'''\begin{tikzpicture}
+\draw (0,0) circle (1);\end{tikzpicture}''', options='tikz', preamble=r'''
+\usepackage{tikz}
+\makeatletter
+\ExplSyntaxOn
+\cs_new_protected:Npn \WQ@oldImageMathClass {
+  \tl_replace_all:cnn {a:IMG} {\PauseMathClass} {}
+  \tl_replace_all:cnn {b:IMG} {\PauseMathClass} {}
+  \tl_put_right:cn {b:IMG} {\PauseMathClass}
+  \tl_set:cn {c:IMG} {\EndPauseMathClass"~}
+  \tl_replace_all:cnn {e:IMG} {\EndPauseMathClass} {}
+}
+\ExplSyntaxOff
+\AtBeginDocument{\ifdefined\HCode
+  \WQ@oldImageMathClass
+  \WQ@fixPictureMathClass
+  \WQ@fixPictureMathClass
+\fi}
+\makeatother''')
+        html = (self.directory / 'old-image-mathml.html').read_text()
+        self.assertNotIn(r'\special', html)
 
 
 if __name__ == '__main__':
