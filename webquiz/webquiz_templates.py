@@ -129,7 +129,7 @@ side_menu = r'''<div id="menu-icon">
       <button type="button" disabled id="side-label-open" class="question-label" aria-label="{questions}" onclick="toggleSideMenu();">&#10006;&nbsp;{side_questions}
       </button>
     </div>
-    <div id="side-menu" class="side-menu" role="navigation" aria-label="{questions}">{discussion_list}{question_buttons}
+    <div id="side-menu" class="side-menu" role="navigation" aria-label="{questions}" style="--wq-question-columns:{question_columns};">{discussion_list}{question_buttons}
       <div class="school">
         {department}<br>
         {institution}

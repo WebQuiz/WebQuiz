@@ -53,6 +53,20 @@ def validate_quiz_filename(filename):
                          + '; rename the source file to remove them')
 
 
+def question_grid_columns(count):
+    """Balance empty cells and grid shape without making the menu too wide."""
+    if count <= 3:
+        return max(1, count)
+
+    def score(columns):
+        rows = (count + columns - 1) // columns
+        # Favour filled rows and a roughly square grid; break ties horizontally.
+        return (2 * (rows * columns - count) + abs(columns - rows), -columns)
+
+    # Keep at least two rows, and limit larger quizzes to five columns.
+    return min(range(2, min(5, (count + 1) // 2) + 1), key=score)
+
+
 #################################################################################
 class MakeWebQuiz(object):
     """
@@ -592,6 +606,7 @@ class MakeWebQuiz(object):
             institution=institution,
             side_questions=self.language['questions'] if self.number_questions>0 else '',
             question_buttons=question_buttons,
+            question_columns=question_grid_columns(self.number_questions),
             copyright_years=self.metadata.copyright.split()[0],
             **self.language)
 

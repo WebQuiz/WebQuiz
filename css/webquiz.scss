@@ -95,7 +95,8 @@ div.side-menu {
     display: none;
     grid-column: 1;
     grid-row: 2;
-    width: 10rem;
+    --wq-question-grid-width: calc(var(--wq-question-columns, 3) * (44px + 0.5rem) - 0.5rem);
+    width: max(10rem, var(--wq-question-grid-width));
     font-size: 0.8rem;
     color: $Muted;
     ul { padding: 0; margin: 0 0 1rem; list-style: none; }
@@ -104,7 +105,10 @@ div.side-menu {
     .discussion-button:hover, .discussion-button.button-selected { background: $BackGround; color: $Accent; }
     div.buttons {
         display: grid;
-        grid-template-columns: repeat(3, minmax(44px, 1fr));
+        // The generated page chooses a compact grid for its question count.
+        // Auto-fit reduces the column count if a narrow drawer cannot fit it.
+        width: min(100%, var(--wq-question-grid-width));
+        grid-template-columns: repeat(auto-fit, minmax(44px, 1fr));
         gap: 0.5rem;
         margin-bottom: 1.25rem;
         > br { display: none; } // Compatible with previously generated pages.
@@ -350,7 +354,6 @@ html[dir="rtl"] {
     div.quiz-page, div.breadcrumbs { width: calc(100% - 1.5rem); margin: 0.75rem auto; }
     div.quiz-page { grid-template-columns: minmax(0, 1fr); gap: 0.5rem; }
     div.side-menu { grid-column: 1; grid-row: 2; width: 100%; }
-    div.side-menu div.buttons { grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); }
     div.side-menu table#marking-key {
         width: auto;
         margin-bottom: 0.5rem;
