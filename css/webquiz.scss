@@ -46,6 +46,13 @@ $FirstTry: #805c20;
     $FirstTry: #e7c67e;
 }
 
+// Reserve the vertical scrollbar's space when short questions do not need it.
+// Otherwise a centred quiz shifts sideways as the scrollbar appears/disappears.
+html { scrollbar-gutter: stable; }
+@supports not (scrollbar-gutter: stable) {
+    html { overflow-y: scroll; }
+}
+
 html body {
     margin: 0;
     padding: 0;

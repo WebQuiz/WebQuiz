@@ -61,6 +61,46 @@ def check_list_labels(driver):
         driver.set_window_size(1200, 900)
 
 
+def check_stable_layout(driver):
+    """Arrow navigation between tall/short questions must not move the layout."""
+    overflow_states = set()
+    menu_was_open = driver.find_element('id', 'side-menu').is_displayed()
+    try:
+        for width in (1200, 1500, 375):
+            driver.execute_cdp_cmd('Emulation.setDeviceMetricsOverride',
+                {'width': width, 'height': 1000, 'deviceScaleFactor': 1, 'mobile': False})
+            driver.execute_script('gotoQuestion(1); window.scrollTo(0,0);')
+            baseline = None
+            for direction in (None, 1, -1, -1):
+                if direction is not None:
+                    driver.find_elements('css selector', '#arrows button')[
+                        1 if direction == 1 else 0].click()
+                driver.execute_async_script('const done=arguments[0];'
+                    'requestAnimationFrame(()=>requestAnimationFrame(done));')
+                layout = driver.execute_script('''return {
+                  overflow:document.documentElement.scrollHeight>innerHeight,
+                  boxes:['.quiz-page','.quiz-questions','.side-menu'].map(selector=>{
+                    const r=document.querySelector(selector).getBoundingClientRect();
+                    return [r.x,r.y+scrollY,r.width];
+                  })};''')
+                if width >= 700:
+                    overflow_states.add(layout['overflow'])
+                if baseline is None:
+                    baseline = layout['boxes']
+                else:
+                    assert all(abs(a-b)<0.5
+                        for box, original in zip(layout['boxes'], baseline)
+                        for a,b in zip(box, original)), (width, baseline, layout)
+        assert overflow_states == {True, False}, overflow_states
+    finally:
+        driver.execute_cdp_cmd('Emulation.clearDeviceMetricsOverride', {})
+        driver.execute_async_script('const done=arguments[0];'
+            'requestAnimationFrame(()=>requestAnimationFrame(done));')
+        driver.execute_script('gotoQuestion(-1); window.scrollTo(0,0);')
+        if driver.find_element('id', 'side-menu').is_displayed() != menu_was_open:
+            driver.find_element('id', 'side-label-closed' if menu_was_open else 'side-label-open').click()
+
+
 def run(url, output):
     output.mkdir(parents=True, exist_ok=True)
     driver = make_driver()
@@ -79,6 +119,8 @@ def run(url, output):
         checks += 2
         maximum = check_math(driver)
         checks += 1
+        check_stable_layout(driver)
+        checks += 3
         # First verify a correct answer, then exercise every choice's feedback.
         driver.find_element('id', 'button1').click()
         driver.find_element('id', 'Q1option2-label').click()
