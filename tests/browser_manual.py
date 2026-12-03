@@ -41,6 +41,26 @@ def check_math(driver):
     return result['equations']
 
 
+def check_list_labels(driver):
+    """List punctuation must stay beside the number, including on narrow screens."""
+    try:
+        for width in (1200, 375):
+            driver.set_window_size(width, 900)
+            labels = driver.execute_script(r'''return [...document.querySelectorAll(
+              'dl.enumerate-enumitem > dt')].slice(0,3).map(element=>{
+                const text=element.firstChild, start=text.textContent.search(/\S/);
+                const range=document.createRange();
+                range.setStart(text,start);
+                range.setEnd(text,start+text.textContent.trim().length);
+                return {text:text.textContent.trim(),
+                  lines:[...new Set([...range.getClientRects()].filter(r=>r.width>0).map(r=>r.top))].length};
+              });''')
+            assert [label['text'] for label in labels] == ['1.', '2.', '3.'], labels
+            assert all(label['lines'] == 1 for label in labels), (width, labels)
+    finally:
+        driver.set_window_size(1200, 900)
+
+
 def run(url, output):
     output.mkdir(parents=True, exist_ok=True)
     driver = make_driver()
@@ -51,10 +71,12 @@ def run(url, output):
         driver.set_script_timeout(60)
         driver.get(url)
         WebDriverWait(driver, 45).until(lambda d: d.execute_script(
-            'return document.documentElement.dataset.webquizStatus') == 'webquiz_initialised')
+            'return document.documentElement?.dataset.webquizStatus') == 'webquiz_initialised')
         assert driver.current_url.split('?')[0].endswith('/webquiz-online-manual.html')
         runtime = driver.execute_script("return document.querySelector('#webquiz-runtime').src")
         assert runtime == urljoin(driver.current_url, '_assets/javascript/webquiz.js')
+        check_list_labels(driver)
+        checks += 2
         maximum = check_math(driver)
         checks += 1
         # First verify a correct answer, then exercise every choice's feedback.

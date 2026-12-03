@@ -254,6 +254,9 @@ span.button { padding: 0.2rem 0.5rem; }
             em { font-style: normal; font-weight: 600; }
         }
     }
+    // TeX4ht's enumitem lists use a min-content grid column for labels.
+    // Keep "1." together despite the question's overflow-wrap:anywhere.
+    dl.enumerate-enumitem > dt { white-space: nowrap; }
     .quiz-index ul { padding-inline-start: 1.25rem; }
     .quiz-index li { padding: 0.5rem 0; }
 }
