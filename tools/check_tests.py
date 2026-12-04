@@ -33,7 +33,7 @@ GROUPS = [
     ('Settings and results', r'cli_review|marking_options|recorder_options|external_recording|external_generation|submission_dedup|settings_recovery'),
     ('Conversion and publication', r'publication|cleanup|filename|generation|output_directories|url_emission|review'),
     ('Appearance and documentation', r'themes|languages|manual|build_docs|check_images|assets_review'),
-    ('Packaging and release', r'setup|cdn|public_headers|grouped_tests|javascript_assets'),
+    ('Packaging and release', r'setup|cdn|public_headers|grouped_tests|javascript_assets|release_workflow'),
 ]
 
 

@@ -12,6 +12,7 @@
 #     <Andrew.Mathas@sydney.edu.au>
 # ------------------------------------------------------------------------------
 
-# Check and package a release, or use -m/-p/-g/-b/-t/-i for manual/tests/images maintenance.
+# Check and package a release; --release also prepares, commits, tags and pushes.
+# Use -m/-p/-g/-b/-t/-i for manual/tests/images maintenance.
 # Options can be combined, for example -it or -mt.
 exec python3 "$(dirname "$0")/setup.py" release "$@"

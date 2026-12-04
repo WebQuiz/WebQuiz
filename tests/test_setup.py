@@ -448,6 +448,31 @@ class PythonPackagingTests(unittest.TestCase):
 
 
 class ReleaseOptionsTests(unittest.TestCase):
+    def test_release_workflow_routes_options_without_running_legacy_packaging(self):
+        from tools import webquiz_release as workflow
+        with patch.object(workflow, 'publish', return_value='Release plan only') as publish, \
+                patch.object(build, 'release') as legacy, redirect_stdout(io.StringIO()):
+            self.assertEqual(build.main(['release', '--release', '--release-version', '6.0.0',
+                                         '--message', 'Release message', '--jobs', '2', '--dry-run']), 0)
+        self.assertEqual(publish.call_args.args, (ROOT,))
+        options = publish.call_args.kwargs
+        self.assertEqual((options['version'], options['message'], options['jobs'], options['dry_run']),
+                         ('6.0.0', 'Release message', 2, True))
+        self.assertIs(options['checks'], build.check_release)
+        self.assertIs(options['cdn_checks'], build.run_cdn_checks)
+        self.assertIs(options['package'], build.build_ctan_package)
+        legacy.assert_not_called()
+
+    def test_release_workflow_rejects_conflicting_or_orphaned_options(self):
+        cases = [['--dry-run'], ['--message', 'Release'], ['--release-version', '6.0.0']]
+        cases.extend(['--release', flag] for flag in ('--force', '--check-only', '--skip-tests',
+                     '--skip-cdn', '--minify', '--manual', '--tests', '--images', '--check-cdn'))
+        cases.append(['--release', '--jobs', '0'])
+        for arguments in cases:
+            with self.subTest(arguments=arguments), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
+                build.main(['release', *arguments])
+            self.assertEqual(error.exception.code, 2)
+
     def test_report_uses_symbols_and_no_ansi_when_redirected(self):
         stream = io.StringIO()
         build.report('heading', 'Release checks', stream=stream)

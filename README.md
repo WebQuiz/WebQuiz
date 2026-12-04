@@ -13,7 +13,7 @@
 -->
 
 <!-- BEGIN WEBQUIZ BADGES -->
-[![Checkout version](https://img.shields.io/badge/version-6.0.0--r3-success)](https://github.com/WebQuiz/WebQuiz)
+[![Checkout version](https://img.shields.io/badge/version-6.0.0--r4-success)](https://github.com/WebQuiz/WebQuiz)
 [![CTAN](https://img.shields.io/ctan/v/webquiz?color=blue)](https://ctan.org/pkg/webquiz)
 [![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-important?logo=python&logoColor=white)](https://www.python.org/)
 [![LaTeX](https://img.shields.io/badge/LaTeX-008080?logo=latex&logoColor=white)](https://www.latex-project.org/)
@@ -197,7 +197,43 @@ repository root unless a different directory is shown.
 
 ### Preparing a release
 
-Before tagging, run the offline release checks without changing release files:
+To prepare and publish a stable release from the current branch, first commit
+your source changes, then preview and run the coordinated workflow:
+
+```bash
+./check_release --release --dry-run
+./check_release --release --message "Release WebQuiz 6.0.0"
+```
+
+`--release` removes the prerelease suffix (`6.0.0-r4` becomes `6.0.0`), refreshes
+the release date and copyright year, and keeps the INI and Python package
+versions together. Use `--release-version X.Y.Z` to select another stable
+version. It rebuilds the minified JavaScript, generated documentation, themes,
+screenshots and both manuals, then runs all local release checks and tests.
+`--jobs N` controls the parallel LaTeX tests. The changelog must already describe
+the target release, and screenshot references must already be reviewed.
+
+Only after validation succeeds does it commit the generated release files,
+create an annotated `vX.Y.Z` tag, and push the current branch and that tag to
+`origin` in one atomic push. It then verifies the published CDN files and a
+browser quiz before creating the CTAN ZIP and upload configuration. It does
+not upload to CTAN or create a GitHub Release. It does not merge branches;
+check out the branch you intend to publish before starting.
+
+The workflow requires a clean checkout and refuses to replace an existing
+local or remote release tag. It uses Git directly, without requiring personal
+`bump` or `amend` aliases. No reference images are automatically approved.
+`--dry-run` prints the plan without builds, edits, commits, tags or pushes.
+
+If a build or test fails, nothing is pushed; generated files remain for review.
+Fix the problem, commit the reviewed changes, and rerun `--release`. If a push
+fails, the local commit and tag remain: resolve the Git error and publish those
+same refs rather than recreating the tag. If the tag was pushed but CDN checks
+fail, allow time for the CDN to see it and rerun plain `./check_release` to
+verify and package that same release. Published tags are never moved.
+
+The individual steps remain available when you prefer to prepare the release
+manually. Before tagging, run the offline checks:
 
     ./check_release --check-only --skip-cdn
 
@@ -211,7 +247,8 @@ byte. It then compiles a temporary quiz and checks loading, Unicode feedback,
 integer/numeric/multiple-choice grading, saved progress, CSS and MathJax in
 headless Chrome. The probe uses factory settings and never submits results.
 Online checking requires `uv`, Chrome, TeX and internet access; Selenium is
-managed by uv. No tags, pushes or uploads are performed by the checker.
+managed by uv. The standalone checks do not create tags, push commits or upload files;
+only the explicit `--release` workflow publishes Git refs.
 
 To check a pushed preview commit before making a release tag:
 
@@ -280,6 +317,8 @@ PDF builds announce when compilation starts.
 
 | Shortcut | Action |
 | --- | --- |
+| `./check_release --release` | Rebuild, validate, commit, tag, push and package a stable release |
+| `./check_release --release --dry-run` | Preview the release version, branch and steps without changes |
 | `./check_release -m` | Rebuild generated sources, CSS themes, images and both manuals |
 | `./check_release -p` | Build the main PDF with existing supporting files |
 | `./check_release -g` | Regenerate badges, CTAN README, man page, lists, usage and defaults |

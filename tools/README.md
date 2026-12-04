@@ -49,6 +49,28 @@ These helpers are included in Python source distributions, but are excluded
 from the installed Python package and the CTAN runtime archive. `build/` is
 reserved for generated packaging output.
 
+## Coordinated releases
+
+`webquiz_release.py` implements `./check_release --release`. It finalises the
+current prerelease version (or uses `--release-version X.Y.Z`), rebuilds release
+outputs, runs local checks, then commits and tags the validated result. It
+pushes only the current branch and its release tag to `origin`, atomically and
+without force, checks the published CDN and builds the CTAN archive. It does
+not upload the archive. Use `--message TEXT` for the commit/tag message and
+`--jobs N` for native test workers.
+
+Start from a clean checkout on the branch to publish. `--dry-run` displays the
+plan without changing local files or refs or contacting the remote. Existing
+tags are never overwritten, source changes during a build stop publication,
+and screenshot references are never approved automatically. Failed builds
+retain their outputs for review. After a successful push, CDN failures can be
+retried with plain `./check_release` without changing the published tag.
+The workflow needs no personal Git aliases or `git-bump` installation.
+
+`tests/test_release_workflow.py` exercises publication against temporary local
+bare repositories, including immutable tags, failed checks and rejected atomic
+pushes. Tests never push to GitHub.
+
 ## JavaScript release assets
 
 `webquiz_assets.py` keeps `webquiz.js` readable and builds `webquiz.min.js` plus
