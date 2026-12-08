@@ -43,11 +43,8 @@ command; the manual includes an example for TeXShop.
 usage: webquiz [-h] [-q] [-d] [--shell-escape] [-l | -x] [-r RCFILE]
                   [--webquiz-url URL] [--marking-mode {store,grade}]
                   [--marking-api URL] [--web-directory DIRECTORY]
-                  [--api-directory DIRECTORY] [-e | -s [NAME[=VALUE]]]
-                  [--diagnostics] [--check-on {button,change}]
-                  [--answer-width ANSWER_WIDTH]
-                  [--menu-style {auto,sidebar,drawer}]
-                  [--layout {wide,reading}] [--show-progress {true,false}]
+                  [--api-directory DIRECTORY] [--preview] [--bundle] [-e |
+                  -s [NAME[=VALUE]|FILE]] [--diagnostics]
                   [quiz_file ...]
 
 A LaTeX package for writing online quizzes
@@ -57,7 +54,8 @@ positional arguments:
 
 options:
   -h, --help            show this help message and exit
-  -q, --quiet           Suppress tex4ht messages (also -qq etc)
+  -q, --quiet           Hide progress (-q), or progress and build summaries
+                        (-qq)
   -d, --draft           Use make4ht draft mode
   --shell-escape        Shell escape for tex4ht/make4ht
   -l, --lua             Use lualatex to compile the quiz
@@ -74,17 +72,16 @@ options:
   --api-directory DIRECTORY
                         Write private API configuration and answer files here
                         for this run
+  --preview             Build one quiz and open a localhost preview (no web
+                        server setup)
+  --bundle              Create QUIZ-upload.zip containing the public quiz
+                        files
   -e, --edit-settings   Edit default settings for webquiz
-  -s, --settings [NAME[=VALUE]]
-                        List settings, print NAME, or save NAME=VALUE (NAME=
-                        clears a text setting)
-  --diagnostics         Print diagnostic messages for WebQuiz (use when
-                        submitting bug reports)
-  --check-on {button,change}
-  --answer-width ANSWER_WIDTH
-  --menu-style {auto,sidebar,drawer}
-  --layout {wide,reading}
-  --show-progress {true,false}
+  -s, --settings [NAME[=VALUE]|FILE]
+                        List defaults, query NAME, save NAME=VALUE, or report
+                        effective settings for FILE
+  --diagnostics         Report the installation; with a quiz file, also test-
+                        build it without publishing
 ```
 
 ## Installation

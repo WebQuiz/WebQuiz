@@ -203,6 +203,14 @@ span.button { padding: 0.2rem 0.5rem; }
         margin-bottom: 1.5rem;
         padding-bottom: 1.25rem;
         border-bottom: 1px solid $Rule;
+        .quiz-heading {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: baseline;
+            gap: 0.25rem 1rem;
+            margin-bottom: 1rem;
+            .quiz-title { flex: 1 1 10rem; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+        }
         .quiz-title {
             color: $Heading;
             font-family: $HeadingFont;
@@ -421,7 +429,16 @@ fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
 }
 .skip-link:focus { inset-block-start: 0.5rem; clip-path: none; }
 #menu-icon button { font: inherit; color: inherit; background: transparent; }
-#quiz-progress { font-size: 0.85rem; color: $Muted; margin-block: 0.25rem 0.75rem; }
+#quiz-progress {
+    flex: 0 1 auto;
+    max-width: 100%;
+    margin: 0;
+    margin-inline-start: auto;
+    font: inherit;
+    font-weight: normal;
+    color: $Muted;
+    text-align: end;
+}
 .quiz-notice { padding: 0.75rem 1rem; border-inline-start: 3px solid $Error; background: $Surface; color: $Ink; }
 .quiz-notice[hidden], #webquiz-loading[hidden], #quiz-progress[hidden] { display: none; }
 .question > h2.question-label { font-weight: normal; margin-block: 0 0.5rem; }

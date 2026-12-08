@@ -1,5 +1,4 @@
 """Python-to-browser encoding regressions. Run with unittest (requires Node.js)."""
-import base64
 import csv
 import io
 import json
@@ -212,8 +211,7 @@ class EncodingTests(unittest.TestCase):
                                store='sessionStorage', submit_button=True, time_limit=5,
                                marking_api='https://example.invalid/record')
         result = self.browser(script, 'timed', answer='réponse 🧪', student='Zoë 李 🧪')
-        # The Python result recorder uses standard Base64 followed by JSON decoding.
-        posted = json.loads(base64.b64decode(result['body']))
+        posted = json.loads(result['body'])
         self.assertEqual(posted['ID'], 'Zoë 李 🧪')
         self.assertEqual(posted['results'], 'Zoë 李 🧪, 1, 1')
         self.assertEqual(posted['mode'], 'store')
@@ -233,8 +231,10 @@ class EncodingTests(unittest.TestCase):
             recorder = subprocess.run(
                 [sys.executable, str(ROOT / 'webquiz/webquiz_record.py'),
                  '--rcfile', str(rcfile), '--api-directory', str(api)],
-                input=result['body'], text=True, capture_output=True, cwd=directory,
-                env={**os.environ, 'CONTENT_LENGTH': str(len(result['body']))},
+                input=result['body'], text=True, encoding='utf-8', capture_output=True, cwd=directory,
+                env={**os.environ, 'CONTENT_TYPE': 'application/json',
+                     'CONTENT_LENGTH': str(len(result['body'].encode('utf-8'))),
+                     'REQUEST_METHOD': 'POST', 'QUERY_STRING': ''},
             )
             self.assertEqual(recorder.returncode, 0, recorder.stderr)
             self.assertEqual(json.loads(recorder.stdout.split('\n\n', 1)[1])['status'], 'success')

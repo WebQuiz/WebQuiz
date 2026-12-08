@@ -17,6 +17,9 @@ import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
+from urllib.parse import urljoin
 
 from specifications import encode_specifications
 
@@ -41,6 +44,8 @@ class FakeDriver:
 
     def execute_script(self, script):
         self.events.append(('js', script))
+        if '.MathJax_Error' in script:
+            return []
         return True
 
     def execute_async_script(self, script):
@@ -104,6 +109,99 @@ class CheckImagesTests(unittest.TestCase):
 
     def render(self, output, options, driver):
         self.image(output, 'blue')
+
+    def test_mathjax_processing_errors_cannot_be_recorded_as_a_successful_capture(self):
+        driver = FakeDriver()
+        original = driver.execute_script
+        driver.execute_script = lambda script: (['[Math Processing Error]']
+            if '.MathJax_Error' in script else original(script))
+        with self.assertRaisesRegex(RuntimeError, 'MathJax rendering failed'):
+            check_images.wait_for_rendering(driver, 1)
+
+    def test_capture_server_serves_only_public_files_and_stops_after_use(self):
+        public = Path('public')
+        public.mkdir()
+        (public / 'quiz.html').write_text('public quiz')
+        (public / 'key.json').write_text('private key')
+        (public / 'quiz.tex').write_text('private answer')
+        Path('outside.html').write_text('outside file')
+        (public / 'leak.html').symlink_to(Path('outside.html').resolve())
+        with check_images.capture_server(public) as base:
+            with urlopen(base + '/quiz.html', timeout=3) as response:
+                self.assertEqual(response.read(), b'public quiz')
+                self.assertEqual(response.headers['Cache-Control'], 'no-store')
+            with urlopen(Request(base + '/quiz.html', method='HEAD'), timeout=3) as response:
+                self.assertEqual(response.status, 200)
+                self.assertEqual(response.read(), b'')
+            for folder, name in (('javascript', 'webquiz.min.js'), ('css', 'webquiz-default.css')):
+                with urlopen(urljoin(base + '/', '../../' + folder + '/' + name), timeout=3) as response:
+                    self.assertEqual(response.read(), (ROOT / folder / name).read_bytes())
+            for path in ('/', '/key.json', '/quiz.tex', '/leak.html', '/%2e%2e/outside.html',
+                         '/%00.js', '/%2fetc/passwd', '/.git/config'):
+                with self.subTest(path=path), self.assertRaises(HTTPError) as error:
+                    urlopen(base + path, timeout=3)
+                self.assertEqual(error.exception.code, 404)
+        with self.assertRaises(URLError):
+            urlopen(base + '/quiz.html', timeout=3)
+
+    def test_worker_uses_checkout_server_without_publishing_its_temporary_address(self):
+        self.options.force = True
+        addresses = []
+        def render(page, options, get_driver):
+            self.assertIsNone(options.capture_url)
+            addresses.append(options.url)
+            self.assertTrue(options.url.startswith('http://127.0.0.1:'))
+            self.assertIn('webquiz-url = ../..\n', Path('capture.webquizrc').read_text())
+            html = '<script src="../../javascript/webquiz.min.js"></script>'
+            (options.capture_directory / 'quiz.html').write_text(html)
+            with urlopen(options.url + '/quiz.html', timeout=3) as response:
+                self.assertEqual(response.read().decode(), html)
+            self.assertEqual(page.capture_fingerprint(options), page.capture_fingerprint(self.options))
+            return True
+        with patch.object(check_images.Convert, 'write_image', render):
+            self.assertEqual(check_images.run_group([check_images.Convert('quiz')], self.options),
+                             [('quiz', True, '')])
+        self.assertIn('../../javascript/webquiz.min.js', Path('quiz.html').read_text())
+        self.assertNotIn(addresses[0], Path('quiz.html').read_text())
+        with self.assertRaises(URLError):
+            urlopen(addresses[0] + '/quiz.html', timeout=3)
+
+    def test_explicit_server_and_check_only_do_not_start_a_checkout_server(self):
+        self.options.url = 'https://example.invalid/WebQuiz/doc/examples'
+        self.options.force = True
+        def render(page, options, get_driver):
+            self.assertTrue(options.url.startswith(self.options.url + '/wq-capture-'))
+            self.assertEqual(options.assets_url, 'https://example.invalid/WebQuiz')
+            self.assertEqual(options.capture_directory.parent, self.options.examples_dir)
+            return True
+        with patch.object(check_images, 'capture_server') as server, \
+             patch.object(check_images.Convert, 'write_image', render):
+            self.assertEqual(check_images.run_group([check_images.Convert('quiz')], self.options),
+                             [('quiz', True, '')])
+            server.assert_not_called()
+        self.options.url = None
+        self.options.force = False
+        self.options.check_only = True
+        with patch.object(check_images, 'capture_server') as server:
+            result = check_images.run_group([check_images.Convert('quiz')], self.options)
+            self.assertFalse(result[0][1])
+            self.assertIn('missing image', result[0][2])
+            server.assert_not_called()
+
+    def test_reviewed_index_fixture_does_not_depend_on_a_generated_shared_index(self):
+        fixture = Path('quizindex-example.js')
+        fixture.write_text('WQ.quizIndex = [["Reviewed menu", "quiz.html"]];')
+        Path('quizindex.js').write_text('stale generated index')
+        page = check_images.Convert('quiz')
+        fingerprint = page.capture_fingerprint(self.options)
+        Path('quizindex.js').write_text('another generated index')
+        self.assertEqual(page.capture_fingerprint(self.options), fingerprint)
+        with tempfile.TemporaryDirectory() as temporary:
+            check_images.seed_workspace(Path(temporary), [page], self.options, Path(temporary) / 'keys')
+            self.assertEqual((Path(temporary) / 'quizindex.js').read_text(), fixture.read_text())
+        self.assertEqual(Path('quizindex.js').read_text(), 'another generated index')
+        fixture.write_text('WQ.quizIndex = [["Revised menu", "quiz.html"]];')
+        self.assertNotEqual(page.capture_fingerprint(self.options), fingerprint)
 
     def test_dimensions_and_colour_are_compared_without_resizing(self):
         a = self.image('a.png', (255, 0, 0))

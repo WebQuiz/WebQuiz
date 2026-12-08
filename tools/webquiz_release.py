@@ -7,16 +7,18 @@
 #     This file is part of the WebQuiz system.
 #     <Andrew.Mathas@sydney.edu.au>
 # ------------------------------------------------------------------------------
-"""Prepare, validate, commit and publish a release; never upload to CTAN."""
-import datetime
+"""Prepare releases with GitBump, validate and publish; never upload to CTAN."""
 import hashlib
 from pathlib import Path
 import re
 import subprocess
+import tempfile
 import tomllib
 
 from tools import webquiz_assets as assets
 from tools import webquiz_build as docs
+
+BUMP_FLAGS = {'minor': '-m', 'major': '-M', 'patch': '-p'}
 
 
 def git(root, *arguments, allowed=(0,)):
@@ -59,34 +61,39 @@ def release_version(current, requested=None):
         raise ValueError('Invalid current version: ' + repr(current))
     version = requested if requested is not None else match[1]
     if not re.fullmatch(r'(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)', version):
-        raise ValueError('--release-version must be a stable X.Y.Z version')
+        raise ValueError('The release version must be a stable X.Y.Z version')
     if tuple(map(int, version.split('.'))) < tuple(map(int, match[1].split('.'))):
         raise ValueError('The release version cannot precede the checkout version')
     return version
 
 
-def metadata_updates(root, version):
-    """Validate both edits before writing either file, preserving formatting."""
-    ini = root / 'latex/webquiz.ini'
-    project = root / 'pyproject.toml'
-    source = ini.read_text(encoding='utf-8')
-    values = docs.metadata(root)
-    now = datetime.datetime.now().astimezone()
-    copyright = values['copyright']
-    years = list(re.finditer(r'\b\d{4}\b', copyright))
-    if not years:
-        raise ValueError('The INI copyright needs a year')
-    last = years[-1]
-    copyright = copyright[:last.start()] + str(now.year) + copyright[last.end():]
-    for key, value in {'version': version, 'release[ _-]date': f'{now.day} {now:%B %Y %Z}',
-                       'copyright': copyright}.items():
-        source, count = re.subn(r'(?m)^([ \t]*' + key + r'[ \t]*=[ \t]*)[^\r\n]*',
-                               lambda match: match[1] + value, source)
-        if count != 1:
-            raise ValueError('Expected exactly one INI setting: ' + key)
-    text = project.read_text(encoding='utf-8')
+def bump_command(level=None, message=None, *, debug=False):
+    level = 'patch' if level is None else level
+    if level not in BUMP_FLAGS:
+        raise ValueError('Unknown release level: ' + str(level))
+    command = ['bump', BUMP_FLAGS[level], '--inifile', 'latex/webquiz.ini']
+    if debug:
+        command.append('--debug')
+    if message is not None:
+        if not message.strip():
+            raise ValueError('The release message must not be empty')
+        command += ['--', message]
+    return command
+
+
+def preview_bump(root, level, message):
+    """GitBump is authoritative for version rules, including prereleases."""
+    output = git(root, *bump_command(level, message, debug=True)).stdout
+    match = re.search(r'(?m)^Git tag\s*=\s*v(\S+)\s*$', output)
+    if not match:
+        raise ValueError('Could not read the release tag from git bump --debug')
+    return release_version(docs.metadata(root)['version'], match[1])
+
+
+def project_metadata(root, version):
+    """Keep Python metadata in sync, including files without GitBump markers."""
+    text = (root / 'pyproject.toml').read_text(encoding='utf-8')
     tomllib.loads(text)['project']['version']
-    # Restrict the substitution to [project], not similarly named tool settings.
     section = re.search(r'(?m)^\[project\][ \t]*(?:#[^\n]*)?\r?\n', text)
     if not section:
         raise ValueError('pyproject.toml needs a [project] section')
@@ -100,18 +107,58 @@ def metadata_updates(root, version):
     text = text[:section.end()] + body + text[end:]
     if tomllib.loads(text)['project']['version'] != version:
         raise ValueError('Could not update the Python package version')
-    return {ini: source, project: text}
+    return text
+
+
+def restore_ini_comments(original, values):
+    """Retain the public header and formatting around GitBump's new values."""
+    def replace(match):
+        key = match[1].split('=', 1)[0].strip().replace(' ', '_')
+        if key not in values:
+            raise ValueError('GitBump removed an INI setting: ' + key)
+        return match[1] + values[key]
+    return re.sub(r'(?m)^([ \t]*[^#%;\s][^=\r\n]*=[ \t]*)[^\r\n]*', replace, original)
+
+
+def tag_message(root, tag):
+    reference = 'refs/tags/' + tag
+    if git(root, 'cat-file', '-t', reference).stdout.strip() != 'tag':
+        raise ValueError('The release needs an annotated tag: ' + tag)
+    body = git(root, 'cat-file', 'tag', reference).stdout.split('\n\n', 1)[1]
+    signature = git(root, 'for-each-ref', '--format=%(contents:signature)', reference).stdout.strip()
+    if signature:
+        if not body.rstrip('\n').endswith(signature):
+            raise ValueError('Could not separate the tag annotation from its signature')
+        body = body.rstrip('\n')[:-len(signature)]
+    return body, bool(signature)
+
+
+def retag(root, tag, head, annotation, signed):
+    # Recreate only our unpublished local tag. Re-sign signed tags; never copy
+    # a signature from an earlier commit onto a different tag object.
+    with tempfile.TemporaryDirectory(prefix='webquiz-tag-message-') as directory:
+        path = Path(directory) / 'message'
+        path.write_text(annotation, encoding='utf-8')
+        command = ['tag', '--force', '--annotate', '--cleanup=verbatim', '--file', str(path)]
+        if signed:
+            command.append('--sign')
+        git(root, *command, tag, head)
 
 
 def publish(root, *, checks, cdn_checks, package, report, version=None,
-            message=None, jobs=None, dry_run=False):
+            message=None, jobs=None, dry_run=False, bump=None, resume=False):
     root = Path(root).resolve()
     current = docs.metadata(root)['version']
-    version = release_version(current, version)
+    if resume and (bump is not None or message is not None):
+        raise ValueError('--resume preserves the existing version and messages; omit bump flags and --message')
+    planned = release_version(current) if resume else preview_bump(root, bump, message)
+    if resume and planned != current:
+        raise ValueError('--resume needs an already bumped stable version')
+    if version is not None and version != planned:
+        raise ValueError(f'Expected release {version}, but GitBump selects {planned}; choose -m, -M or -p')
+    version = planned
     tag = 'v' + version
-    message = message if message is not None else 'Release WebQuiz ' + version
-    if not message.strip():
-        raise ValueError('The release message must not be empty')
+    reference = 'refs/tags/' + tag
     branch = git(root, 'symbolic-ref', '--quiet', '--short', 'HEAD', allowed=(0, 1)).stdout.strip()
     if not branch:
         raise ValueError('Check out the branch to publish; HEAD is detached')
@@ -119,49 +166,82 @@ def publish(root, *, checks, cdn_checks, package, report, version=None,
     report('heading', 'WebQuiz release ' + version)
     report('success', f'Release target: origin/{branch}, tag {tag}')
     if dry_run:
+        if resume:
+            bump_step = ('Resume local release', 'Keep the existing local release tag')
+        else:
+            command = 'git ' + ' '.join(bump_command(bump))
+            detail = '; use GitBump messages' if message is None else '; use the supplied message'
+            bump_step = ('Run GitBump', command + detail)
         for title, detail in (
-                ('Prepare release metadata', f'{current} becomes {version}; refresh the release date'),
+                bump_step,
                 ('Rebuild release files', 'Minified JavaScript, documentation, themes, screenshots and manuals'),
                 ('Run local checks', 'All release checks and regression tests'),
-                ('Commit and tag', 'Commit generated files and create an annotated tag'),
+                ('Finalise local release', 'Include rebuilt files and retain the commit and tag messages'),
                 ('Publish branch and tag', 'One atomic push to origin; no force'),
                 ('Verify CDN and package', 'Check published assets and browser; build the CTAN ZIP')):
             report('progress', title, details=detail)
         if changes := changed_paths(root):
-            report('warning', f'{len(changes)} uncommitted files must be committed or removed before releasing')
+            report('warning', f'{len(changes)} uncommitted files must be reviewed before releasing')
         return 'Release plan only; no files or remote refs changed.'
 
-    if changes := changed_paths(root):
+    changes = changed_paths(root)
+    if changes and (not resume or any(not generated_path(name) for name in changes)):
         raise ValueError(f'Commit or remove {len(changes)} uncommitted files before --release; '
-                         'the workflow starts from a clean checkout')
-    if git(root, 'show-ref', '--verify', '--quiet', 'refs/tags/' + tag, allowed=(0, 1)).returncode == 0:
-        raise ValueError(tag + ' already exists locally; release tags are never overwritten')
-    if git(root, 'ls-remote', '--refs', 'origin', 'refs/tags/' + tag).stdout.strip():
-        raise ValueError(tag + ' already exists on origin; release tags are never overwritten')
+                         'start from a clean checkout, or --resume with only generated changes')
+    exists = git(root, 'show-ref', '--verify', '--quiet', reference, allowed=(0, 1)).returncode == 0
+    if exists != resume:
+        raise ValueError(tag + (' is missing locally; cannot resume' if resume else
+                         ' already exists locally; release tags are never overwritten (use --resume to continue an unpublished release)'))
+
+    def remote_tag_absent():
+        if git(root, 'ls-remote', '--refs', 'origin', reference).stdout.strip():
+            raise ValueError(tag + ' already exists on origin; published release tags are never overwritten')
+
+    remote_tag_absent()
     git(root, 'var', 'GIT_AUTHOR_IDENT')
     git(root, 'var', 'GIT_COMMITTER_IDENT')
-    updates = metadata_updates(root, version)
-    before = source_snapshot(root)
-    committed = False
+    python_text = project_metadata(root, version)  # validate before GitBump writes
+    original_ini = (root / 'latex/webquiz.ini').read_text(encoding='utf-8')
     tagged = False
     pushed = False
-
-    def unchanged_source():
-        if (git(root, 'rev-parse', 'HEAD').stdout.strip() != head or
-                git(root, 'symbolic-ref', '--quiet', '--short', 'HEAD', allowed=(0, 1)).stdout.strip() != branch):
-            raise RuntimeError('The checkout branch or HEAD changed during the release')
-        if source_snapshot(root) != before:
-            raise RuntimeError('Author source files changed during the release; review them before retrying')
-        unexpected = [name for name in changed_paths(root) if not generated_path(name)]
-        if unexpected:
-            raise RuntimeError(f'{len(unexpected)} unexpected changed files; nothing will be published')
-        if any(path.read_text(encoding='utf-8') != text for path, text in updates.items()):
-            raise RuntimeError('Release metadata changed during the build')
-
     try:
+        if not resume:
+            git(root, *bump_command(bump, message))
+            bumped_head = git(root, 'rev-parse', 'HEAD').stdout.strip()
+            if git(root, 'rev-parse', bumped_head + '^').stdout.strip() != head:
+                raise RuntimeError('GitBump did not create one release commit from the checked-out HEAD')
+            head = bumped_head
+        if docs.metadata(root)['version'] != version:
+            raise RuntimeError('GitBump produced a different version from its preview')
+        if git(root, 'merge-base', '--is-ancestor', tag + '^{}', head, allowed=(0, 1)).returncode:
+            raise ValueError('The local release tag is not an ancestor of this branch')
+        tagged = True
+        annotation, signed = tag_message(root, tag)
+        release_commit = git(root, 'rev-parse', tag + '^{}').stdout.strip()
+        if not resume and release_commit != head:
+            raise RuntimeError('GitBump did not tag its release commit')
+        commit_message = git(root, 'log', '-1', '--format=%B', release_commit).stdout
+        tag_object = git(root, 'rev-parse', reference).stdout.strip()
+        before = source_snapshot(root)
+        updates = {root / 'latex/webquiz.ini': restore_ini_comments(original_ini, docs.metadata(root)),
+                   root / 'pyproject.toml': python_text}
+
+        def unchanged_source():
+            if (git(root, 'rev-parse', 'HEAD').stdout.strip() != head or
+                    git(root, 'symbolic-ref', '--quiet', '--short', 'HEAD', allowed=(0, 1)).stdout.strip() != branch or
+                    git(root, 'rev-parse', reference).stdout.strip() != tag_object):
+                raise RuntimeError('The checkout branch, HEAD or release tag changed during the release')
+            if source_snapshot(root) != before:
+                raise RuntimeError('Author source files changed during the release; review them before retrying')
+            unexpected = [name for name in changed_paths(root) if not generated_path(name)]
+            if unexpected:
+                raise RuntimeError(f'{len(unexpected)} unexpected changed files; nothing will be published')
+            if any(path.read_text(encoding='utf-8') != text for path, text in updates.items()):
+                raise RuntimeError('Release metadata changed during the build')
+
         for path, text in updates.items():
             docs.atomic_write(path, text)
-        report('success', 'Release metadata prepared')
+        report('success', 'Release metadata prepared by GitBump')
         report('success', 'JavaScript release assets', details=assets.build_assets(root))
         report('progress', 'Rebuilding manuals and screenshots',
                details='TeX builds and browser captures may take a few minutes…')
@@ -171,21 +251,27 @@ def publish(root, *, checks, cdn_checks, package, report, version=None,
         if checks(root, skip_cdn=True, skip_git=True, **({'jobs': jobs} if jobs is not None else {})):
             raise RuntimeError('Local release checks failed')
         unchanged_source()
+        remote_tag_absent()  # never amend a tag published while checks ran
         changes = changed_paths(root)
         if changes:
             git(root, 'add', '--', *changes)
-            git(root, 'commit', '-m', message)
-            committed = True
+            if head == release_commit:
+                git(root, 'commit', '--amend', '--no-edit')
+            else:
+                # A resumed release may include separately committed fixes.
+                # Retain those commits rather than amending an author's work.
+                git(root, 'commit', '-m', commit_message)
             head = git(root, 'rev-parse', 'HEAD').stdout.strip()
         unchanged_source()
         if changed_paths(root):
             raise RuntimeError('The checkout changed after committing; nothing will be published')
-        git(root, 'tag', '-a', tag, '-m', message)
-        tagged = True
+        if head != release_commit:
+            retag(root, tag, head, annotation, signed)
+            tag_object = git(root, 'rev-parse', reference).stdout.strip()
         report('success', 'Release commit and annotated tag ready')
         report('progress', f'Publishing origin/{branch} and {tag}')
         git(root, 'push', '--atomic', 'origin', head + ':refs/heads/' + branch,
-            'refs/tags/' + tag + ':refs/tags/' + tag)
+            reference + ':' + reference)
         pushed = True
         report('success', 'Release branch and tag published')
         if cdn_checks(root):
@@ -200,9 +286,8 @@ def publish(root, *, checks, cdn_checks, package, report, version=None,
         if pushed:
             state = f'{tag} has been published and is unchanged. '
         elif tagged:
-            state = f'The local commit and {tag} are retained. No forced push was attempted; '
-        elif committed:
-            state = 'The local release commit is retained; '
+            state = f'The local commit and {tag} are retained. This workflow did not push; '
+            state += 'review any changes, then continue with ./check_release --release --resume. '
         else:
-            state = 'No release commit or tag was published. Generated files remain for review; '
+            state = 'Nothing was pushed; any local GitBump changes remain for review. '
         raise RuntimeError(state + str(error)) from error

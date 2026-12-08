@@ -119,7 +119,7 @@ def webquiz_error(debugging, msg, err=None):
 
     if err is not None:
         trace = traceback.extract_tb(sys.exc_info()[2])
-        if trace:
+        if trace and debugging:
             filename, lineno, fn, text = trace[-1]
             print(f'File: {filename}, line number: {lineno}\nError {err} in {fn}: {text}')
         else:
@@ -266,26 +266,63 @@ class ColouredText():
         return f'\033[{self.colours[colour.lower()]}m{text}\033[0m'
 
 ###############################################################################
-def webquiz_diagnostics(metadata, settings=None):
-    """Report this installation without requiring a webserver or network access."""
+def webquiz_diagnostics(metadata, settings=None, *, show_build_hint=True):
+    """Report tools and actual TeX paths, without a server or network access."""
     import platform
 
-    def version(command):
+    def version(label, command):
         try:
             result = subprocess.run(command, capture_output=True, text=True,
                                     errors='replace', timeout=10)
             lines = (result.stdout or result.stderr).strip().splitlines()
-            return lines[0] if lines else f'command exited with status {result.returncode}'
+            detail = lines[0] if lines else f'command exited with status {result.returncode}'
+            print(label + ': ' + detail + (' [OK]' if result.returncode == 0 else ' [FAIL]'))
         except (OSError, subprocess.TimeoutExpired) as error:
-            return f'unavailable ({error})'
+            print(label + ': unavailable (' + str(error) + ') [FAIL]')
+            print('  Install this tool through your TeX distribution and check PATH.')
 
     print('WebQuiz diagnostics\n-------------------')
     print(f'System:  {platform.system()} {platform.release()}')
     print(f'WebQuiz: {metadata.version}')
     print(f'Python:  {platform.python_version()} ({sys.executable})')
-    print(f'Kpsewhich: {version(["kpsewhich", "--version"])}')
-    print(f'Make4ht: {version(["make4ht", "--version"])}')
-    print(f'TeX:     {version(["pdflatex", "--version"])}')
+    print('Program: ' + str(Path(__file__).resolve().with_name('webquiz.py')))
+    version('Kpsewhich', ['kpsewhich', '--version'])
+    version('Make4ht', ['make4ht', '--version'])
+    version('TeX', ['pdflatex', '--version'])
+    print('TeX files (as resolved for this process):')
+    bundled = Path(__file__).resolve().parents[1] / 'latex'
+    resolved = {}
+    for name in ('webquiz.cls', 'webquiz.cfg', 'webquiz.ini', 'webquiz-english.lang'):
+        try:
+            result = subprocess.run(['kpsewhich', name], capture_output=True,
+                text=True, errors='replace', timeout=10)
+            located = result.stdout.strip()
+            path = Path(located) if located else None
+            if result.returncode or path is None or not path.is_file():
+                raise OSError('file not found')
+            resolved[name] = path.resolve()
+            expected = bundled / name
+            matches = not expected.is_file() or expected.read_bytes() == path.read_bytes()
+            print('  ' + ('OK: ' if matches else 'FAIL: ') + name + ': ' + str(path))
+            if not matches:
+                print('    This file differs from the running checkout; check TEXINPUTS and update WebQuiz together.')
+        except (OSError, subprocess.TimeoutExpired) as error:
+            print('  FAIL: ' + name + ': unavailable (' + str(error) + ')')
+            print('    Install WebQuiz through your TeX distribution, or check TEXINPUTS.')
+    ini = resolved.get('webquiz.ini')
+    if ini:
+        try:
+            installed = MetaData(ini)
+            if installed.version != metadata.version:
+                print('  FAIL: resolved INI version ' + installed.version +
+                      ' differs from running version ' + metadata.version)
+            parents = {path.parent for path in resolved.values()}
+            if len(parents) > 1:
+                print('  CHECK: WebQuiz TeX files come from different directories; check for an older installation.')
+        except (OSError, AttributeError, ValueError) as error:
+            print('  FAIL: could not read resolved INI: ' + str(error))
     if settings is not None:
         print()
         settings.list_settings()
+    if show_build_hint:
+        print('For an end-to-end local build check, use webquiz --diagnostics QUIZ.tex.')

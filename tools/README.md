@@ -21,6 +21,8 @@ exercises them in Chrome; it runs as a uv script with its own dependencies.
 failure logs under `tests/.check-test-logs/`. Image checks invoked through
 `check_release` print only a pass/failure count; run `check_images.py` directly
 for individual discrepancies. Theme builds require Dart Sass 1.79 or newer.
+Screenshot captures start their own temporary localhost server; `--url` selects
+an existing server when needed. Only public quiz files and web assets are served.
 Use `./check_release --help` for the supported entry points.
 
 The LaTeX and TeX4ht group uses up to four separate worker processes. Each
@@ -51,25 +53,32 @@ reserved for generated packaging output.
 
 ## Coordinated releases
 
-`webquiz_release.py` implements `./check_release --release`. It finalises the
-current prerelease version (or uses `--release-version X.Y.Z`), rebuilds release
-outputs, runs local checks, then commits and tags the validated result. It
-pushes only the current branch and its release tag to `origin`, atomically and
-without force, checks the published CDN and builds the CTAN archive. It does
-not upload the archive. Use `--message TEXT` for the commit/tag message and
-`--jobs N` for native test workers.
+`webquiz_release.py` implements `./check_release --release`. With `--release`,
+`-m`, `-M` and `-p` are passed to `git bump` for minor, major and patch releases;
+patch is the default. GitBump's debug mode determines the planned version before
+any changes. It also supplies the default commit and tag messages; `--message`
+is an optional override. `--release-version X.Y.Z` can assert the expected
+version. Install GitBump before using this workflow.
 
-Start from a clean checkout on the branch to publish. `--dry-run` displays the
-plan without changing local files or refs or contacting the remote. Existing
-tags are never overwritten, source changes during a build stop publication,
-and screenshot references are never approved automatically. Failed builds
-retain their outputs for review. After a successful push, CDN failures can be
-retried with plain `./check_release` without changing the published tag.
-The workflow needs no personal Git aliases or `git-bump` installation.
+The workflow retains INI comments, synchronises Python package metadata, builds
+release outputs and runs checks, then includes those outputs in the local bump
+commit and tag. It preserves the messages and re-signs signed tags when needed.
+It pushes only the current branch and its release tag to `origin`, atomically
+and without force, checks the published CDN and builds the CTAN archive. It does
+not upload the archive. `--jobs N` selects native test workers.
 
-`tests/test_release_workflow.py` exercises publication against temporary local
-bare repositories, including immutable tags, failed checks and rejected atomic
-pushes. Tests never push to GitHub.
+Start from a clean checkout. `--dry-run` displays the GitBump command and release
+plan without changing files or refs or contacting the remote. Failed builds
+retain the local bump commit, tag and outputs. After reviewing any source or
+reference changes, commit them and use `--release --resume` to continue without
+bumping again; generated changes may remain uncommitted. Published tags are
+never moved. CDN failures after a successful push can be retried with plain
+`./check_release`.
+
+`tests/test_release_workflow.py` uses a controlled GitBump fixture and temporary
+local bare repositories to check option forwarding, default and multiline
+messages, resumed builds, immutable published tags and rejected atomic pushes.
+Tests never push to GitHub.
 
 ## JavaScript release assets
 

@@ -76,17 +76,16 @@ version. Note that the printable version of the quiz does \emph{not}
 look like the web page; rather, it contains all of the information in
 an easily readable layout.
 
-  If, for example, your quiz file is called \emph{quiz1.tex} then you
-  can use the following commands:
+If, for example, your quiz file is called \emph{quiz1.tex} then you can
+use the following commands:
 \begin{latexcode}
       > latex quiz1             % latex a quiz file
       > pdflatex quiz1          % a PDF version of the quiz
-      > xdvi quiz1              % view the quiz using xdvi
-      > dvips quiz1             % print the quiz
       > webquiz quiz1           % converts the quiz to HTML
+      > webquiz --preview quiz1 % preview quiz in web browser
 \end{latexcode}
-  Converting the quiz to HTML can take quite a long time, particularly
-  if a large number of images need to be created.
+Converting the quiz to HTML can take quite a long time, particularly
+if a large number of images need to be created.
 
 Browser-marked quizzes encrypt answers and feedback with AES-256-GCM.
 The matching HTML page holds a fresh random key, separately from the

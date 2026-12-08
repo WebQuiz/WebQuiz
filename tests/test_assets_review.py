@@ -17,6 +17,24 @@ from test_review import settings
 
 
 class AssetUrlTests(unittest.TestCase):
+    def test_example_pngs_do_not_include_obsolete_canvas_metadata(self):
+        # Legacy GitHub #2: caNv stores irrelevant canvas dimensions/offsets.
+        # Check actual PNG chunks, so compressed pixel bytes cannot look like
+        # metadata and the reviewed references are covered before a rebuild.
+        images = sorted((ROOT / 'doc/examples').glob('*.png'))
+        self.assertTrue(images)
+        for path in images:
+            with self.subTest(image=path.name):
+                data = path.read_bytes()
+                self.assertEqual(data[:8], b'\x89PNG\r\n\x1a\n')
+                position = 8
+                while position < len(data):
+                    self.assertLessEqual(position + 12, len(data))
+                    size = int.from_bytes(data[position:position + 4], 'big')
+                    self.assertNotEqual(data[position + 4:position + 8], b'caNv')
+                    position += size + 12
+                    self.assertLessEqual(position, len(data))
+
     def maker(self):
         maker = webquiz_makequiz.MakeWebQuiz.__new__(webquiz_makequiz.MakeWebQuiz)
         maker.quiz_name = 'quiz'

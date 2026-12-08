@@ -33,7 +33,12 @@ class CleanupTests(unittest.TestCase):
             # These cleanup fixtures intentionally contain no complete quiz.
             sys.modules['__main__'].preamble_uses_pst2pdf = probe
             return load_formatter(name)
-        with patch.object(webquiz_makequiz, 'MakeWebQuiz', side_effect=convert), \
+        def converted(*arguments):
+            # The CLI now uses the completed build for summaries/export. These
+            # fixtures exercise cleanup only and intentionally omit quiz content.
+            convert(*arguments)
+            return SimpleNamespace()
+        with patch.object(webquiz_makequiz, 'MakeWebQuiz', side_effect=converted), \
              patch.object(webquiz_util, 'load_formatter', side_effect=unit_formatter), \
              patch.dict(sys.modules, modules), \
              patch.object(sys, 'argv', ['webquiz', '-qq', '--rcfile', 'settings', *flags, source]), \

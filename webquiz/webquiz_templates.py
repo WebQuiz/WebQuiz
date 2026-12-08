@@ -71,7 +71,7 @@ webquiz_init = r'''<script type="module">
       window.webQuizInit.interfaceVersion === 1 &&
       (!loadMessages.externalMarking || window.webQuizInit.externalMarkingVersion === 1) &&
       (!loadMessages.startPage || window.webQuizInit.startPageVersion === 1) &&
-      (!loadMessages.markingMode || window.webQuizInit.markingModeVersion === 1)) {{
+      (!loadMessages.markingMode || window.webQuizInit.markingModeVersion === 2)) {{
     // The optional index assigns WQ.quizIndex, so load it only after the
     // asynchronous runtime has created WQ. Expose its completion to captures.
     const index = document.createElement('script');
@@ -170,10 +170,12 @@ marking_key = '''
 
 # quiz title and navigation arrows
 quiz_header = r'''<div class="quiz-header">
-       <h1 class="quiz-title">
-         {title}
-       </h1>
-       <p id="quiz-progress" role="status" hidden></p>
+       <div class="quiz-heading">
+         <h1 class="quiz-title">
+           {title}
+         </h1>
+         <p id="quiz-progress" role="status" hidden></p>
+       </div>
        {quiztimer}
        {arrows}
       </div>'''
@@ -230,7 +232,7 @@ question_text = r'''  <div id="question{qnum}-text" class="question-text">{quest
         </p>
       </form>
 '''
-next_question='<input disabled data-webquiz-pending type="button" value="{next_question}" class="input-button" title="{next_question}" name="next" onClick="nextQuestion(1);"/>'
+next_question='<input disabled data-webquiz-pending data-webquiz-next data-next-question="{next_question}" data-next-unanswered="{next_unanswered}" type="button" value="{next_label}" class="input-button" title="{next_label}" name="next" onClick="nextQuestion(1);"/>'
 check_answer='<input disabled data-webquiz-pending type="button" value="{check_answer}" name="answer" class="input-button" onClick="checkAnswer({qnum});">'
 
 # Questions and feedback:

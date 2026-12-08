@@ -19,8 +19,9 @@
 
 """Build manual screenshots and compare them with *-good.png reference images.
 
-Requires WebQuiz, TeX, ImageMagick (magick), and a local server serving the
-examples. --initialise creates missing references; --update explicitly accepts
+Requires WebQuiz, TeX and ImageMagick (magick). A temporary localhost server
+serves captures automatically; --url selects an existing server instead.
+--initialise creates missing references; --update explicitly accepts
 new renderings. Ordinary runs never overwrite references. Legacy *-test.png
 references are also supported. Cached captures carry input/settings fingerprints
 in .check-images-cache; --check-only fails when these are missing or stale.
@@ -33,10 +34,11 @@ Copyright (C) Andrew Mathas, University of Sydney. Distributed under the GPL.
 
 import argparse
 from concurrent.futures import ProcessPoolExecutor, as_completed
-from contextlib import nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext
 import copy
 import fnmatch
 import hashlib
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
 import math
 import os
@@ -48,8 +50,9 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import threading
 import time
-from urllib.parse import quote
+from urllib.parse import quote, unquote, urljoin, urlsplit
 
 import numpy
 from PIL import Image, ImageChops
@@ -60,6 +63,54 @@ sys.path.insert(0, str(ROOT / 'webquiz'))
 EXAMPLES_URL = "http://localhost/WebQuiz/doc/examples"
 PIXEL_TOLERANCE = 8
 DEFAULT_WORKERS = min(4, os.cpu_count() or 1)
+
+
+@contextmanager
+def capture_server(directory):
+    """Serve public capture files and checkout assets, never compiler inputs."""
+    routes = {'/doc/examples/': Path(directory).resolve(),
+              '/javascript/': (ROOT / 'javascript').resolve(),
+              '/css/': (ROOT / 'css').resolve()}
+    extensions = {'.html', '.js', '.css', '.map', '.svg', '.png', '.jpg', '.jpeg',
+                  '.gif', '.webp', '.ico', '.woff', '.woff2', '.ttf', '.otf'}
+
+    class Handler(SimpleHTTPRequestHandler):
+        def send_head(self):
+            requested = unquote(urlsplit(self.path).path)
+            for prefix, root in routes.items():
+                if requested.startswith(prefix):
+                    try:
+                        path = (root / requested[len(prefix):]).resolve()
+                    except (OSError, ValueError):
+                        break
+                    if (path.is_relative_to(root) and path.is_file()
+                            and path.suffix.lower() in extensions):
+                        self.public_file = path
+                        return super().send_head()
+                    break
+            self.send_error(404)
+            return None
+
+        def translate_path(self, path):
+            return str(self.public_file)
+
+        def end_headers(self):
+            self.send_header('Cache-Control', 'no-store')
+            super().end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+    thread = threading.Thread(target=server.serve_forever,
+                              kwargs={'poll_interval': 0.05}, daemon=True)
+    thread.start()
+    try:
+        yield f'http://127.0.0.1:{server.server_port}/doc/examples'
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
 
 # Navigation deliberately focuses the new card for keyboard/screen-reader use.
 # Automated answer filling should capture the resting page, without that
@@ -224,6 +275,10 @@ def wait_for_rendering(driver, timeout):
     """)
     if result:
         raise RuntimeError(result)
+    errors = driver.execute_script("""return Array.from(document.querySelectorAll(
+        '.MathJax_Error, mjx-merror'), node => node.textContent.trim());""")
+    if errors:
+        raise RuntimeError('MathJax rendering failed: ' + '; '.join(errors))
 
 
 class Convert:
@@ -305,7 +360,7 @@ class Convert:
         settings = dict(page=self.page, output=self.page_out, source=self.src,
             width=self.width, scale=options.scale, delay=self.delay, js=self.js,
             start=self.start, webquiz=self.webquiz, command=command,
-            url=getattr(options, 'capture_url', options.url).rstrip('/'), fast=options.fast)
+            url=(getattr(options, 'capture_url', options.url) or 'checkout server').rstrip('/'), fast=options.fast)
         payload = dict(version=1, files=files, settings=settings)
         return hashlib.sha256(json.dumps(payload, sort_keys=True).encode('utf-8')).hexdigest()
 
@@ -368,7 +423,7 @@ class Convert:
             """})
         failed = False
         try:
-            driver.get(options.url.rstrip('/') + '/' + quote(self.page) + '.html')
+            driver.get((options.url or EXAMPLES_URL).rstrip('/') + '/' + quote(self.page) + '.html')
             wait_for(driver, """
                 const state = document.documentElement.dataset.webquizStatus || window.status;
                 if (state === 'webquiz_failed') {
@@ -669,7 +724,7 @@ def make_parser():
     parser.add_argument('--scale', type=float, default=2, help='fixed output pixels per CSS pixel (default: 2)')
     parser.add_argument('--timeout', type=float, default=30, help='page and rendering timeout in seconds')
     parser.add_argument('--examples-dir', type=Path, default=EXAMPLES_DIR)
-    parser.add_argument('--url', default=EXAMPLES_URL, help='URL serving the examples directory')
+    parser.add_argument('--url', help='use an existing examples server (default: a temporary localhost server)')
     parser.add_argument('--webquiz-command', default=shlex.join([sys.executable, str(ROOT / 'webquiz/webquiz.py')]), help='WebQuiz executable and optional arguments')
     return parser
 
@@ -726,6 +781,8 @@ def author_inputs(examples, selected=()):
                     or (len(relative.parts) == 2 and relative.parts[0] in source_names
                         and name in {relative.parts[0] + '.css', 'quizindex.js'})
                     or (folder == examples and name in {'check_images.py', 'capture.webquizrc'})
+                    or (folder == examples and name == 'quizindex.js'
+                        and (examples / 'quizindex-example.js').is_file())
                     or not path.is_file()):
                 continue
             yield path
@@ -737,6 +794,11 @@ def seed_workspace(directory, pages, options, private_keys):
         destination = directory / source.relative_to(examples)
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source, destination)
+    # Keep the reviewed example index separate from quizindex.js, which normal
+    # index conversion regenerates. A clean checkout must capture the same menu.
+    fixture = examples / 'quizindex-example.js'
+    if fixture.is_file():
+        shutil.copy2(fixture, directory / 'quizindex.js')
     for page in pages:
         if options.fast and page.src == 'html':
             html = examples / (page.page + '.html')
@@ -746,8 +808,8 @@ def seed_workspace(directory, pages, options, private_keys):
             resources = examples / page.page
             if resources.is_dir():
                 shutil.copytree(resources, directory / page.page, dirs_exist_ok=True)
-    from urllib.parse import urljoin
-    assets_url = urljoin(options.url.rstrip('/') + '/', '../../').rstrip('/')
+    assets_url = getattr(options, 'assets_url', None) or urljoin(
+        (options.url or EXAMPLES_URL).rstrip('/') + '/', '../../').rstrip('/')
     (directory / 'capture.webquizrc').write_text(
         'language = english\nwebquiz-url = ' + assets_url + '\nmarking-api = \n'
         + 'api-directory = ' + json.dumps(str(private_keys)) + '\n', encoding='utf-8')
@@ -834,6 +896,7 @@ def run_group(pages, options):
     """One process owns its workspace and browser; no shared compiler files."""
     options = copy.copy(options)
     options.capture_url = options.url
+    servers = ExitStack()
     driver = None
     directory = None
     build_directory = None
@@ -850,12 +913,24 @@ def run_group(pages, options):
         if any(needs_render(page, options) for page in pages):
             # Only browser outputs enter the served directory. TeX sources and
             # intermediates can contain model answers, so compile elsewhere.
-            directory = Path(tempfile.mkdtemp(prefix='wq-capture-', dir=options.examples_dir))
+            directory = Path(tempfile.mkdtemp(prefix='wq-capture-',
+                                              dir=options.examples_dir if options.url else None))
             build_directory = Path(tempfile.mkdtemp(prefix='webquiz-image-build-'))
             private_keys = tempfile.TemporaryDirectory(prefix='webquiz-image-keys-')
             if any(path.resolve().is_relative_to(options.examples_dir.resolve())
                    for path in (build_directory, Path(private_keys.name))):
                 raise ValueError('Temporary compiler files and answer keys must be outside the served examples directory')
+            if not options.url:
+                # Relative assets work both on our temporary origin and in
+                # the published examples. No transient port enters the HTML.
+                options.assets_url = '../..'
+                if any(page.src == 'html' for page in pages):
+                    options.url = servers.enter_context(capture_server(directory))
+            else:
+                # --url names the examples root, not the temporary child.
+                options.assets_url = urljoin(
+                    options.url.rstrip('/') + '/', '../../').rstrip('/')
+                options.url = options.url.rstrip('/') + '/' + quote(directory.name)
             seed_workspace(build_directory, pages, options, Path(private_keys.name))
             # The authored index is a browser input. Conversion publishes the
             # quiz HTML separately, so make its relative index URL available
@@ -872,7 +947,6 @@ def run_group(pages, options):
             os.environ.update(TEXINPUTS=str(ROOT / 'latex') + os.pathsep + original_env.get('TEXINPUTS', '') + os.pathsep,
                               TEXMFVAR=str(build_directory / 'texmf-var'), TEXMFCONFIG=str(build_directory / 'texmf-config'),
                               VARTEXFONTS=str(build_directory / 'fonts'))
-            options.url = options.url.rstrip('/') + '/' + quote(directory.name)
         for page in pages:
             try:
                 ok = page.write_image(options, get_driver)
@@ -891,15 +965,18 @@ def run_group(pages, options):
                 except Exception:
                     pass  # A crashed browser must not discard completed results.
         finally:
-            os.chdir(previous)
-            os.environ.clear()
-            os.environ.update(original_env)
-            if private_keys is not None:
-                private_keys.cleanup()
-            if directory is not None and options.cleaning:
-                shutil.rmtree(directory)
-            if build_directory is not None and options.cleaning:
-                shutil.rmtree(build_directory)
+            try:
+                servers.close()
+            finally:
+                os.chdir(previous)
+                os.environ.clear()
+                os.environ.update(original_env)
+                if private_keys is not None:
+                    private_keys.cleanup()
+                if directory is not None and options.cleaning:
+                    shutil.rmtree(directory)
+                if build_directory is not None and options.cleaning:
+                    shutil.rmtree(build_directory)
     return results
 
 

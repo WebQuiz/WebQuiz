@@ -20,6 +20,15 @@ from latex_support import LatexTestCase, ROOT
 LANGUAGES = tuple(sorted((ROOT / 'latex').glob('webquiz-*.lang')))
 WORDS = {
     'noMore': 'no more',
+    'progress': 'progress',
+    'question': 'question',
+    'answered': 'answered',
+    'firstTry': 'side menu star',
+    'right': 'side menu tick',
+    'wrong': 'side menu cross',
+    'retry': 'retry',
+    'downloadAnswers': 'download answers',
+    'submissionFailed': 'submission failed',
     'pleaseAnswer': 'please answer',
     'quizComplete': 'quiz complete',
     'responsesReady': 'responses ready',
@@ -103,6 +112,7 @@ Compute $1+1$, then write the French word for coffee.
         self.assertEqual(question['type'], 'input')
         self.assertEqual(question['comparison'], 'string')
         self.assertEqual(question['answer'], 'café')
+        self.assertEqual(set(spec['words']), set(WORDS))
         for public, key in WORDS.items():
             with self.subTest(word=public):
                 self.assertEqual(spec['words'][public], expected[key])
@@ -121,6 +131,8 @@ Compute $1+1$, then write the French word for coffee.
             self.assertIn(expected[key], rendered_text)
         feedback = ' '.join(question['feedback'].values())
         feedback_text = PageInterface(feedback)
+        for key in ('correct', 'incorrect'):
+            self.assertIn(expected[key], ' '.join(feedback_text.text))
         self.assertIn('Réponse correcte: café.', ' '.join(feedback_text.text))
         self.assertIn('Réessayez.', ' '.join(feedback_text.text))
         self.assertTrue(page.maths, 'Question mathematics did not reach the HTML')

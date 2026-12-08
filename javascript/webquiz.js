@@ -166,7 +166,7 @@ let WQ = (function() {
 // ----------------------------------------------------------------------
 // Translations
 const Words = {
-    progress: 'Question {current} of {total}; {answered} answered',
+    progress: 'Answered {answered}/{total}',
     question: 'Question', answered: 'answered', firstTry: 'right first attempt',
     right: 'right', wrong: 'wrong', retry: 'Retry', downloadAnswers: 'Download my answers',
     submissionFailed: 'Your answers could not be saved. Retry, or download a copy.',
@@ -497,13 +497,12 @@ function showFeedback(tag) {
     }
 }
 
-// if increment==1 we find the next questions that has not
-// been answered incorrectly and if increment==-1 we find the last
-// such question
+// Follow the displayed order. Skip correct responses until every question
+// has a response, then allow all questions to be reviewed.
 function nextQuestion(increment) {
     if (!WQ.loaded || !WQ.started) return;
     if (WQ.qTotal === 0 || (increment !== 1 && increment !== -1)) return;
-    const skipCorrect = WQ.feedback && !WQ.completed && WQ.timeLimit <= 0;
+    const skipCorrect = skipCorrectQuestions(answeredQuestionCount());
     if (WQ.currentQ < 0) { // a discussion item => go to either first or last question
         if (increment === 1) {
             gotoQuestion(1);
@@ -520,9 +519,9 @@ function nextQuestion(increment) {
                 b = 1;
             }
             q = WQ.questionOrder[b];
-        } while (q !== WQ.currentQ && (skipCorrect && WQ.correct[q]) );
+        } while (q !== WQ.currentQ && skipCorrect && correctAnswerIsCurrent(q));
         if (q === WQ.currentQ) {
-            showNotice(Words.noMore);
+            if (skipCorrect) showNotice(Words.noMore);
         } else {
             gotoQuestion(b);
         }
@@ -731,11 +730,12 @@ function gradeQuestion(qnum, savedAnswer = false) {
     }
     const selected = [];
     const badAnswers = [];
+    const controls = savedAnswer ? null : answerControls(form);
     const correctParts = question.type === 'multiple' ? new Set(question.answer) : null;
     for (let i = 0; i < question.choices; i++) {
         const part = WQ.partOrder[qnum] ? WQ.partOrder[qnum][i] : i;
         const checked = savedAnswer ? (question.type === 'single' ? WQ.student[qnum] === part :
-            (WQ.student[qnum] || []).includes(part)) : !!answerControls(form)[i].checked;
+            (WQ.student[qnum] || []).includes(part)) : !!controls[i].checked;
         if (checked) selected.push(part);
         if (question.type === 'multiple' && checked !== correctParts.has(part)) badAnswers.push(part);
     }
@@ -770,15 +770,38 @@ function answerPresent(answer) {
         Array.isArray(answer) ? answer.length > 0 : Number.isInteger(answer) && answer >= 0;
 }
 
+function answeredQuestionCount() {
+    let count = 0;
+    for (let q=1; q<=WQ.qTotal; q++) {
+        const response = q in WQ.drafts ? WQ.drafts[q] : WQ.student[q];
+        // A checked, correct 'none of these' response is answered too.
+        if (answerPresent(response) || (WQ.questions[q]?.type === 'multiple' && correctAnswerIsCurrent(q))) count++;
+    }
+    return count;
+}
+
+function skipCorrectQuestions(answeredCount) {
+    return WQ.feedback && !WQ.completed && WQ.timeLimit <= 0 && answeredCount < WQ.qTotal;
+}
+
+function correctAnswerIsCurrent(q) {
+    return WQ.correct[q] && (WQ.drafts[q] === undefined ||
+        JSON.stringify(WQ.drafts[q]) === JSON.stringify(WQ.student[q]));
+}
+
 function updateProgress() {
+    const count = answeredQuestionCount();
+    const skipCorrect = skipCorrectQuestions(count);
+    for (const button of document.querySelectorAll('[data-webquiz-next]')) {
+        const label = skipCorrect ? button.dataset.nextUnanswered : button.dataset.nextQuestion;
+        if (button.value !== label) button.value = label;
+        if (button.title !== label) button.title = label;
+    }
     const node = document.getElementById('quiz-progress');
     if (!node) return;
     node.hidden = !WQ.showProgress || !WQ.started || !WQ.qTotal || WQ.currentQ < 0;
     if (node.hidden) return;
-    let count = 0;
-    for (let q=1; q<=WQ.qTotal; q++) if (answerPresent(q in WQ.drafts ? WQ.drafts[q] : WQ.student[q])) count++;
-    const text = Words.progress.replace('{current}', WQ.currentQ > 0 ? buttonNumber(WQ.currentQ) : '—')
-        .replace('{total}', WQ.qTotal).replace('{answered}', count);
+    const text = Words.progress.replace('{answered}', count).replace('{total}', WQ.qTotal);
     if (node.textContent !== text) node.textContent = text;
 }
 
@@ -887,10 +910,11 @@ function gradeAllQuestions(savedAnswers) {
 
 function restoreStudentAnswer(q, answer = WQ.student[q]) {
     const form = document.forms['Q' + q + 'Form'], question = WQ.questions[q];
-    if (question.type === 'input') answerControls(form)[0].value = answer ?? '';
+    const controls = answerControls(form);
+    if (question.type === 'input') controls[0].value = answer ?? '';
     else for (let i = 0; i < question.choices; i++) {
         const part = WQ.partOrder[q][i];
-        answerControls(form)[i].checked = question.type === 'single' ? answer === part :
+        controls[i].checked = question.type === 'single' ? answer === part :
             (answer || []).includes(part);
     }
 }
@@ -1478,8 +1502,8 @@ function submitQuiz(msg='') {
     results.push(total);
     const data = {
         method: 'POST',
-        headers: {'Accept': 'application/json', 'Content-type': 'application/json; charset=UTF-8'},
-        body: encodeBase64(WQ.externalMarking
+        headers: {'Accept': 'application/json', 'Content-Type': 'application/json'},
+        body: JSON.stringify(WQ.externalMarking
             ? {mode: 'grade', quiz: WQ.quizName, ID: WQ.studentID || '',
                attempt_id: WQ.attemptID, quiz_version: WQ.quizVersion,
                answers: Array.from({length: WQ.qTotal}, (_, q) => WQ.student[q + 1] ?? null)}
@@ -1557,7 +1581,7 @@ function submitQuiz(msg='') {
 
     // New external quizzes must fail clearly when served an older runtime.
     webQuizInit.externalMarkingVersion = 1;
-    webQuizInit.markingModeVersion = 1;
+    webQuizInit.markingModeVersion = 2; // UTF-8 JSON submissions
     webQuizInit.startPageVersion = 1;
     webQuizInit.encryptionVersion = 1;
     webQuizInit.revisionVersion = 2;

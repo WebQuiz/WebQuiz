@@ -1,5 +1,4 @@
 """Private keys, response-only submissions and server-side marking regressions."""
-import base64
 from contextlib import redirect_stdout
 import copy
 import csv
@@ -266,13 +265,14 @@ class ExternalRecordingTests(unittest.TestCase):
         self.assertEqual(len(self.rows()), 2)
 
     def cgi(self, payload, mode=None):
-        data = base64.b64encode(json.dumps(payload).encode())
+        data = json.dumps(payload, ensure_ascii=False).encode('utf-8')
         command = [sys.executable, str(ROOT/'webquiz/webquiz_record.py'),
                    '--api-directory', str(self.keys), '--results-directory', str(self.results)]
         if mode is not None:
             command += ['--marking-mode', mode]
         return subprocess.run(command, input=data, capture_output=True, cwd=self.root,
                               env={**os.environ, 'CONTENT_LENGTH': str(len(data)),
+                                   'CONTENT_TYPE': 'application/json',
                                    'REQUEST_METHOD': 'POST', 'QUERY_STRING': ''})
 
     def test_cgi_acknowledges_without_disclosing_marks_or_models(self):

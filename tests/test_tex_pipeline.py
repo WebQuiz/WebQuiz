@@ -78,15 +78,20 @@ class TexPipelineTests(unittest.TestCase):
         with self.compiler(7) as maker:
             with self.assertRaises(SystemExit):
                 maker.htlatex_quiz_file()
-            maker.webquiz_error.assert_called_once_with('make4ht failed with exit status 7')
+            maker.webquiz_error.assert_called_once()
+            message = maker.webquiz_error.call_args.args[0]
+            self.assertIn('make4ht failed for quiz.tex (exit 7)', message)
+            self.assertIn('Full log:', message)
 
     def test_zero_exit_does_not_hide_tex_errors_in_the_log(self):
         log = '! Package webquiz Error: Only one feedback per option\n is allowed!.\n\nSee the manual.\n'
         with self.compiler(0, log) as maker:
             with self.assertRaises(SystemExit):
                 maker.htlatex_quiz_file()
-            maker.webquiz_error.assert_called_once_with(
-                'LaTeX: Package webquiz Error: Only one feedback per option is allowed!.')
+            maker.webquiz_error.assert_called_once()
+            message = maker.webquiz_error.call_args.args[0]
+            self.assertIn('quiz.tex: Package webquiz Error: Only one feedback per option is allowed!.', message)
+            self.assertIn('Full log:', message)
 
 
 if __name__ == '__main__':

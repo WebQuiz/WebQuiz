@@ -89,3 +89,31 @@ process.stdout.write(JSON.stringify({called,warnings}));
 """],input=code,text=True,capture_output=True)
         self.assertEqual(result.returncode,0,result.stderr)
         self.assertEqual(json.loads(result.stdout), {'called': False, 'warnings': ['Update the runtime']})
+
+    def test_base64_submission_runtime_is_rejected_for_both_marking_modes(self):
+        from webquiz_templates import webquiz_init
+        harness = r'''
+const vm=require('node:vm'),fs=require('node:fs'),input=JSON.parse(fs.readFileSync(0,'utf8'));
+let called=false;const warnings=[];
+const init=()=>{called=true;};Object.assign(init,{encryptionVersion:1,revisionVersion:2,
+  interfaceVersion:1,startPageVersion:1,externalMarkingVersion:1,markingModeVersion:input.version});
+const context={window:{webQuizInit:init},webQuizInit:init,document:{querySelector:()=>null,
+  createElement:()=>({setAttribute(){}}),documentElement:{dataset:{}},
+  head:{appendChild(){}},body:{appendChild:n=>warnings.push(n.textContent)}}};
+vm.runInNewContext(input.code,context);
+process.stdout.write(JSON.stringify({called,warnings,status:context.document.documentElement.dataset.webquizStatus}));
+'''
+        for mode in ('store', 'grade'):
+            bootstrap = webquiz_init.format(number_questions=1, number_discussions=0,
+                quiz_name_json='"quiz"', specifications_url_json='"quiz/wq-safe.js"',
+                load_messages_json=json.dumps({'markingMode': mode, 'runtimeLoadFailed': 'Update the runtime'}))
+            code = bootstrap.split('>', 1)[1].rsplit('</script>', 1)[0]
+            for version in (1, 2):
+                with self.subTest(mode=mode, version=version):
+                    result = subprocess.run(['node', '-e', harness],
+                        input=json.dumps(dict(code=code, version=version)),
+                        text=True, capture_output=True, timeout=10)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    response = json.loads(result.stdout)
+                    self.assertEqual(response['called'], version == 2)
+                    self.assertEqual(response['warnings'], [] if version == 2 else ['Update the runtime'])

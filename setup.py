@@ -48,7 +48,7 @@ METADATA_KEYS = {'program', 'version', 'authors', 'author_email', 'description',
 RUNTIME_SCRIPTS = (
     'webquiz.py', 'webquiz_util.py', 'webquiz_xml.py', 'webquiz_makequiz.py',
     'webquiz_templates.py', 'webquiz_layout.py', 'webquiz_record.py', 'webquiz_grading.py',
-    'webquiz_config.py', 'webquiz_codec.py', 'webquiz_aes.py',
+    'webquiz_config.py', 'webquiz_codec.py', 'webquiz_aes.py', 'webquiz_author.py',
 )
 STATIC_FILES = (
     ('doc/README.md', 'README.md'),
@@ -708,20 +708,29 @@ def main(argv=None):
         else:
             parser.add_argument('--minify', action='store_true', help='build webquiz.min.js and its source map (release builds do this automatically)')
             if command == 'release':
+                publishing = '--release' in argv[1:]
                 parser.add_argument('--release', dest='publish_release', action='store_true',
-                                    help='finalise the version, rebuild, check, commit, tag, push and package')
+                                    help='run GitBump, rebuild, check, finalise the local tag, push and package')
+                levels = parser.add_mutually_exclusive_group()
+                for short, long, level in (('-m', '--minor', 'minor'), ('-M', '--major', 'major'), ('-p', '--patch', 'patch')):
+                    flags = [short, long] if publishing or short == '-M' else [long]
+                    levels.add_argument(*flags, dest='bump', action='store_const', const=level,
+                                        help=f'{level} version bump via git bump (requires --release; default: patch)')
                 parser.add_argument('--release-version', metavar='X.Y.Z',
-                                    help='version for --release (default: current version without its prerelease suffix)')
-                parser.add_argument('--message', metavar='TEXT', help='commit and tag message for --release')
+                                    help='require GitBump to select this version (with --release)')
+                parser.add_argument('--message', metavar='TEXT', help='optional GitBump message override for --release')
                 parser.add_argument('--dry-run', action='store_true', help='show the --release plan without changing files or publishing')
+                parser.add_argument('--resume', action='store_true', help='resume an unpublished local release without bumping again')
                 parser.add_argument('-c', '--check-only', action='store_true', help='run checks without changing release files')
                 parser.add_argument('-f', '--force', action='store_true', help='package despite failed checks')
                 parser.add_argument('-s', '--skip-tests', action='store_true')
                 parser.add_argument('--check-cdn', action='store_true', help='only verify published assets and run a Chrome quiz check; do not package')
                 parser.add_argument('--cdn-url', metavar='URL', help='preview assets from this URL (requires --check-cdn; accepts a commit URL)')
                 parser.add_argument('--skip-cdn', action='store_true', help='skip online checks for a pre-tag/offline --check-only run')
-                parser.add_argument('-m', '--manual', action='store_true', help='rebuild generated sources, themes, images and both manuals')
-                parser.add_argument('-p', '--pdf', action='store_true', help='build only the main PDF with existing supporting files')
+                parser.add_argument(*(['--manual'] if publishing else ['-m', '--manual']), action='store_true',
+                                    help='rebuild generated sources, themes, images and both manuals')
+                parser.add_argument(*(['--pdf'] if publishing else ['-p', '--pdf']), action='store_true',
+                                    help='build only the main PDF with existing supporting files')
                 parser.add_argument('-g', '--generated', action='store_true', help='regenerate README, man page, lists, usage and default settings')
                 parser.add_argument('-b', '--themes', action='store_true', help='rebuild CSS themes and example sources')
                 parser.add_argument('-i', '--images', action='store_true', help='rebuild and compare manual screenshots with check_images.py --force --diff')
@@ -746,15 +755,19 @@ def main(argv=None):
                         parser.error('--release cannot be combined with maintenance or check-only options')
                     if options.jobs is not None and options.jobs < 1:
                         parser.error('--jobs must be at least 1')
+                    if options.resume and (options.bump is not None or options.message is not None):
+                        parser.error('--resume preserves the version and messages; omit bump flags and --message')
                     from tools import webquiz_release as workflow
                     outcome = workflow.publish(ROOT, checks=check_release, cdn_checks=run_cdn_checks,
                         package=build_ctan_package, report=report, version=options.release_version,
-                        message=options.message, dry_run=options.dry_run, **test_options)
+                        message=options.message, dry_run=options.dry_run,
+                        bump=options.bump, resume=options.resume, **test_options)
                     report('heading', 'Release outcome')
                     report('success', outcome)
                     return 0
-                if options.release_version is not None or options.message is not None or options.dry_run:
-                    parser.error('--release-version, --message and --dry-run require --release')
+                if (options.release_version is not None or options.message is not None or options.dry_run or
+                        options.bump is not None or options.resume):
+                    parser.error('version bump, --release-version, --message, --dry-run and --resume options require --release')
                 if options.jobs is not None:
                     if options.jobs < 1:
                         parser.error('--jobs must be at least 1')

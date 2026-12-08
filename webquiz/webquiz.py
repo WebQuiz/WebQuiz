@@ -19,6 +19,7 @@ r"""
 
 import argparse
 import errno
+from difflib import get_close_matches
 import glob
 import json
 import os
@@ -37,6 +38,7 @@ from urllib.parse import urlsplit
 
 # imports of webquiz code
 import webquiz_makequiz
+import webquiz_author
 from webquiz_config import DEFAULT_MATHJAX_URL, find_user_rcfile, read_settings_file, validate_setting
 import webquiz_templates
 import webquiz_util
@@ -84,6 +86,8 @@ metadata, metadata_warning = load_metadata()
 # ---------------------------------------------------------------------------------------
 def graceful_exit(sig, frame):
     """exit gracefully on SIGINT and SIGTERM"""
+    if sig == signal.SIGINT and globals().get("preview_running", False):
+        raise KeyboardInterrupt
     if metadata:
         webquiz_util.webquiz_error(
             False, f"program terminated (signal {sig}\n  {frame})"
@@ -176,16 +180,17 @@ def preamble_uses_pst2pdf(options, quiz_file, timeout=60):
             webquiz_util.webquiz_error(options.debugging, 'cannot read quiz settings with make4ht', error)
         log = directory / (name + '.log')
         log_text = log.read_text(encoding='utf-8', errors='replace') if log.is_file() else ''
+        log_path = webquiz_author.save_build_log(source, output, log_text)
         diagnostic = re.search(r'^! (.+?)(?=\n\s*\n|\Z)', log_text, re.M | re.S)
         if diagnostic:
             webquiz_util.webquiz_error(options.debugging,
-                'LaTeX preamble: ' + ' '.join(diagnostic.group(1).split()))
+                webquiz_author.tex_error(source, log_text, log_path))
         value = marker.read_text(encoding='ascii').strip() if marker.is_file() else ''
         if process.returncode != 0 or value not in ('true', 'false'):
             detail = re.sub(r'\x1b\[[0-9;]*m', '', output).strip()[-2000:]
             webquiz_util.webquiz_error(options.debugging,
                 f'cannot read quiz settings from the LaTeX preamble of {source.name}'
-                + ('\n' + detail if detail else ''))
+                + '\n  Full log: ' + str(log_path) + ('\n' + detail if detail else ''))
         return value == 'true'
 
 
@@ -525,6 +530,7 @@ class WebQuizSettings:
         """
         self.debugging = debugging
         self.cli_overrides = {}
+        self.origins = {}
         # Preserve receiver-only rc entries without making them quiz settings.
         self.receiver_settings = {}
         self.settings = deepcopy(type(self).settings)
@@ -553,6 +559,14 @@ class WebQuizSettings:
             self["webquiz_url"] = (
                 f"https://cdn.jsdelivr.net/gh/WebQuiz/WebQuiz@{self['version']}/"
             )
+            self.origins["webquiz_url"] = "default"
+
+    def unknown_setting(self, key):
+        names = [name.replace('_', '-') for name in self.settings]
+        suggestion = get_close_matches(key.replace('_', '-'), names, n=1)
+        return ('unknown setting ' + repr(key)
+                + ('; did you mean ' + repr(suggestion[0]) + '?' if suggestion else '')
+                + '; use --settings help to list the settings')
 
     def __getitem__(self, key):
         r"""
@@ -563,7 +577,7 @@ class WebQuizSettings:
         if key in self.settings:
             return self.settings[key]["value"]
 
-        self.webquiz_error(f'getitem: unknown setting "{key}" in webquizrc.')
+        self.webquiz_error(self.unknown_setting(key))
 
     def __setitem__(self, key, value):
         r"""
@@ -578,7 +592,7 @@ class WebQuizSettings:
                 self.webquiz_error(str(error))
             self.settings[key]["value"] = value
         else:
-            self.webquiz_error(f'setitem: unknown setting "{key}" in webquizrc')
+            self.webquiz_error(self.unknown_setting(key))
 
     def edit_settings(self):
         r"""
@@ -735,7 +749,7 @@ class WebQuizSettings:
             name, assignment, value = setting.partition("=")
             name = name.strip().lower().replace("-", "_")
             if name not in self.settings:
-                self.webquiz_error(f"{name} is an invalid setting")
+                self.webquiz_error(self.unknown_setting(name))
             if assignment:
                 if not self.settings[name]["settable"]:
                     self.webquiz_error(f"{name} is read-only")
@@ -793,10 +807,12 @@ class WebQuizSettings:
                     if key in self.settings:
                         if self.settings[key]["settable"] and value != self[key]:
                             self[key] = value
+                        if self.settings[key]["settable"]:
+                            self.origins[key] = "rc-file: " + os.path.abspath(rcfile)
                     elif key == "results_directory":
                         self.receiver_settings[key] = value
                     else:
-                        self.webquiz_error(f'unknown setting "{key}" in {rcfile}')
+                        self.webquiz_error(self.unknown_setting(key) + " in " + str(rcfile))
 
                 # record the rcfile for later use
                 self.rcfile = os.path.abspath(rcfile)
@@ -950,7 +966,7 @@ if __name__ == "__main__":
             "--quiet",
             action="count",
             default=0,
-            help="Suppress tex4ht messages (also -qq etc)",
+            help="Hide progress (-q), or progress and build summaries (-qq)",
         )
 
         parser.add_argument(
@@ -1021,6 +1037,12 @@ if __name__ == "__main__":
             "--api-directory", metavar="DIRECTORY", default=None,
             help="Write private API configuration and answer files here for this run")
 
+        parser.add_argument('--preview', action='store_true',
+            help='Build one quiz and open a localhost preview (no web server setup)')
+        parser.add_argument('--bundle', action='store_true',
+            help='Create QUIZ-upload.zip containing the public quiz files')
+        parser.add_argument('--check-build', action='store_true', help=argparse.SUPPRESS)
+
         settings_parser = parser.add_mutually_exclusive_group()
 
         settings_parser.add_argument(
@@ -1034,12 +1056,12 @@ if __name__ == "__main__":
             "-s",
             "--settings",
             action="store",
-            const="all",
+            const=None,
             default="",
             nargs="?",
             type=str,
-            metavar="NAME[=VALUE]",
-            help="List settings, print NAME, or save NAME=VALUE (NAME= clears a text setting)",
+            metavar="NAME[=VALUE]|FILE",
+            help="List defaults, query NAME, save NAME=VALUE, or report effective settings for FILE",
         )
 
         # options suppressed from the help message
@@ -1067,7 +1089,7 @@ if __name__ == "__main__":
             "--diagnostics",
             action="store_true",
             default=False,
-            help="Print diagnostic messages for WebQuiz (use when submitting bug reports)",
+            help="Report the installation; with a quiz file, also test-build it without publishing",
         )
 
         install_parser.add_argument(
@@ -1097,13 +1119,42 @@ if __name__ == "__main__":
         )
 
         # parse the options
-        parser.add_argument('--check-on', choices=('button','change'), default=None)
-        parser.add_argument('--answer-width', type=int, default=None)
-        parser.add_argument('--menu-style', choices=('auto','sidebar','drawer'), default=None)
-        parser.add_argument('--layout', choices=('wide','reading'), default=None)
-        parser.add_argument('--show-progress', choices=('true','false'), default=None)
         options = parser.parse_args()
         options.prog = parser.prog
+        options.report_settings = False
+        if options.settings != '':
+            if options.settings is None:
+                # No optional argument: positional files select per-quiz reports.
+                options.settings = '' if options.quiz_file else 'all'
+                options.report_settings = bool(options.quiz_file)
+            else:
+                key = options.settings.strip().lower().replace('-', '_')
+                query = ('=' in options.settings or key in WebQuizSettings.settings
+                         or key in ('all', 'verbose', 'help'))
+                if not query:
+                    options.quiz_file.insert(0, options.settings)
+                    options.settings = ''
+                    options.report_settings = True
+                elif options.quiz_file:
+                    parser.error('--settings cannot combine a setting query or update with quiz filenames')
+        if options.diagnostics and len(options.quiz_file) > 1:
+            parser.error('--diagnostics accepts at most one quiz file')
+        if options.preview and len(options.quiz_file) != 1:
+            parser.error('--preview requires exactly one quiz file')
+        if options.report_settings and (options.preview or options.bundle):
+            other = '--preview' if options.preview else '--bundle'
+            parser.error('--settings cannot be combined with ' + other)
+        for flag, enabled in (('--preview', options.preview), ('--bundle', options.bundle),
+                              ('--settings', options.report_settings)):
+            if not enabled:
+                continue
+            for other, conflicting in (('--settings', bool(options.settings)),
+                    ('--edit-settings', options.edit_settings), ('--diagnostics', options.diagnostics),
+                    ('--tex-install', options.tex_install), ('--tex-uninstall', options.tex_uninstall)):
+                if conflicting:
+                    parser.error(flag + ' cannot be combined with ' + other)
+        if options.bundle and not options.quiz_file:
+            parser.error('--bundle requires a quiz file')
 
         if options.shorthelp:
             parser.print_usage()
@@ -1121,8 +1172,7 @@ if __name__ == "__main__":
         # Explicit run-only options override document and rc-file settings.
         options.setting_overrides = {
             key: getattr(options, key) for key in (
-                "marking_mode", "marking_api", "web_directory", "api_directory",
-                "check_on", "answer_width", "menu_style", "layout", "show_progress")
+                "marking_mode", "marking_api", "web_directory", "api_directory")
             if getattr(options, key) is not None}
         for key, value in options.setting_overrides.items():
             settings[key] = value
@@ -1146,8 +1196,29 @@ if __name__ == "__main__":
                 settings["webquiz_url"] = options.webquiz_url.strip()
             if metadata_warning:
                 print(metadata_warning)
-            webquiz_util.webquiz_diagnostics(metadata, settings)
+            webquiz_util.webquiz_diagnostics(metadata, settings, show_build_hint=not bool(options.quiz_file))
+            if options.quiz_file:
+                arguments = []
+                for key in ('rcfile', 'webquiz_url', 'webquiz_layout', 'make4ht_options',
+                            *options.setting_overrides):
+                    value = getattr(options, key)
+                    if value is not None:
+                        flag = '--make4ht' if key == 'make4ht_options' else '--' + key.replace('_', '-')
+                        arguments.append(flag + '=' + str(value))
+                if options.engine is not None:
+                    arguments.append({'latex': '--latex', 'lua': '--lua', 'xelatex': '--xelatex'}[options.engine])
+                for key in ('draft', 'shell_escape', 'debugging'):
+                    if getattr(options, key):
+                        arguments.append('--' + key.replace('_', '-'))
+                sys.exit(0 if webquiz_author.diagnostic_build(
+                    Path(__file__), options.quiz_file[0], arguments=arguments) else 1)
             sys.exit()
+
+        for name in ('engine', 'webquiz_layout', 'webquiz_url'):
+            if getattr(options, name) is not None:
+                settings.cli_overrides[name] = getattr(options, name)
+        if options.make4ht_options is not None:
+            settings.cli_overrides['make4ht'] = options.make4ht_options
 
         # Resolve defaults after loading an explicit rc-file. An actual CLI
         # flag still takes precedence, including an explicitly empty value.
@@ -1193,21 +1264,32 @@ if __name__ == "__main__":
         # run() is a shorthand for executing system commands depending on the quietness
         # options.talk() is a shorthand for letting the user know what is happening
         if options.quiet == 0:
-            options.run = webquiz_util.run
+            options.run = webquiz_author.run_compiler
             options.talk = lambda msg: print(msg)
         elif options.quiet == 1:
-            options.run = webquiz_util.quiet_run
-            options.talk = lambda msg: print(msg)
-        else:
-            options.run = webquiz_util.silent_run
+            options.run = webquiz_author.run_compiler
             options.talk = lambda msg: None
+        else:
+            options.run = webquiz_author.run_compiler
+            options.talk = lambda msg: None
+
+        completed_builds = []
 
         # run through the list of quizzes and make them
         for quiz_file in options.quiz_file:
-            if len(options.quiz_file) > 1 and options.quiet < 3:
-                print(f"Making web page for {quiz_file}")
-
             source = Path(quiz_file).expanduser().absolute()
+            if not source.suffix and source.name:
+                source = source.with_name(source.name + ".tex")
+            if source.name and source.suffix not in (".tex", ".xml"):
+                webquiz_util.webquiz_error(
+                    options.debugging, f"unrecognised file extension {source.suffix}"
+                )
+            # Check the full path before entering its directory. A missing
+            # parent should give the same useful error as a missing basename.
+            if not source.is_file():
+                webquiz_util.webquiz_error(
+                    options.debugging, f"cannot read file {source}"
+                )
             with chdir(source.parent):
                 quiz_file = source.name
                 quiz_name, ext = os.path.splitext(
@@ -1227,11 +1309,6 @@ if __name__ == "__main__":
                         True, f"unrecognised file extension {ext}"
                     )
 
-                if not os.path.isfile(quiz_file):
-                    webquiz_util.webquiz_error(
-                        True, f"WebQuiz error: cannot read file {quiz_file}"
-                    )
-
                 try:
                     webquiz_makequiz.validate_quiz_filename(quiz_file)
                 except ValueError as error:
@@ -1243,7 +1320,7 @@ if __name__ == "__main__":
                     quiz_name
                 )  # extract filename and extension
 
-                if options.quiet < 2:
+                if options.quiet == 0:
                     print(f"WebQuiz generating web page for {quiz_file}")
 
                 with preserve_tex_intermediates(quiz_name, enabled=ext == ".tex") as previous_files:
@@ -1255,9 +1332,25 @@ if __name__ == "__main__":
                             quiz_file = quiz_file[:-4] + "-pdf-fixed.tex"
 
                     # the file exists and is readable so make the quiz
-                    webquiz_makequiz.MakeWebQuiz(
+                    build = webquiz_makequiz.MakeWebQuiz(
                         quiz_name, quiz_file, options, settings, metadata
                     )
+                    # The author-selected path survives pst2pdf's private wrapper.
+                    build.source_path = source
+                    if options.check_build:
+                        pass  # The diagnostic subprocess checks the full build without publishing.
+                    elif options.report_settings:
+                        webquiz_author.print_effective_settings(build)
+                    else:
+                        try:
+                            bundle = (webquiz_author.write_bundle(build, webquiz_author.public_files(build))
+                                      if options.bundle else None)
+                        except (OSError, ValueError) as error:
+                            webquiz_util.webquiz_error(options.debugging,
+                                'quiz built, but upload bundle could not be created: ' + str(error))
+                        if options.quiet < 2:
+                            webquiz_author.print_build_summary(build, bundle)
+                        completed_builds.append(build)
 
                     # now clean up unless debugging
                     if not options.debugging and source.suffix != ".xml":
@@ -1287,6 +1380,18 @@ if __name__ == "__main__":
                             if (os.path.isdir(os.path.join(quiz_name, quiz_name))
                                 and Path(quiz_name, quiz_name) not in previous_files):
                                 shutil.rmtree(os.path.join(quiz_name, quiz_name))
+
+        if options.preview:
+            build = completed_builds[0]
+            try:
+                files = webquiz_author.public_files(build, preview_assets=True)
+                preview_running = True
+                webquiz_author.preview(build, files)
+            except (OSError, ValueError) as error:
+                webquiz_util.webquiz_error(options.debugging,
+                    'quiz built, but preview could not start: ' + str(error))
+            finally:
+                preview_running = False
 
     except Exception as err:
         # there is a small chance that there is an error before the

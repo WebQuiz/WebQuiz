@@ -1,5 +1,4 @@
 """Retries must not append the same identified attempt more than once."""
-import base64
 from contextlib import chdir, redirect_stdout
 import csv
 import importlib.util
@@ -284,7 +283,7 @@ class SubmissionDedupTests(unittest.TestCase):
                 self.assertEqual({p.name:p.read_bytes() for p in self.directory.iterdir()},before)
 
     def test_duplicate_cgi_requests_both_return_success(self):
-        encoded=base64.b64encode(json.dumps(payload()).encode('utf-8'))
+        encoded=json.dumps(payload(), ensure_ascii=False).encode('utf-8')
         config = dict(format='webquiz-marking', version=1, quiz='quiz',
                       quiz_version='a'*64, marking_mode='store',
                       questions=[{'type':'input'}, {'type':'input'}])
@@ -293,7 +292,8 @@ class SubmissionDedupTests(unittest.TestCase):
         (api/'quiz.json').write_text(json.dumps(config))
         with chdir(self.directory):
             for _ in range(2):
-                with patch.dict(os.environ,{'CONTENT_LENGTH':str(len(encoded)), 'REQUEST_METHOD':'POST', 'QUERY_STRING':''}), \
+                with patch.dict(os.environ,{'CONTENT_LENGTH':str(len(encoded)), 'CONTENT_TYPE':'application/json',
+                                           'REQUEST_METHOD':'POST', 'QUERY_STRING':''}), \
                      patch.object(recorder.sys,'stdin',SimpleNamespace(buffer=io.BytesIO(encoded))), \
                      redirect_stdout(io.StringIO()) as output:
                     recorder.main([])

@@ -177,6 +177,7 @@ async function load(overrides = {}) {
                        if (node.id) nodes.set(node.id, node);
                    }}, getElementById: id => nodes.get(id) || null,
                    querySelector: selector => selector === '.quiz-header' ? nodes.get('quiz-header') : null, createElement: tag => Object.assign(element(Symbol()), {tagName: tag.toUpperCase()}),
+                   querySelectorAll: () => [],
                    createDocumentFragment: () => element(Symbol()), createComment: () => ({}),
                    addEventListener: (event, fn) => { events[event] = fn; },
                    head: {appendChild: script => scripts.push(script)}},
@@ -192,6 +193,8 @@ async function load(overrides = {}) {
         localStorage: storage(localData), sessionStorage: storage(sessionData),
         fetch: async (url, data) => {
             if (data && data.method === 'POST') {
+                assert.equal(data.headers['Content-Type'], 'application/json');
+                assert.equal(typeof JSON.parse(data.body), 'object');
                 posted = data; posts.push(data);
                 if (postBehavior === 'network') throw new Error('Network unavailable');
                 if (postBehavior === 'timeout') return new Promise(() => {});
@@ -517,7 +520,7 @@ function marker(browser, q, name) {
         }
         await browser.page.submitQuiz();
         assert.equal(saved().completed,true);
-        const payload = JSON.parse(Buffer.from(posts.at(-1).body, 'base64').toString('utf8'));
+        const payload = JSON.parse(posts.at(-1).body);
         assert.deepEqual(payload.answers, ['0.1+0.2',2,[2,0]]);
         assert.equal(payload.mode,'grade');
         assert.equal(payload.quiz_version,specs.quizVersion);
@@ -976,7 +979,7 @@ function marker(browser, q, name) {
                 assert.equal(saved().submitted, true);
                 assert.equal(browser.element('submit-button').style.display, 'none');
                 assert.equal(count, input.postFailure ? 2 : 1);
-                assert.equal(JSON.parse(Buffer.from(posted.body, 'base64')).results, 'Zoë, 1, 1, 1, 3');
+                assert.equal(JSON.parse(posted.body).results, 'Zoë, 1, 1, 1, 3');
             } else assert.equal(count, 0);
             browser = await load();
             assert.equal(saved().completed, true);

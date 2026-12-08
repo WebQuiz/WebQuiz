@@ -55,7 +55,8 @@ class PublicationTests(unittest.TestCase):
 
     def snapshot(self):
         return {str(p.relative_to(self.directory)): p.read_bytes()
-                for p in self.directory.rglob('*') if p.is_file() and p.suffix != '.xml'}
+                for p in self.directory.rglob('*') if p.is_file() and p.suffix != '.xml'
+                and '.webquiz-logs' not in p.relative_to(self.directory).parts}
 
     def test_formatter_failure_does_not_publish_answers_or_index(self):
         with chdir(self.directory):

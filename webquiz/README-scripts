@@ -112,3 +112,27 @@ check the quiz revision embedded in the HTML and reload when a new quiz is ready
 no separate version file is produced. For a manual upload, publish resources
 before HTML, then remove obsolete hashed data from the web server. Private API configuration versions
 are retained separately for pending submissions.
+
+Author shortcuts (Python standard library only)
+---------------------------------------------
+webquiz --preview QUIZ.tex builds a quiz and opens a loopback-only local server.
+Keep the command running; Ctrl+C stops it. Rerun after changing the source.
+Apache and extra Python packages are not required. External CDN/MathJax resources
+still need Internet access. Bundled scripts/styles are used for preview when
+available; published HTML retains its normal URLs.
+
+webquiz --bundle QUIZ.tex builds QUIZ-upload.zip beside the public HTML. Extract
+it on the server. The bundle includes the current generated resources and local
+HTML/CSS dependencies, not TeX/PDF sources, private answer JSON, results or logs.
+CDN resources remain external. Install any private API files separately. Files
+fetched dynamically by custom JavaScript need separate deployment.
+
+webquiz --settings QUIZ.tex reads the actual quiz (including WebQuizSetup)
+and reports effective values and their origins without publishing it. With no
+argument, --settings lists defaults; a known NAME queries one setting, and
+NAME=VALUE saves it.
+webquiz --diagnostics reports tools and resolved TeX files. Add a quiz filename,
+e.g. webquiz --diagnostics QUIZ.tex, to test its complete conversion and formatter
+with its normal configuration, without publishing HTML, data or private keys.
+Normal builds print a short summary. Compiler details are retained privately in
+.webquiz-logs/QUIZ.log beside the source. Logs may contain model answers.

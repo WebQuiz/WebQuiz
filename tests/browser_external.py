@@ -4,7 +4,6 @@
 # ///
 """Exercise a real browser, private keys and the recorder, including a lost ACK."""
 import argparse
-import base64
 import csv
 from functools import partial
 from http.server import ThreadingHTTPServer
@@ -33,15 +32,23 @@ class AssessmentHandler(DependencyRequestHandler):
         super().do_GET()
 
     def do_POST(self):
-        payload = json.loads(base64.b64decode(self.rfile.read(int(self.headers['Content-Length']))))
+        assert self.headers.get_content_type() == 'application/json'
+        data = self.rfile.read(int(self.headers['Content-Length']))
+        payload = json.loads(data.decode('utf-8'))
         self.server.payloads.append(payload)
-        self.server.record(payload, self.server.results, api_directory=self.server.keys)
+        result = subprocess.run(self.server.recorder, input=data, capture_output=True, timeout=10,
+            env={**os.environ, 'REQUEST_METHOD': 'POST', 'QUERY_STRING': '',
+                 'CONTENT_TYPE': self.headers['Content-Type'], 'CONTENT_LENGTH': str(len(data)),
+                 'PYTHONDONTWRITEBYTECODE': '1'})
+        assert result.returncode == 0, result.stderr
+        headers, body = result.stdout.split(b'\n\n', 1)
+        assert b'Status:' not in headers, result.stdout
+        assert json.loads(body)['status'] == 'success', result.stdout
         if self.server.drop_ack:
             self.server.drop_ack = False
             self.connection.shutdown(socket.SHUT_RDWR)
             self.connection.close()
             return
-        body = b'{"status":"success"}'
         self.send_response(200)
         self.send_header('Content-Type', 'application/json')
         self.send_header('Content-Length', str(len(body)))
@@ -84,8 +91,6 @@ def main():
     root = args.root.resolve()
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
-    sys.path.insert(0, str(root / 'webquiz'))
-    from webquiz_record import record_results
     report = []
     with tempfile.TemporaryDirectory(prefix='webquiz-external-browser-') as temporary:
         directory = Path(temporary)
@@ -100,7 +105,8 @@ def main():
             directory=str(public), asset_root=root, release=release))
         server.daemon_threads = True
         server.payloads = []
-        server.record = record_results
+        server.recorder = [sys.executable, '-B', str(root / 'webquiz/webquiz_record.py'),
+                           '--api-directory', str(keys), '--results-directory', str(results)]
         server.results = results
         server.keys = keys
         server.drop_ack = True

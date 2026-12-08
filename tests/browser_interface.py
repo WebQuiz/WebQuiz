@@ -77,6 +77,17 @@ def run(output):
     with tempfile.TemporaryDirectory(prefix='webquiz-interface-') as temporary:
         directory = Path(temporary);public=directory/'public';public.mkdir()
         build(directory,public,'button',INPUT+CHOICE)
+        build(directory,public,'review',INPUT*2)
+        build(directory,public,'review-hidden',INPUT*2,show_progress='false')
+        build(directory,public,'review-french',INPUT*2,language='french')
+        build(directory,public,'review-shuffled',INPUT*3,shuffle_questions='true')
+        build(directory,public,'review-none','''<question><text>Select the correct choices.</text><choice type="multiple" columns="1">
+            <item correct="false" symbol="a"><text>False statement.</text></item>
+            <item correct="false" symbol="b"><text>Another false statement.</text></item>
+            </choice></question>'''+INPUT)
+        build(directory,public,'header',INPUT)
+        build(directory,public,'header-arabic',INPUT,language='arabic')
+        build(directory,public,'header-french',INPUT,language='french')
         build(directory,public,'change',INPUT,check_on='change')
         build(directory,public,'long',INPUT*80)
         build(directory,public,'drawer',INPUT+CHOICE,menu_style='drawer',layout='reading',show_progress='false')
@@ -140,10 +151,109 @@ def run(output):
                 assert driver.find_element('id','Q2option0').is_selected()
                 assert driver.find_element('css selector','#Q1Form input[type=text]').get_attribute('value')=='draft'
                 assert driver.find_element('id','button2').get_attribute('aria-current')=='step'
-                assert driver.find_element('id','quiz-progress').text=='Question 2 of 2; 2 answered'
+                assert driver.find_element('id','quiz-progress').text=='Answered 2/2'
                 assert driver.find_element('css selector','main#quiz-main')
                 driver.save_screenshot(str(output/'desktop.png'))
                 reports.append('Drafts survive navigation and publication reload; choice text and links work')
+                for name, normal, unanswered, total in (
+                        ('review','Next question','Next unanswered question',2),
+                        ('review-hidden','Next question','Next unanswered question',2),
+                        ('review-french','Question suivante','Question suivante sans réponse',2),
+                        ('review-shuffled','Next question','Next unanswered question',3)):
+                    load(name)
+                    def next_control():
+                        return next(b for b in driver.find_elements('css selector','[data-webquiz-next]') if b.is_displayed())
+                    def current_display():
+                        return int(driver.execute_script("return document.querySelector('.buttons [aria-current=step]').id.slice(6)"))
+                    assert next_control().get_attribute('value')==unanswered,name
+                    for displayed in range(1,total+1):
+                        driver.find_element('id','button'+str(displayed)).click()
+                        field=next(f for f in driver.find_elements('css selector','.question input[type=text]') if f.is_displayed())
+                        field.send_keys('algebra')
+                        # Grade every response so review must include correct questions.
+                        next(b for b in driver.find_elements('css selector','.question input[name=answer]') if b.is_displayed()).click()
+                    assert all(b.get_attribute('value')==normal and b.get_attribute('title')==normal
+                               for b in driver.find_elements('css selector','[data-webquiz-next]')),name
+                    driver.refresh();wait_status(driver,'webquiz_initialised')
+                    assert next_control().get_attribute('value')==normal,name
+                    for _ in range(total):
+                        before=current_display();next_control().click()
+                        assert current_display()==before%total+1,name
+                    driver.find_element('id','button1').click()
+                    field=next(f for f in driver.find_elements('css selector','.question input[type=text]') if f.is_displayed())
+                    field.send_keys(Keys.COMMAND if sys.platform=='darwin' else Keys.CONTROL,'a');field.send_keys(Keys.BACKSPACE)
+                    assert next_control().get_attribute('value')==unanswered,name
+                    driver.find_element('id','button2').click()
+                    next_control().click()
+                    assert current_display()==1,name
+                    if name=='review-hidden':assert not driver.find_element('id','quiz-progress').is_displayed()
+                load('review-none')
+                check()
+                assert driver.find_element('id','quiz-progress').text=='Answered 1/2'
+                driver.find_element('id','button2').click()
+                driver.find_element('css selector','#Q2Form input[type=text]').send_keys('algebra')
+                driver.find_element('css selector','#Q2Form input[name=answer]').click()
+                assert driver.find_element('id','quiz-progress').text=='Answered 2/2'
+                assert next_control().get_attribute('value')=='Next question'
+                next_control().click()
+                assert current_display()==1
+                reports.append('Next labels switch in English and French, survive reload, review correct answers in display order, and reset after clearing even with progress hidden')
+
+                load('header')
+                driver.find_element('css selector','#Q1Form input[type=text]').send_keys('algebra')
+                check()
+                assert driver.find_element('id','quiz-progress').text=='Answered 1/1'
+                next_button=driver.find_element('css selector','[data-webquiz-next]')
+                assert next_button.get_attribute('value')=='Next question'
+                next_button.click()
+                assert not driver.find_elements('css selector','#quiz-notice:not([hidden])')
+                def header_geometry():
+                    return driver.execute_script("""
+                    const title=document.querySelector('.quiz-title'), p=document.getElementById('quiz-progress');
+                    const box=document.querySelector('.quiz-heading').getBoundingClientRect();
+                    const t=title.getBoundingClientRect(), r=p.getBoundingClientRect(), style=getComputedStyle(p);
+                    return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,
+                        titleLeft:t.left,titleRight:t.right,titleTop:t.top,titleBottom:t.bottom,
+                        boxLeft:box.left,boxRight:box.right,fontWeight:style.fontWeight,
+                        fontFamily:style.fontFamily,bodyFont:getComputedStyle(document.body).fontFamily,
+                        fontSize:style.fontSize,bodySize:getComputedStyle(document.body).fontSize,
+                        align:style.textAlign,overflow:document.documentElement.scrollWidth>innerWidth+1};
+                    """)
+                for width in (1200,700,375,320):
+                    driver.execute_cdp_cmd('Emulation.setDeviceMetricsOverride',{
+                        'width':width,'height':900,'deviceScaleFactor':1,'mobile':False})
+                    geometry=header_geometry()
+                    assert not geometry['overflow'],geometry
+                    assert abs(geometry['right']-geometry['boxRight'])<1.1,geometry
+                    assert geometry['fontWeight']=='400' and geometry['align']=='end',geometry
+                    assert geometry['fontFamily']==geometry['bodyFont'],geometry
+                    assert geometry['fontSize']==geometry['bodySize'],geometry
+                    if width==1200:
+                        assert geometry['top']<geometry['titleBottom'],geometry
+                        assert geometry['titleRight']+8<=geometry['left'],geometry
+                        driver.find_element('css selector','.quiz-header').screenshot(str(output/'header-desktop.png'))
+                    else:
+                        assert geometry['top']>=geometry['titleBottom']-1 or geometry['titleRight']+8<=geometry['left'],geometry
+                    if width==375:
+                        driver.find_element('css selector','.quiz-header').screenshot(str(output/'header-mobile.png'))
+                    driver.execute_script("document.querySelector('.quiz-title').textContent='A longer quiz title with mathematics, explanations and several topics'")
+                    assert not header_geometry()['overflow']
+                    driver.execute_script("document.querySelector('.quiz-title').textContent='Interface regression'")
+                driver.execute_cdp_cmd('Emulation.setDeviceMetricsOverride',{
+                    'width':800,'height':900,'deviceScaleFactor':1,'mobile':False})
+                load('header-french')
+                geometry=header_geometry()
+                assert not geometry['overflow'] and geometry['top']<geometry['titleBottom'],geometry
+                driver.find_element('css selector','.quiz-header').screenshot(str(output/'header-french.png'))
+                driver.execute_cdp_cmd('Emulation.setDeviceMetricsOverride',{
+                    'width':320,'height':900,'deviceScaleFactor':1,'mobile':False})
+                load('header-arabic')
+                geometry=header_geometry()
+                assert not geometry['overflow'] and abs(geometry['left']-geometry['boxLeft'])<1.1,geometry
+                driver.execute_cdp_cmd('Emulation.clearDeviceMetricsOverride',{})
+                driver.set_window_size(1200,900)
+                reports.append('Progress shares the desktop title row in normal text, wraps without overlap at 320-700px, and mirrors in Arabic')
+
                 load('change')
                 field=driver.find_element('css selector','#Q1Form input[type=text]')
                 field.send_keys('wrong',Keys.ENTER)

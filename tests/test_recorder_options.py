@@ -48,9 +48,11 @@ class RecorderOptionsTests(unittest.TestCase):
         self.value = dict(mode='grade', quiz='quiz', quiz_version=VERSION,
                           ID='Alice', attempt_id='attempt-0001', answers=['école'])
 
-    def cgi(self, value=None, *, options=None, environment=None):
-        data = base64.b64encode(json.dumps(self.value if value is None else value).encode())
+    def cgi(self, value=None, *, options=None, environment=None, raw=None):
+        data = (json.dumps(self.value if value is None else value, ensure_ascii=False).encode('utf-8')
+                if raw is None else raw)
         env = {**os.environ, 'CONTENT_LENGTH': str(len(data)), 'REQUEST_METHOD': 'POST',
+               'CONTENT_TYPE': 'application/json',
                'QUERY_STRING': '', 'HOME': str(self.root), **(environment or {})}
         # Keep these tests independent of a developer's personal configuration.
         command = [sys.executable, str(ROOT/'webquiz/webquiz_record.py'), '--rcfile', str(self.rcfile)]
@@ -233,6 +235,35 @@ class RecorderOptionsTests(unittest.TestCase):
 
     def test_non_post_request_is_rejected(self):
         self.assertIn(b'400 Bad Request', self.cgi(environment={'REQUEST_METHOD': 'GET'}).stdout)
+        self.assertFalse((self.api/'results').exists())
+
+    def test_unicode_json_uses_utf8_byte_lengths_and_roundtrips_through_csv(self):
+        self.value['ID'] = self.value['values'][0] = 'Zoë 李 🧪, "A"\nL’école'
+        self.success(self.cgi(environment={'CONTENT_TYPE': 'Application/JSON; charset=UTF-8'}))
+        with (self.api/'results/quiz.csv').open(newline='', encoding='utf-8') as source:
+            self.assertEqual(list(csv.reader(source))[1][0], self.value['ID'])
+
+    def test_non_json_media_types_are_rejected_without_recording(self):
+        for media_type in ('', 'text/plain', 'application/x-www-form-urlencoded', 'application/jsonp'):
+            with self.subTest(media_type=media_type):
+                self.assertIn(b'400 Bad Request', self.cgi(environment={'CONTENT_TYPE': media_type}).stdout)
+        self.assertFalse((self.api/'results').exists())
+
+    def test_malformed_non_utf8_legacy_and_nonobject_bodies_are_rejected(self):
+        payload = json.dumps(self.value, ensure_ascii=False)
+        invalid = [b'{', b'{"ID":"\xff"}', payload.encode('utf-16'),
+                   base64.b64encode(payload.encode('utf-8')),
+                   b'[]', b'null', b'"a string"']
+        for body in invalid:
+            with self.subTest(body=body[:30]):
+                self.assertIn(b'400 Bad Request', self.cgi(raw=body).stdout)
+        self.assertFalse((self.api/'results').exists())
+
+    def test_incomplete_and_oversized_requests_are_rejected_without_recording(self):
+        self.assertIn(b'400 Bad Request', self.cgi(raw=b'{',
+            environment={'CONTENT_LENGTH': '100'}).stdout)
+        self.assertIn(b'400 Bad Request', self.cgi(raw=b'{}',
+            environment={'CONTENT_LENGTH': str(1024 * 1024 + 1)}).stdout)
         self.assertFalse((self.api/'results').exists())
 
     def test_version_key_mismatch_and_symlink_and_oversize_files_are_rejected(self):

@@ -166,7 +166,14 @@
 }
 \lstnewenvironment{latexcode}{\lstset{style=latexcode}}{}
 \NewDocumentCommand\LaTeXCode{v}{\lstinline[style=latexcode]|#1|}
-\NewDocumentCommand\InputLatexCode{ O{examples/} m}{\lstinputlisting[style=latexcode,rangeprefix={\%\ },linerange={WebQuizBodyStart-WebQuizBodyEnd},includerangemarker=false]{#1#2}}
+\NewDocumentCommand\InputLatexCode{ O{examples/} m}
+{
+  \lstinputlisting[
+    style=latexcode,rangeprefix={\%\ },
+    linerange={WebQuizBodyStart-WebQuizBodyEnd},
+    includerangemarker=false
+  ]{#1#2}
+}
 
 \lstdefinestyle{bashcode}{
   language=bash,

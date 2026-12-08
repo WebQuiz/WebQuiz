@@ -12,7 +12,7 @@ r"""
     <Andrew.Mathas@sydney.edu.au>
 ------------------------------------------------------------------------------
 """
-from pathlib import Path
+import base64
 import re
 import shutil
 import unittest
@@ -49,9 +49,11 @@ class LatexFilenameTests(LatexTestCase):
             \answer{yes}\end{question}''',
             preamble=r'\usepackage{graphicx}')
         (self.directory / 'shared.tex').write_text('from a shared input.')
-        # A real authored raster input; do not create it via the converter.
-        shutil.copyfile(Path(__file__).resolve().parents[1] / 'doc/examples/ctanLion.png',
-                        self.directory / 'diagram.png')
+        # A fixed 32x16 raster input, independent of generated manual captures.
+        # Keep this native test usable immediately after a clean Git checkout.
+        (self.directory / 'diagram.png').write_bytes(base64.b64decode(
+            'iVBORw0KGgoAAAANSUhEUgAAACAAAAAQCAIAAAD4YuoOAAAAH0lEQVR4nGNgIBH8'
+            'JxGQav6oBaMWjFowasGoBQNiAQC5uf0fdqyDMwAAAABJRU5ErkJggg=='))
         original_image = (self.directory / 'diagram.png').read_bytes()
         (self.directory / (name + '.pdf')).write_bytes(b'previous author PDF')
         (self.directory / (name + '.log')).write_bytes(b'previous author log')

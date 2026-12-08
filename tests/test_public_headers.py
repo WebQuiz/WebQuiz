@@ -28,12 +28,27 @@ class PublicHeaderTests(unittest.TestCase):
         source_suffixes = {'.py', '.js', '.css', '.tex', '.cls', '.cfg', '.ini',
                            '.lang', '.dtd', '.bat', '.md', '.1', '.usage',
                            '.settings', '.themes', '.languages'}
-        for source, target in build.distribution_files(ROOT):
-            if source.suffix not in source_suffixes and source.name not in {
-                'README-scripts', 'README-doc', 'README-examples', 'README-www-examples'}:
+        def source_file(path):
+            return path.suffix in source_suffixes or path.name in {
+                'README-scripts', 'README-doc', 'README-examples', 'README-www-examples'}
+        # Check the public source manifest without requiring generated binary
+        # screenshots/PDFs. Release readiness is tested separately by setup.py.
+        generated = build.docs.expected_sources(ROOT)
+        files = [(ROOT / source, 'webquiz/' + target)
+                 for source, target in build.STATIC_FILES if source_file(Path(source))]
+        for pattern, target in build.FILE_PATTERNS:
+            if not source_file(Path(pattern)):
                 continue
+            matches = sorted(path for path in ROOT.glob(pattern) if path.is_file()
+                             and not re.fullmatch(r'pst2pdf-fig-\d+\.tex', path.name))
+            self.assertTrue(matches, 'No public source files match ' + pattern)
+            files.extend((source, f'webquiz/{target}/{source.name}') for source in matches)
+        for source, target in files:
             with self.subTest(file=target):
-                header = source.read_text(encoding='utf-8')[:2400]
+                if source.parent == ROOT / 'doc' and source.name in generated:
+                    header = generated[source.name][:2400]
+                else:
+                    header = source.read_text(encoding='utf-8')[:2400]
                 self.assertRegex(header, r'(?i)webquiz')
                 self.assertIn('Copyright', header)
                 self.assertIn('GNU General Public License', header)

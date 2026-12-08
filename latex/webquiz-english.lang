@@ -12,6 +12,9 @@
 #   <Andrew.Mathas@sydney.edu.au>
 # --------------------------------------------------------------------------
 
+# Master interface language: every translation must define the same keys and
+# formatting placeholders. Shared words may legitimately have the same spelling.
+
 # WebQuizBodyStart
 html_lang           = en
 copyright label     = Copyright
@@ -59,7 +62,7 @@ responses saved              = Your responses have been saved by the marking ser
 crypto unavailable  = This quiz needs HTTPS and a browser with Web Crypto support. Open its HTTPS address or contact the quiz author.
 loading              = Loading quiz...
 skip question        = Skip to question
-progress             = Question {current} of {total}; {answered} answered
+progress             = Answered {answered}/{total}
 answered             = answered
 retry                = Retry
 download answers     = Download my answers

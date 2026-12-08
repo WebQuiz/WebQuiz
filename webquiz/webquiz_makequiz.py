@@ -31,6 +31,7 @@ from html import escape, unescape
 from urllib.parse import parse_qsl, unquote, urlsplit, urlunsplit
 
 import webquiz_templates
+import webquiz_author
 import webquiz_util
 import webquiz_xml
 from webquiz_codec import decode_specifications, encode_specifications, KEY_META_NAME, obsolete_specifications
@@ -148,6 +149,8 @@ class MakeWebQuiz(object):
             self.htlatex_quiz_file()
 
         self.read_xml_file()
+        if getattr(self.options, 'report_settings', False):
+            return
         self.configure_output_directories()
         if self.quiz.marking_mode == 'grade':
             if not self.quiz.marking_api.strip():
@@ -198,7 +201,8 @@ class MakeWebQuiz(object):
                         and escape(path.as_posix(), quote=True) not in page):
                     self.pending_outputs.pop(path)
                     self.immutable_outputs.discard(path)
-        self.publish_web_page(page)
+        if not getattr(self.options, 'check_build', False):
+            self.publish_web_page(page)
 
     def configure_output_directories(self):
         """Resolve output roots independently of the isolated TeX workspace."""
@@ -348,6 +352,12 @@ class MakeWebQuiz(object):
                 if temporary is not None and temporary not in retained_backups:
                     temporary.unlink(missing_ok=True)
 
+        # Keep this build's exact public bytes for export/preview. Do not glob
+        # a resource directory which may contain obsolete or private files.
+        self.html_path = html_file.resolve()
+        self.public_outputs = {path.absolute(): contents for path, contents in outputs.items()
+                               if path not in private}
+
     def webquiz_debug(self, msg):
         r'''
             Customised debugging message for the makequiz module
@@ -462,16 +472,19 @@ class MakeWebQuiz(object):
                 cmd += ['--jobname', compile_name]
             cmd.append(self.quiz_file + '.tex')
             result = self.options.run(cmd)
+            transcript = getattr(result, 'stdout', b'') or b''
+            if isinstance(transcript, bytes):
+                transcript = transcript.decode('utf-8', errors='replace')
             # make4ht can return zero after a TeX error and leave parseable XML.
             # Reject the compiler diagnostic before generating a usable quiz.
             log_file = build_directory / (compile_name + '.log')
-            if os.path.isfile(log_file):
-                with open(log_file, encoding='utf-8', errors='replace') as log:
-                    diagnostic = re.search(r'^! (.+?)(?=\n\s*\n|\Z)', log.read(), re.M | re.S)
-                if diagnostic:
-                    self.webquiz_error('LaTeX: ' + ' '.join(diagnostic.group(1).split()))
+            log_text = log_file.read_text(encoding='utf-8', errors='replace') if log_file.is_file() else ''
+            saved_log = webquiz_author.save_build_log(Path(self.quiz_file + '.tex'), transcript, log_text)
+            if re.search(r'^! ', log_text, re.M):
+                self.webquiz_error(webquiz_author.tex_error(Path(self.quiz_file + '.tex'), log_text, saved_log))
             if result.returncode != 0:
-                self.webquiz_error(f'make4ht failed with exit status {result.returncode}')
+                self.webquiz_error(f'make4ht failed for {self.quiz_file}.tex (exit {result.returncode})'
+                                  + '\n  Full log: ' + str(saved_log))
 
             # Stage the compiled stylesheet with the other quiz resources.
             css_file = build_directory / (compile_name + '.css')
@@ -494,8 +507,10 @@ class MakeWebQuiz(object):
             except OSError as err:
                 self.webquiz_error(f'there was a problem staging the image files for {self.quiz_name}', err)
 
+        except FileNotFoundError as err:
+            self.webquiz_error('Cannot run make4ht; install TeX4ht/make4ht in your TeX distribution and check PATH', err)
         except Exception as err:
-            self.webquiz_error(f'unknown error when running htlatex on {self.quiz_file}', err)
+            self.webquiz_error(f'cannot convert {self.quiz_file}.tex with TeX4ht', err)
 
     def stage_image_references(self, text, directory):
         """Retain the image version associated with these questions/feedback."""
@@ -895,15 +910,16 @@ class MakeWebQuiz(object):
             )
         else:
             self.webquiz_error(f'Unknown question type "{question.type}" in question {qnum}')
-        # when giving feedback change the next/previous question buttons to next/previous UNANSWERED question
-        if self.quiz.feedback and self.quiz.time_limit <= 0:
-            self.language['next_question'] = self.language['next_unanswered']
-            self.language['previous_question'] = self.language['previous_unanswered']
+        next_label = self.language['next_unanswered'] if self.quiz.feedback and self.quiz.time_limit <= 0 else self.language['next_question']
+        next_control = webquiz_templates.next_question.format(
+            next_label=escape(next_label, quote=True),
+            next_question=escape(self.language['next_question'], quote=True),
+            next_unanswered=escape(self.language['next_unanswered'], quote=True))
         return webquiz_templates.question_text.format(
             qnum=qnum,
             question_text=question.text,
             question_options=question_options,
-            nextquestion='' if self.quiz.one_page else webquiz_templates.next_question.format(**self.language),
+            nextquestion='' if self.quiz.one_page else next_control,
             checkanswer=webquiz_templates.check_answer.format(qnum=qnum,**self.language) if getattr(self.quiz, 'marking_mode', 'store') != 'grade' and getattr(self.quiz,'check_on','button') == 'button' else '',
             **self.language
         )

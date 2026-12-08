@@ -62,6 +62,41 @@ class SettingsRecoveryTests(unittest.TestCase):
             cwd=self.directory, text=True, errors='replace', capture_output=True,
             env={**os.environ, 'PYTHONDONTWRITEBYTECODE':'1'}, timeout=30)
 
+    def test_bare_settings_and_reserved_queries_keep_their_existing_meanings(self):
+        for arguments in (('--settings',), ('--settings', 'all'),
+                          ('--settings', 'help'), ('--settings', 'verbose')):
+            with self.subTest(arguments=arguments):
+                result = self.run_cli(*arguments, missing_tools=True)
+                self.assertEqual(result.returncode, 0, result.stdout+result.stderr)
+                self.assertIn('theme', result.stdout)
+                self.assertNotIn('Effective settings for', result.stdout)
+
+    def test_settings_filenames_are_not_interpreted_as_setting_names(self):
+        for name in ('missing.tex', 'missing', './theme', 'missing folder/quiz.tex'):
+            with self.subTest(name=name):
+                result = self.run_cli('--settings', name, missing_tools=True)
+                expected = (self.directory/name).resolve()
+                if not expected.suffix:
+                    expected = expected.with_name(expected.name+'.tex')
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('cannot read file '+str(expected), result.stdout)
+                self.assertNotIn('unknown setting', result.stdout)
+
+    def test_setting_queries_or_updates_with_filenames_fail_without_writing_rc(self):
+        personal = self.home/'.webquizrc'
+        personal.write_text('theme = fresh\n')
+        for name in ('theme', 'theme=blue', 'all'):
+            with self.subTest(name=name):
+                result = self.run_cli('--settings', name, 'quiz.tex')
+                self.assertEqual(result.returncode, 2)
+                self.assertIn('--settings cannot combine a setting query or update with quiz filenames', result.stderr)
+                self.assertEqual(personal.read_text(), 'theme = fresh\n')
+
+    def test_diagnostics_without_a_file_still_shows_the_build_hint(self):
+        result = self.run_cli('--diagnostics', missing_tools=True)
+        self.assertEqual(result.returncode, 0)
+        self.assertIn('For an end-to-end local build check, use webquiz --diagnostics QUIZ.tex.', result.stdout)
+
     def test_missing_explicit_rcfile_never_reads_or_writes_the_personal_file(self):
         personal = self.home / '.webquizrc'
         personal.write_text('theme = fresh\n')
@@ -77,6 +112,27 @@ class SettingsRecoveryTests(unittest.TestCase):
         result = self.run_cli('--rcfile', missing, '--settings', 'theme=blue')
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(personal.exists())
+
+    def test_missing_quiz_paths_report_the_filename_without_an_internal_error(self):
+        for name in ('absent.tex', 'absent', 'missing directory/quiz.tex',
+                     'missing directory/quiz', 'missing directory/quiz.xml'):
+            with self.subTest(name=name):
+                result = self.run_cli(name, missing_tools=True)
+                expected = self.directory.resolve() / name
+                if not expected.suffix:
+                    expected = expected.with_name(expected.name + '.tex')
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('cannot read file ' + str(expected), result.stdout)
+                self.assertNotIn('unknown problem', result.stdout + result.stderr)
+                self.assertNotIn('Traceback', result.stdout + result.stderr)
+                self.assertFalse(expected.parent.exists() if '/' in name else expected.exists())
+
+    def test_a_root_directory_is_reported_as_an_unreadable_quiz(self):
+        root = Path(self.directory.anchor)
+        result = self.run_cli(root, missing_tools=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('cannot read file ' + str(root), result.stdout)
+        self.assertNotIn('unknown problem', result.stdout + result.stderr)
 
     def test_explicit_configuration_bypasses_a_broken_personal_file(self):
         personal = self.home / '.webquizrc'

@@ -17,7 +17,6 @@ r'''
 '''
 
 import argparse
-import base64
 import csv
 import fcntl
 import hashlib
@@ -411,13 +410,16 @@ def main(argv=None):
             options, api_directory, settings = _recorder_options(argv)
         except (ValueError, UnicodeError) as error:
             raise OSError('Invalid recorder configuration') from error
+        media_type = os.environ.get('CONTENT_TYPE', '').split(';', 1)[0].strip().lower()
+        if media_type != 'application/json':
+            raise ValueError('An application/json request is required')
         content_length = int(os.environ.get('CONTENT_LENGTH', 0))
         if not 0 < content_length <= 1024 * 1024:
             raise ValueError('Invalid content length')
         raw_data = sys.stdin.buffer.read(content_length)
         if len(raw_data) != content_length:
             raise ValueError('Incomplete request')
-        payload = json.loads(base64.b64decode(raw_data, validate=True))
+        payload = json.loads(raw_data.decode('utf-8'))
         if not isinstance(payload, dict):
             raise ValueError('Invalid quiz results')
         record_results(payload, options.results_directory, api_directory=api_directory,

@@ -120,6 +120,9 @@ webquiz --settings marking-api=
 The last command clears a text setting. Updates save without prompting;
 combine with `--rcfile PATH` to select a particular existing settings file.
 `--settings` alone lists all values; `--settings help` describes them.
+Use `webquiz --settings quiz.tex` to report the settings actually used by that
+quiz, including document overrides and the origin of each value. This reads
+the quiz without publishing it.
 
 For shared previews, push a commit containing matching JavaScript and compiled
 CSS, then use `https://cdn.jsdelivr.net/gh/WebQuiz/WebQuiz@<commit-sha>/` as the
@@ -197,40 +200,57 @@ repository root unless a different directory is shown.
 
 ### Preparing a release
 
-To prepare and publish a stable release from the current branch, first commit
-your source changes, then preview and run the coordinated workflow:
+First commit your source changes and check out the branch to publish. For a
+major release, preview the workflow and then run it with:
 
 ```bash
-./check_release --release --dry-run
-./check_release --release --message "Release WebQuiz 6.0.0"
+./check_release --release -M --dry-run
+./check_release --release -M
 ```
 
-`--release` removes the prerelease suffix (`6.0.0-r4` becomes `6.0.0`), refreshes
-the release date and copyright year, and keeps the INI and Python package
-versions together. Use `--release-version X.Y.Z` to select another stable
-version. It rebuilds the minified JavaScript, generated documentation, themes,
-screenshots and both manuals, then runs all local release checks and tests.
+With `--release`, `-m` selects a minor release, `-M` a major release and `-p` a
+patch release (the default). These flags are passed to `git bump`, which decides
+the next version, including how to finalise a prerelease. Without `--release`,
+`-m` and `-p` retain their manual/PDF build meanings. The version flags are
+mutually exclusive. `--release-version X.Y.Z` can check that GitBump selects the
+version you expect; it does not override GitBump's version rules.
+
+GitBump supplies the commit and tag messages. No message argument is needed;
+use `--message TEXT` only when you want to override its default. The workflow
+requires an installed `git bump`, but needs no personal `amend` alias. It keeps
+the Python package version in sync and retains the INI file's public header.
+
+GitBump creates the initial local release commit and annotated tag. The workflow
+then rebuilds the minified JavaScript, generated documentation, themes,
+screenshots and both manuals, and runs all local release checks and tests.
 `--jobs N` controls the parallel LaTeX tests. The changelog must already describe
 the target release, and screenshot references must already be reviewed.
 
-Only after validation succeeds does it commit the generated release files,
-create an annotated `vX.Y.Z` tag, and push the current branch and that tag to
-`origin` in one atomic push. It then verifies the published CDN files and a
-browser quiz before creating the CTAN ZIP and upload configuration. It does
-not upload to CTAN or create a GitHub Release. It does not merge branches;
-check out the branch you intend to publish before starting.
+After validation succeeds, it includes the rebuilt files in the local release
+commit and updates the local tag, retaining GitBump's messages. Signed tags are
+signed again when their target changes. It then pushes the current branch and
+that tag to `origin` in one atomic push, verifies the published CDN files and a
+browser quiz, and creates the CTAN ZIP and upload configuration. It does not
+upload to CTAN, create a GitHub Release or merge branches.
 
-The workflow requires a clean checkout and refuses to replace an existing
-local or remote release tag. It uses Git directly, without requiring personal
-`bump` or `amend` aliases. No reference images are automatically approved.
-`--dry-run` prints the plan without builds, edits, commits, tags or pushes.
+The workflow starts from a clean checkout and refuses to replace a pre-existing
+release tag. Published tags are never moved. Screenshot references are never
+approved automatically. `--dry-run` uses GitBump's debug mode to print the plan
+without builds, edits, commits, tags or pushes.
 
-If a build or test fails, nothing is pushed; generated files remain for review.
-Fix the problem, commit the reviewed changes, and rerun `--release`. If a push
-fails, the local commit and tag remain: resolve the Git error and publish those
-same refs rather than recreating the tag. If the tag was pushed but CDN checks
-fail, allow time for the CDN to see it and rerun plain `./check_release` to
-verify and package that same release. Published tags are never moved.
+If a build, test or push fails, the local commit, tag and generated files remain
+for review. Correct the problem and commit any reviewed source or reference
+changes, then continue the same unpublished release with:
+
+```bash
+./check_release --release --resume
+```
+
+`--resume` keeps the existing version and messages, so omit bump flags and
+`--message`. Generated files may remain uncommitted; unrelated changes must be
+committed first. It checks everything again before publishing. If the tag was
+already pushed but CDN checks failed, allow time for the CDN to see it and rerun
+plain `./check_release` to verify and package that same release.
 
 The individual steps remain available when you prefer to prepare the release
 manually. Before tagging, run the offline checks:
@@ -649,8 +669,13 @@ ignored cache files are separate from the reviewed references; after a clean
 checkout or source changes, rebuild with `./check_release --images`. A `--fast`
 capture reuses HTML and cannot certify a normal source build for release checks.
 
-Run these commands from the repository root, with the examples available at
-`http://localhost/WebQuiz/doc/examples`:
+Run these commands from the repository root. Captures use a temporary localhost
+server for the checkout's JavaScript, CSS and generated pages, so no web-server
+installation or development symlinks are needed. TeX sources and private marking
+keys stay outside its public files. To use an existing examples server instead,
+add `--url http://localhost/WebQuiz/doc/examples`.
+The menu uses the checked-in `doc/examples/quizindex-example.js`, so rebuilding
+an unrelated quiz index cannot change the screenshots.
 
     python3 setup.py images --force --diff
     python3 setup.py images --force --diff french theme-blue

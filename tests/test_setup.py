@@ -461,10 +461,28 @@ class ReleaseOptionsTests(unittest.TestCase):
         self.assertIs(options['checks'], build.check_release)
         self.assertIs(options['cdn_checks'], build.run_cdn_checks)
         self.assertIs(options['package'], build.build_ctan_package)
+        self.assertIsNone(options['bump'])
+        self.assertFalse(options['resume'])
         legacy.assert_not_called()
 
+    def test_release_bump_shortcuts_are_contextual_and_mutually_exclusive(self):
+        from tools import webquiz_release as workflow
+        for flag, level in [('-m', 'minor'), ('-M', 'major'), ('-p', 'patch')]:
+            for args in (['--release', flag], [flag, '--release']):
+                with self.subTest(args=args), patch.object(workflow, 'publish', return_value='Done') as publish, \
+                        redirect_stdout(io.StringIO()):
+                    self.assertEqual(build.main(['release', *args]), 0)
+                self.assertEqual(publish.call_args.kwargs['bump'], level)
+                self.assertIsNone(publish.call_args.kwargs['message'])
+        with patch.object(workflow, 'publish', return_value='Done') as publish, redirect_stdout(io.StringIO()):
+            self.assertEqual(build.main(['release', '--release', '--resume']), 0)
+        self.assertTrue(publish.call_args.kwargs['resume'])
+
     def test_release_workflow_rejects_conflicting_or_orphaned_options(self):
-        cases = [['--dry-run'], ['--message', 'Release'], ['--release-version', '6.0.0']]
+        cases = [['--dry-run'], ['--message', 'Release'], ['--release-version', '6.0.0'],
+                 ['--resume'], ['-M'], ['--minor'], ['--patch'],
+                 ['--release', '-m', '-M'], ['--release', '-mp'],
+                 ['--release', '--resume', '-p'], ['--release', '--resume', '--message', 'Other']]
         cases.extend(['--release', flag] for flag in ('--force', '--check-only', '--skip-tests',
                      '--skip-cdn', '--minify', '--manual', '--tests', '--images', '--check-cdn'))
         cases.append(['--release', '--jobs', '0'])

@@ -87,17 +87,18 @@ class LatexSetupTests(LatexTestCase):
         self.assertFalse(list(web.rglob('*.json')))
 
     def test_command_line_overrides_setup_and_setup_overrides_rc(self):
-        self.write_document('priority', BODY, preamble=r'\WebQuizSetup{language=french,theme=blue,layout=reading}')
-        result = self.convert('priority', extra_settings='theme = fresh\n')
+        self.write_document('priority', BODY, preamble=r'\WebQuizSetup{language=french,theme=blue,layout=reading,webdirectory=document-web}')
+        result = self.convert('priority', extra_settings='theme = fresh\nlayout = wide\nweb-directory = rc-web\n')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        page = self.directory / 'priority.html'
+        page = self.directory / 'document-web/priority.html'
         self.assertIn('<html lang="fr"', page.read_text())
         self.assertIn('webquiz-blue.css', page.read_text())
         self.assertIn('data-webquiz-layout="reading"', page.read_text())
         result = self.run_command([sys.executable, str(ROOT / 'webquiz/webquiz.py'), '-qq', '-d',
             '--latex', '--rcfile', str(self.directory / 'webquizrc'),
-            '--layout', 'wide', 'priority.tex'])
+            '--web-directory', 'command-web', 'priority.tex'])
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        page = self.directory / 'command-web/priority.html'
         self.assertIn('<html lang="fr"', page.read_text())
         self.assertIn('webquiz-blue.css', page.read_text())
-        self.assertIn('data-webquiz-layout="wide"', page.read_text())
+        self.assertIn('data-webquiz-layout="reading"', page.read_text())

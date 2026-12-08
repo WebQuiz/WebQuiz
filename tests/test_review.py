@@ -157,6 +157,17 @@ class ReviewTests(unittest.TestCase):
             self.assertEqual(util.kpsewhich('lang;literal.lang'), '/français/a b')
             self.assertEqual(command.call_args.args[0], ['kpsewhich', 'lang;literal.lang'])
 
+    def test_miktex_variable_queries_do_not_invoke_the_windows_shell(self):
+        # GitHub #7: cmd.exe failed even though invoking kpsewhich directly
+        # succeeded. Preserve the argument-list call and paths with spaces.
+        for variable in ('TEXMFMAIN', 'TEXMFLOCAL'):
+            with self.subTest(variable=variable), patch.object(
+                    util.subprocess, 'check_output',
+                    return_value=b'C:/Program Files/MiKTeX\r\n') as command:
+                self.assertEqual(util.kpsewhich('-var-value ' + variable),
+                                 'C:/Program Files/MiKTeX')
+                command.assert_called_once_with(['kpsewhich', '-var-value', variable])
+
     def test_errors_outside_except_do_not_raise_another_error_or_exit_successfully(self):
         with redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as failure:
             util.webquiz_error(False, 'failed', OSError('no errno'))
