@@ -19,6 +19,7 @@
 \parindent=4mm
 \parskip=1mm
 \hfuzz 5pt
+\emergencystretch=2em
 \synctex=1
 
 % Prefer checkout sources when compiling directly from the doc directory.
@@ -235,9 +236,14 @@
         \vfill
         \ScreenShot[0.88]{An example \WebQuiz web page}{quiz-page}
 
-        Try the \OnlineManual* to see \WebQuiz in action. It combines
-        an introduction to writing quizzes with working examples: choose
-        answers, check the feedback and explore the different question types.
+       To see what \WebQuiz quizzes look like, and how they are written,
+       have a look at the \OnlineManual*. The online manual was written
+       using \WebQuiz, so it serves as a quick introduction to writing
+       quizzes with \WebQuiz, and it shows how quizzes can include both
+       questions and information pages. This lets you try
+       some of the supported question types and see how feedback to
+       students is (optionally) built into the quizzes. The online
+       manual can be found at:
         \index{online manual}
         \begin{center}
           \url{https://webquiz.github.io/WebQuiz/webquiz-online-manual.html}
@@ -255,17 +261,19 @@
       can give students\footnote{Throughout this manual, ``student'' means
       any person taking the online quiz.\index{student}} ``interactive''
       feedback based on their answers. Unfortunately, as well as writing
-      the quiz content, you face significant technical hurdles in putting
+      the quiz content, there are significant technical hurdles in putting
       a quiz online -- especially when it involves mathematics or
       diagrams.
 
-      \WebQuiz lets you write online quizzes in \LaTeX{}. A quiz can
-      contain almost anything that \LaTeX{} can typeset: \WebQuiz
-      converts the \LaTeX{} into \HTML{}, the language of web pages,
-      using \TeXfht{} and \ctan{make4ht}, which understand almost every
-      \LaTeX{} command. Some packages need extra configuration; graphics
+      \WebQuiz lets you write online quizzes using \LaTeX{}. A quiz can
+      contain almost anything\footnote{%
+      Some packages need extra configuration; graphics
       made with \ctan{pstricks} and \ctan{tikz} are discussed in
       \autoref{SS:graphics}.
+      } that \LaTeX{} can typeset: \WebQuiz
+      converts the \LaTeX{} into \HTML{}, the language of web pages,
+      using \TeXfht{} and \ctan{make4ht}. This allows you to write
+      online quizzes using just basic knowledge of \LaTeX.
 
       This introduction outlines how to use \WebQuiz. Impatient readers
       can skip ahead to \autoref{S:documentclass}, which describes the
@@ -291,12 +299,13 @@
       \ScreenShot{Sample web page}{simple-html}
       The exact appearance depends partly on your browser.
 
-      By default, the online quiz shows one question at a time. The
-      question buttons let students move between questions and also show
-      their progress: the decorations on each button show whether the
-      question has been attempted and, if so, whether it was answered
-      correctly on the first attempt, correctly after earlier mistakes,
-      or incorrectly.
+      Most aspects of the \WebQuiz web pages can be configured to suit
+      your tastes and needs. By default, the online quiz shows one
+      question at a time. The question buttons let students move between
+      questions and also show their progress: the decorations on each
+      button show whether the question has been attempted and, if so,
+      whether it was answered correctly on the first attempt, correctly
+      after earlier mistakes, or incorrectly.
 
   \subsection{What \WebQuiz does and does not do}
 
@@ -1192,7 +1201,7 @@
       Sets the name of the department, shown in the
       \LaTeXCode|department| breadcrumb link if it is used.
 
-      The default department can be set in \webquizrc using
+      To set a default department in \webquizrc, use
       \BashCode|webquiz --edit-settings|.
 
       Default value: \BashCode{''} \qquad(i.e., the empty string)
@@ -1287,8 +1296,8 @@
     \ProcessOptions
     \endinput
   \end{latexcode}
-  Then you can replace the three unit-setting commands in the quiz file
-  with \LaTeXCode|\usepackage[stuff101]{ourunits}|. You could also set
+  Then the single line \LaTeXCode|\usepackage[stuff101]{ourunits}| can
+  replace the three unit-setting commands in the quiz file. You could also set
   \LaTeXCode|\Department|, \LaTeXCode|\DepartmentURL|,
   \LaTeXCode|\Institution| and \LaTeXCode|\InstitutionURL| in this
   file.

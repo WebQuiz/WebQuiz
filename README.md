@@ -1,33 +1,17 @@
-<!--
-============================================================================
-  WebQuiz | Repository overview and maintainer documentation
-============================================================================
-  Copyright (C) Andrew Mathas, University of Sydney
-
-  Distributed under the terms of the GNU General Public License (GPL),
-  version 3 or later. https://www.gnu.org/licenses/
-
-  This file is part of the WebQuiz system.
-  <Andrew.Mathas@sydney.edu.au>
-============================================================================
--->
-
 <!-- BEGIN WEBQUIZ BADGES -->
-[![Checkout version](https://img.shields.io/badge/version-6.0.0--r4-success)](https://github.com/WebQuiz/WebQuiz)
+[![version](https://img.shields.io/github/v/tag/WebQuiz/WebQuiz?color=success&label=WebQuiz)](https://github.com/WebQuiz/WebQuiz)
 [![CTAN](https://img.shields.io/ctan/v/webquiz?color=blue)](https://ctan.org/pkg/webquiz)
-[![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-important?logo=python&logoColor=white)](https://www.python.org/)
 [![LaTeX](https://img.shields.io/badge/LaTeX-008080?logo=latex&logoColor=white)](https://www.latex-project.org/)
+[![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-important?logo=python&logoColor=white)](https://www.python.org/)
 [![GPL-3.0-or-later](https://img.shields.io/badge/license-GPLv3%2B-blueviolet)](https://www.gnu.org/licenses/gpl-3.0.en.html)
+![GitHub Release Date](https://img.shields.io/github/release-date/WebQuiz/WebQuiz?label=released&color=red)
 <!-- END WEBQUIZ BADGES -->
 
-# WebQuiz
+# WebQuiz [<img align="right" alt="Online manual" src="https://img.shields.io/badge/Online%20manual-blue?style=for-the-badge">](https://webquiz.github.io/WebQuiz/webquiz-online-manual.html)
 
-**[Read the interactive online manual](https://webquiz.github.io/WebQuiz/webquiz-online-manual.html)**
-— try worked quiz examples directly in your browser.
-
-*This is the development version of* [WebQuiz](https://www.ctan.org/pkg/webquiz/). *Most users should use* [WebQuiz](https://www.ctan.org/pkg/webquiz/)
-*as a standard* [LaTeX](https://www.latex-project.org/) *package by downloading and installing the* [WebQuiz](https://www.ctan.org/pkg/webquiz/)
-*package from* [ctan](https://www.ctan.org/).
+_This is the development version of_ [WebQuiz](https://www.ctan.org/pkg/webquiz/). _Most users should use_ [WebQuiz](https://www.ctan.org/pkg/webquiz/)
+_as a standard_ [LaTeX](https://www.latex-project.org/) _package by downloading and installing the_ [WebQuiz](https://www.ctan.org/pkg/webquiz/)
+_package from_ [ctan](https://www.ctan.org/).
 
 This README file explains how the different components of the development
 version of [WebQuiz](https://www.ctan.org/pkg/webquiz/) are organised.
@@ -200,65 +184,32 @@ repository root unless a different directory is shown.
 
 ### Preparing a release
 
-First commit your source changes and check out the branch to publish. For a
-major release, preview the workflow and then run it with:
+`./check_release` never changes the version: use `git bump` to do that. To
+make a release:
 
-```bash
-./check_release --release -M --dry-run
-./check_release --release -M
-```
-
-With `--release`, `-m` selects a minor release, `-M` a major release and `-p` a
-patch release (the default). These flags are passed to `git bump`, which decides
-the next version, including how to finalise a prerelease. Without `--release`,
-`-m` and `-p` retain their manual/PDF build meanings. The version flags are
-mutually exclusive. `--release-version X.Y.Z` can check that GitBump selects the
-version you expect; it does not override GitBump's version rules.
-
-GitBump supplies the commit and tag messages. No message argument is needed;
-use `--message TEXT` only when you want to override its default. The workflow
-requires an installed `git bump`, but needs no personal `amend` alias. It keeps
-the Python package version in sync and retains the INI file's public header.
-
-GitBump creates the initial local release commit and annotated tag. The workflow
-then rebuilds the minified JavaScript, generated documentation, themes,
-screenshots and both manuals, and runs all local release checks and tests.
-`--jobs N` controls the parallel LaTeX tests. The changelog must already describe
-the target release, and screenshot references must already be reviewed.
-
-After validation succeeds, it includes the rebuilt files in the local release
-commit and updates the local tag, retaining GitBump's messages. Signed tags are
-signed again when their target changes. It then pushes the current branch and
-that tag to `origin` in one atomic push, verifies the published CDN files and a
-browser quiz, and creates the CTAN ZIP and upload configuration. It does not
-upload to CTAN, create a GitHub Release or merge branches.
-
-The workflow starts from a clean checkout and refuses to replace a pre-existing
-release tag. Published tags are never moved. Screenshot references are never
-approved automatically. `--dry-run` uses GitBump's debug mode to print the plan
-without builds, edits, commits, tags or pushes.
-
-If a build, test or push fails, the local commit, tag and generated files remain
-for review. Correct the problem and commit any reviewed source or reference
-changes, then continue the same unpublished release with:
-
-```bash
-./check_release --release --resume
-```
-
-`--resume` keeps the existing version and messages, so omit bump flags and
-`--message`. Generated files may remain uncommitted; unrelated changes must be
-committed first. It checks everything again before publishing. If the tag was
-already pushed but CDN checks failed, allow time for the CDN to see it and rerun
-plain `./check_release` to verify and package that same release.
-
-The individual steps remain available when you prefer to prepare the release
-manually. Before tagging, run the offline checks:
+1.  Update [CHANGES.md](CHANGES.md) so that its first heading names the new
+    version. Rebuild the release files with `./check_release -m` and
+    `./check_release --minify`, review the screenshot differences, and commit
+    everything.
+2.  Run `git bump` (`-p`, `-m` or `-M` for a patch, minor or major release).
+    It sets the version and release date in `latex/webquiz.ini`, updates the
+    version in `pyproject.toml` (marked with `@bump@`), commits these changes
+    and tags the commit `vX.Y.Z`.
+3.  Run the local checks, which require HEAD to be this tag:
 
     ./check_release --check-only --skip-cdn
 
-Once the final source and compiled CSS are committed, tag and push that version.
-Verify its published assets and a generated quiz with:
+4.  Push the branch and the tag, for example with
+    `git push origin develop vX.Y.Z`.
+5.  Verify the published files and build the CTAN archive:
+
+        ./check_release
+
+    This also checks that the tag on `origin` matches the local tag.
+
+If a check fails after tagging, fix the problem and tag a new release with
+`git bump`: a published tag should never be moved. To check only the published
+web assets and a generated quiz, run:
 
     ./check_release --check-cdn
 
@@ -267,8 +218,7 @@ byte. It then compiles a temporary quiz and checks loading, Unicode feedback,
 integer/numeric/multiple-choice grading, saved progress, CSS and MathJax in
 headless Chrome. The probe uses factory settings and never submits results.
 Online checking requires `uv`, Chrome, TeX and internet access; Selenium is
-managed by uv. The standalone checks do not create tags, push commits or upload files;
-only the explicit `--release` workflow publishes Git refs.
+managed by uv. The checks never create tags, push commits or upload files.
 
 To check a pushed preview commit before making a release tag:
 
@@ -281,7 +231,7 @@ escape hatch for packaging despite failed checks. Development conversions,
 `--tests`, documentation and image builds do not run the CDN check.
 
 Checks cover the ini metadata, stable `X.Y.Z` release version, release date,
-copyright year, changelog, Python package metadata, clean Git tree, required
+copyright year, changelog, Python package metadata, clean Git tree, release tag, required
 archive files, Python and JavaScript syntax, compiled themes, generated
 README/language/theme lists, manuals and LaTeX logs, existing screenshot
 comparisons, CDN assets/browser compatibility, and the regression tests. Node.js, Poppler's `pdfinfo`,
@@ -293,8 +243,12 @@ its reference; run `./check_release --images` to rebuild it.
 
 The ini and `pyproject.toml` versions must agree. The first [CHANGES.md](CHANGES.md)
 heading must name that version (`Version 6.0` also matches `6.0.0`). Release
-dates must be valid and not in the future, and the copyright end year must
-match the release year.
+dates must be valid and not in the future, and the copyright end years in the
+ini file and the README files must match the release year. Tag the release with
+`git bump` before running the checks: the tag `vX.Y.Z` for the ini version must
+be the latest release tag, HEAD must be its commit and there must be no
+uncommitted changes. The same tag must be on `origin`; `--skip-cdn` skips this
+online comparison but not the local tag checks.
 
 Build the checked CTAN ZIP and upload configuration with:
 
@@ -335,19 +289,17 @@ one-line result; detailed CDN diagnostics are saved in the same log directory.
 A final **Test outcome** section separates the overall result from the checks.
 PDF builds announce when compilation starts.
 
-| Shortcut | Action |
-| --- | --- |
-| `./check_release --release` | Rebuild, validate, commit, tag, push and package a stable release |
-| `./check_release --release --dry-run` | Preview the release version, branch and steps without changes |
-| `./check_release -m` | Rebuild generated sources, CSS themes, images and both manuals |
-| `./check_release -p` | Build the main PDF with existing supporting files |
-| `./check_release -g` | Regenerate badges, CTAN README, man page, lists, usage and defaults |
-| `./check_release -b` | Rebuild CSS themes and theme example sources |
-| `./check_release --minify` | Build the minified JavaScript and matching source map |
-| `./check_release -i` | Rebuild and compare all manual images |
-| `./check_release -t` | Run all regression tests |
-| `./check_release -t -j N` | Run tests with at most N parallel LaTeX workers |
-| `./check_release -it` | Rebuild images and run tests, returning failure if either fails |
+| Shortcut                   | Action                                                              |
+| -------------------------- | ------------------------------------------------------------------- |
+| `./check_release -m`       | Rebuild generated sources, CSS themes, images and both manuals      |
+| `./check_release -p`       | Build the main PDF with existing supporting files                   |
+| `./check_release -g`       | Regenerate badges, CTAN README, man page, lists, usage and defaults |
+| `./check_release -b`       | Rebuild CSS themes and theme example sources                        |
+| `./check_release --minify` | Build the minified JavaScript and matching source map               |
+| `./check_release -i`       | Rebuild and compare all manual images                               |
+| `./check_release -t`       | Run all regression tests                                            |
+| `./check_release -t -j N`  | Run tests with at most N parallel LaTeX workers                     |
+| `./check_release -it`      | Rebuild images and run tests, returning failure if either fails     |
 
 `-m` includes the image build, so combining `-mi` rebuilds images once.
 Maintenance options can be combined and do not create a release archive.
@@ -792,7 +744,7 @@ directory. The standalone `.tex` inputs remain useful reproductions; separate
 when intended behaviour changes.
 
 The main sets of tests for [WebQuiz](https://www.ctan.org/pkg/webquiz/) check that all of the [WebQuiz](https://www.ctan.org/pkg/webquiz/) quizzes in
-the doc/examples directory compile properly *and* that they produce appropriate images in
+the doc/examples directory compile properly _and_ that they produce appropriate images in
 the manual, for example using:
 
     ./check_release --images
@@ -825,7 +777,7 @@ maintained and developed by Andrew Mathas. Although the program has changed
 substantially since 2004 Don's idea of using TeX 4ht, and some of his code, is
 still very much in use.
 
-Copyright (C) 2004-2025
+Copyright (C) 2004-2026
 
 ## License
 

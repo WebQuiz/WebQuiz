@@ -12,7 +12,8 @@
 #     <Andrew.Mathas@sydney.edu.au>
 # ------------------------------------------------------------------------------
 
-# Check and package a release; --release also prepares, commits, tags and pushes.
+# Check and package a release that has been tagged with git bump; this script
+# never changes the version.
 # Use -m/-p/-g/-b/-t/-i for manual/tests/images maintenance.
 # Options can be combined, for example -it or -mt.
 exec python3 "$(dirname "$0")/setup.py" release "$@"

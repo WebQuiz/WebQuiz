@@ -51,34 +51,16 @@ These helpers are included in Python source distributions, but are excluded
 from the installed Python package and the CTAN runtime archive. `build/` is
 reserved for generated packaging output.
 
-## Coordinated releases
+## Release tags
 
-`webquiz_release.py` implements `./check_release --release`. With `--release`,
-`-m`, `-M` and `-p` are passed to `git bump` for minor, major and patch releases;
-patch is the default. GitBump's debug mode determines the planned version before
-any changes. It also supplies the default commit and tag messages; `--message`
-is an optional override. `--release-version X.Y.Z` can assert the expected
-version. Install GitBump before using this workflow.
+`webquiz_release.py` checks the release tags for `./check_release`, which never
+changes the version: tag each release with `git bump` first. The tag `vX.Y.Z`
+for the INI version must be the latest release tag and HEAD must be its commit,
+with nothing committed or changed after it. Online checks also require the same
+tag on `origin`; `--skip-cdn` skips only that comparison.
 
-The workflow retains INI comments, synchronises Python package metadata, builds
-release outputs and runs checks, then includes those outputs in the local bump
-commit and tag. It preserves the messages and re-signs signed tags when needed.
-It pushes only the current branch and its release tag to `origin`, atomically
-and without force, checks the published CDN and builds the CTAN archive. It does
-not upload the archive. `--jobs N` selects native test workers.
-
-Start from a clean checkout. `--dry-run` displays the GitBump command and release
-plan without changing files or refs or contacting the remote. Failed builds
-retain the local bump commit, tag and outputs. After reviewing any source or
-reference changes, commit them and use `--release --resume` to continue without
-bumping again; generated changes may remain uncommitted. Published tags are
-never moved. CDN failures after a successful push can be retried with plain
-`./check_release`.
-
-`tests/test_release_workflow.py` uses a controlled GitBump fixture and temporary
-local bare repositories to check option forwarding, default and multiline
-messages, resumed builds, immutable published tags and rejected atomic pushes.
-Tests never push to GitHub.
+`tests/test_release_tags.py` checks this against temporary local repositories
+and bare remotes. Tests never push to GitHub.
 
 ## JavaScript release assets
 

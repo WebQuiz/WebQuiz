@@ -13,14 +13,15 @@
 -->
 
 <!-- BEGIN WEBQUIZ BADGES -->
-[![Checkout version](https://img.shields.io/badge/version-6.0.0--r4-success)](https://github.com/WebQuiz/WebQuiz)
+[![version](https://img.shields.io/github/v/tag/WebQuiz/WebQuiz?color=success&label=WebQuiz)](https://github.com/WebQuiz/WebQuiz)
 [![CTAN](https://img.shields.io/ctan/v/webquiz?color=blue)](https://ctan.org/pkg/webquiz)
-[![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-important?logo=python&logoColor=white)](https://www.python.org/)
 [![LaTeX](https://img.shields.io/badge/LaTeX-008080?logo=latex&logoColor=white)](https://www.latex-project.org/)
+[![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-important?logo=python&logoColor=white)](https://www.python.org/)
 [![GPL-3.0-or-later](https://img.shields.io/badge/license-GPLv3%2B-blueviolet)](https://www.gnu.org/licenses/gpl-3.0.en.html)
+![GitHub Release Date](https://img.shields.io/github/release-date/WebQuiz/WebQuiz?label=released&color=red)
 <!-- END WEBQUIZ BADGES -->
 
-# WebQuiz: a LaTeX package for writing online quizzes
+# WebQuiz: a LaTeX package for writing online quizzes [<img align="right" alt="Online manual" src="https://img.shields.io/badge/Online%20manual-blue?style=for-the-badge">](https://webquiz.github.io/WebQuiz/webquiz-online-manual.html)
 
 WebQuiz converts LaTeX quiz files into interactive HTML pages using Python and
 [TeX4ht](https://www.tug.org/tex4ht/). Authors can create quizzes using familiar

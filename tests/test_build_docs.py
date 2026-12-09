@@ -47,7 +47,12 @@ if __name__ == '__main__':
         self.assertTrue(shutil.which('pandoc'), 'Documentation generation tests require Pandoc')
         docs.generate_sources(self.root)
         readme = (self.root / 'doc/README.md').read_text()
-        self.assertIn('version-1.2.3--r1-success', readme)
+        # The version badge follows the latest GitHub tag, so git bump cannot leave it stale.
+        self.assertIn('img.shields.io/github/v/tag/WebQuiz/WebQuiz', readme)
+        self.assertNotIn('1.2.3', readme.partition('<!-- END WEBQUIZ BADGES -->')[0])
+        # Inside the heading, so the floated badge stays clickable in MacDown.
+        self.assertIn('\n# WebQuiz [<img align="right" alt="Online manual"', readme)
+        self.assertIn('>](https://webquiz.github.io/WebQuiz/webquiz-online-manual.html)\n', readme)
         self.assertIn('Python-3.12%2B-important', readme)
         self.assertIn('```text\nusage: webquiz [SETTINGS]\n```', readme)
         self.assertIn('Python 3.12+.', readme)
@@ -58,6 +63,7 @@ if __name__ == '__main__':
         man = (self.root / 'doc/webquiz.1').read_text()
         self.assertIn('.TH "WEBQUIZ" "1"', man)
         self.assertNotIn('img.shields.io', man)
+        self.assertNotIn('webquiz-online-manual', man)
         self.assertFalse(list(self.root.rglob('*.rst')))
         before = {str(path.relative_to(self.root)): path.read_bytes() for path in self.root.rglob('*') if path.is_file()}
         times = {str(path.relative_to(self.root)): path.stat().st_mtime_ns for path in self.root.rglob('*') if path.is_file()}

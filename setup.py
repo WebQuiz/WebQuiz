@@ -422,7 +422,13 @@ def manual_inputs(directory, name):
                        and path != doc / (name + '.pdf')}
 
 
-def check_release(directory=ROOT, skip_tests=False, skip_cdn=False, jobs=None, skip_git=False):
+def check_release_tag(directory, version, online=True):
+    """HEAD must be the latest release tag; offline checks skip origin."""
+    from tools import webquiz_release as workflow
+    return workflow.check_release_tag(directory, version, online=online)
+
+
+def check_release(directory=ROOT, skip_tests=False, skip_cdn=False, jobs=None):
     """Report failures without changing release files; CDN checks use temporary files."""
     directory = Path(directory).resolve()
     failures = []
@@ -462,6 +468,12 @@ def check_release(directory=ROOT, skip_tests=False, skip_cdn=False, jobs=None, s
         years = re.findall(r'\b\d{4}\b', metadata.get('copyright', ''))
         require(bool(years) and int(years[-1]) == date.year,
                 'ini copyright end year differs from the release year')
+        # The README notices are written by hand, so they are easy to forget.
+        stale = [name for name in ('README.md', 'doc/README.md') if (directory / name).is_file()
+                 for end in re.findall(r'(?im)^\s*Copyright \(C\) \d{4}-(\d{4})\b',
+                                       (directory / name).read_text(encoding='utf-8'))
+                 if int(end) != date.year]
+        require(not stale, f'copyright end year in {", ".join(stale)} differs from the release year {date.year}')
     check('Copyright year', copyright_check)
 
     def changelog():
@@ -500,10 +512,11 @@ def check_release(directory=ROOT, skip_tests=False, skip_cdn=False, jobs=None, s
         output = run_checked(['git', 'status', '--porcelain', '--untracked-files=all'], directory)
         changes = output.splitlines()
         require(not changes, f'{len(changes)} uncommitted file' + ('s' if len(changes) != 1 else ''))
-    if skip_git:
-        report('skip', 'Generated release files will be committed after validation')
-    else:
-        check('Git working tree', git_check)
+    def tag_check():
+        require(bool(metadata), 'valid ini metadata is needed')
+        return check_release_tag(directory, metadata['version'], online=not skip_cdn)
+    check('Git working tree', git_check)
+    check('Release tag', tag_check)
     report('heading','Package and source checks')
     check('Package files', lambda: f'{len(distribution_files(directory))} files')
 
@@ -708,28 +721,15 @@ def main(argv=None):
         else:
             parser.add_argument('--minify', action='store_true', help='build webquiz.min.js and its source map (release builds do this automatically)')
             if command == 'release':
-                publishing = '--release' in argv[1:]
-                parser.add_argument('--release', dest='publish_release', action='store_true',
-                                    help='run GitBump, rebuild, check, finalise the local tag, push and package')
-                levels = parser.add_mutually_exclusive_group()
-                for short, long, level in (('-m', '--minor', 'minor'), ('-M', '--major', 'major'), ('-p', '--patch', 'patch')):
-                    flags = [short, long] if publishing or short == '-M' else [long]
-                    levels.add_argument(*flags, dest='bump', action='store_const', const=level,
-                                        help=f'{level} version bump via git bump (requires --release; default: patch)')
-                parser.add_argument('--release-version', metavar='X.Y.Z',
-                                    help='require GitBump to select this version (with --release)')
-                parser.add_argument('--message', metavar='TEXT', help='optional GitBump message override for --release')
-                parser.add_argument('--dry-run', action='store_true', help='show the --release plan without changing files or publishing')
-                parser.add_argument('--resume', action='store_true', help='resume an unpublished local release without bumping again')
                 parser.add_argument('-c', '--check-only', action='store_true', help='run checks without changing release files')
                 parser.add_argument('-f', '--force', action='store_true', help='package despite failed checks')
                 parser.add_argument('-s', '--skip-tests', action='store_true')
                 parser.add_argument('--check-cdn', action='store_true', help='only verify published assets and run a Chrome quiz check; do not package')
                 parser.add_argument('--cdn-url', metavar='URL', help='preview assets from this URL (requires --check-cdn; accepts a commit URL)')
-                parser.add_argument('--skip-cdn', action='store_true', help='skip online checks for a pre-tag/offline --check-only run')
-                parser.add_argument(*(['--manual'] if publishing else ['-m', '--manual']), action='store_true',
+                parser.add_argument('--skip-cdn', action='store_true', help='skip online checks for an offline --check-only run')
+                parser.add_argument('-m', '--manual', action='store_true',
                                     help='rebuild generated sources, themes, images and both manuals')
-                parser.add_argument(*(['--pdf'] if publishing else ['-p', '--pdf']), action='store_true',
+                parser.add_argument('-p', '--pdf', action='store_true',
                                     help='build only the main PDF with existing supporting files')
                 parser.add_argument('-g', '--generated', action='store_true', help='regenerate README, man page, lists, usage and default settings')
                 parser.add_argument('-b', '--themes', action='store_true', help='rebuild CSS themes and example sources')
@@ -748,26 +748,6 @@ def main(argv=None):
                 build_ctan_package()
             else:
                 test_options = {'jobs': options.jobs} if options.jobs is not None else {}
-                if options.publish_release:
-                    if any((options.manual, options.pdf, options.generated, options.themes, options.tests,
-                            options.images, options.check_only, options.force, options.skip_tests,
-                            options.minify, options.skip_cdn, options.check_cdn, options.cdn_url)):
-                        parser.error('--release cannot be combined with maintenance or check-only options')
-                    if options.jobs is not None and options.jobs < 1:
-                        parser.error('--jobs must be at least 1')
-                    if options.resume and (options.bump is not None or options.message is not None):
-                        parser.error('--resume preserves the version and messages; omit bump flags and --message')
-                    from tools import webquiz_release as workflow
-                    outcome = workflow.publish(ROOT, checks=check_release, cdn_checks=run_cdn_checks,
-                        package=build_ctan_package, report=report, version=options.release_version,
-                        message=options.message, dry_run=options.dry_run,
-                        bump=options.bump, resume=options.resume, **test_options)
-                    report('heading', 'Release outcome')
-                    report('success', outcome)
-                    return 0
-                if (options.release_version is not None or options.message is not None or options.dry_run or
-                        options.bump is not None or options.resume):
-                    parser.error('version bump, --release-version, --message, --dry-run and --resume options require --release')
                 if options.jobs is not None:
                     if options.jobs < 1:
                         parser.error('--jobs must be at least 1')
@@ -820,7 +800,7 @@ def main(argv=None):
                                         skip_tests=options.skip_tests, minify=options.minify,
                                         skip_cdn=options.skip_cdn, **test_options) else 1
         except (ImportError, OSError, ValueError, RuntimeError, zipfile.BadZipFile, subprocess.SubprocessError) as error:
-            if command == 'release' and any((options.publish_release, options.manual, options.pdf, options.generated, options.themes, options.tests, options.images, options.check_cdn, options.minify)):
+            if command == 'release' and any((options.manual, options.pdf, options.generated, options.themes, options.tests, options.images, options.check_cdn, options.minify)):
                 report('heading', 'Test outcome')
             report('failure', f'{command} failed: {error}')
             return 1

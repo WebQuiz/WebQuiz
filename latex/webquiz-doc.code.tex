@@ -165,7 +165,7 @@
                 Picture, EndPicture, psplotThreeD, pstThreeDCoor, RequirePackage, DeclareGraphicsExtensions},
 }
 \lstnewenvironment{latexcode}{\lstset{style=latexcode}}{}
-\NewDocumentCommand\LaTeXCode{v}{\lstinline[style=latexcode]|#1|}
+\NewDocumentCommand\LaTeXCode{v}{\lstinline[style=latexcode,breakatwhitespace=true]|#1|}
 \NewDocumentCommand\InputLatexCode{ O{examples/} m}
 {
   \lstinputlisting[
@@ -184,7 +184,7 @@
   morekeywords={>}
 }
 \lstnewenvironment{bashcode}{\lstset{style=bashcode}}{}
-\NewDocumentCommand\BashCode{v}{\lstinline[style=bashcode]|#1|}
+\NewDocumentCommand\BashCode{v}{\lstinline[style=bashcode,breakatwhitespace=true]|#1|}
 \newcommand\InputBashCode[1]{\lstinputlisting[style=bashcode,rangeprefix={\#\ },linerange={WebQuizBodyStart-WebQuizBodyEnd},includerangemarker=false]{#1}}
 
 

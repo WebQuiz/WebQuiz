@@ -87,6 +87,10 @@ webquiz = "webquiz.webquiz_console:main"
         cdn = patch.object(build, 'check_cdn', return_value='Published assets and browser passed')
         self.cdn_check = cdn.start()
         self.addCleanup(cdn.stop)
+        # The fixture is not a Git checkout; test_release_tags covers tags.
+        tag = patch.object(build, 'check_release_tag', return_value='HEAD is the latest release tag v1.2.3')
+        self.tag_check = tag.start()
+        self.addCleanup(tag.stop)
         local = patch.object(build, 'check_local_assets', return_value='Local minified runtime passed')
         local.start()
         self.addCleanup(local.stop)
@@ -185,6 +189,13 @@ webquiz = "webquiz.webquiz_console:main"
         package.assert_not_called()
         self.assertEqual((self.root / 'webquiz-1.2.3-r1.zip').read_text(), 'previous')
 
+    def test_readme_copyright_year_must_match_the_release_year(self):
+        path = self.root / 'README.md'
+        path.write_text(path.read_text() + '\nCopyright (C) 2004-2020\n')
+        self.assertEqual(self.checks(skip_tests=True), [])
+        path.write_text(path.read_text().replace('2004-2020', '2004-2019'))
+        self.assert_failure('Copyright year')
+
     def test_invalid_and_future_release_dates_are_rejected(self):
         for date in ['not a date', '1 January 2999 UTC']:
             self.metadata['release_date'] = date
@@ -220,6 +231,15 @@ webquiz = "webquiz.webquiz_console:main"
         self.assertIn('✗ Git working tree: 3 uncommitted files', output.getvalue())
         self.assertNotIn('changed.py', output.getvalue())
         self.assertNotIn('new-directory', output.getvalue())
+
+    def test_release_tag_is_checked_online_and_offline(self):
+        self.assertEqual(self.checks(skip_tests=True), [])
+        self.tag_check.assert_called_once_with(self.root.resolve(), '1.2.3', online=True)
+        self.tag_check.reset_mock()
+        self.assertEqual(self.checks(skip_tests=True, skip_cdn=True), [])
+        self.tag_check.assert_called_once_with(self.root.resolve(), '1.2.3', online=False)
+        self.tag_check.side_effect = ValueError('2 commits after v1.2.3')
+        self.assert_failure('Release tag')
 
     def test_stale_manual_reports_rebuild_without_listing_inputs(self):
         os.utime(self.root / 'doc/webquiz.tex', ns=(self.newer + 1, self.newer + 1))
@@ -448,46 +468,12 @@ class PythonPackagingTests(unittest.TestCase):
 
 
 class ReleaseOptionsTests(unittest.TestCase):
-    def test_release_workflow_routes_options_without_running_legacy_packaging(self):
-        from tools import webquiz_release as workflow
-        with patch.object(workflow, 'publish', return_value='Release plan only') as publish, \
-                patch.object(build, 'release') as legacy, redirect_stdout(io.StringIO()):
-            self.assertEqual(build.main(['release', '--release', '--release-version', '6.0.0',
-                                         '--message', 'Release message', '--jobs', '2', '--dry-run']), 0)
-        self.assertEqual(publish.call_args.args, (ROOT,))
-        options = publish.call_args.kwargs
-        self.assertEqual((options['version'], options['message'], options['jobs'], options['dry_run']),
-                         ('6.0.0', 'Release message', 2, True))
-        self.assertIs(options['checks'], build.check_release)
-        self.assertIs(options['cdn_checks'], build.run_cdn_checks)
-        self.assertIs(options['package'], build.build_ctan_package)
-        self.assertIsNone(options['bump'])
-        self.assertFalse(options['resume'])
-        legacy.assert_not_called()
-
-    def test_release_bump_shortcuts_are_contextual_and_mutually_exclusive(self):
-        from tools import webquiz_release as workflow
-        for flag, level in [('-m', 'minor'), ('-M', 'major'), ('-p', 'patch')]:
-            for args in (['--release', flag], [flag, '--release']):
-                with self.subTest(args=args), patch.object(workflow, 'publish', return_value='Done') as publish, \
-                        redirect_stdout(io.StringIO()):
-                    self.assertEqual(build.main(['release', *args]), 0)
-                self.assertEqual(publish.call_args.kwargs['bump'], level)
-                self.assertIsNone(publish.call_args.kwargs['message'])
-        with patch.object(workflow, 'publish', return_value='Done') as publish, redirect_stdout(io.StringIO()):
-            self.assertEqual(build.main(['release', '--release', '--resume']), 0)
-        self.assertTrue(publish.call_args.kwargs['resume'])
-
-    def test_release_workflow_rejects_conflicting_or_orphaned_options(self):
-        cases = [['--dry-run'], ['--message', 'Release'], ['--release-version', '6.0.0'],
-                 ['--resume'], ['-M'], ['--minor'], ['--patch'],
-                 ['--release', '-m', '-M'], ['--release', '-mp'],
-                 ['--release', '--resume', '-p'], ['--release', '--resume', '--message', 'Other']]
-        cases.extend(['--release', flag] for flag in ('--force', '--check-only', '--skip-tests',
-                     '--skip-cdn', '--minify', '--manual', '--tests', '--images', '--check-cdn'))
-        cases.append(['--release', '--jobs', '0'])
-        for arguments in cases:
-            with self.subTest(arguments=arguments), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
+    def test_release_never_changes_the_version(self):
+        # Versions are bumped and tagged with git bump before ./check_release.
+        for arguments in (['--release'], ['-M'], ['--minor'], ['--patch'], ['--dry-run'], ['--resume'],
+                          ['--message', 'Release'], ['--release-version', '6.0.0']):
+            with self.subTest(arguments=arguments), redirect_stderr(io.StringIO()), \
+                    self.assertRaises(SystemExit) as error:
                 build.main(['release', *arguments])
             self.assertEqual(error.exception.code, 2)
 

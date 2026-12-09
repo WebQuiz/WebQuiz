@@ -20,12 +20,13 @@ This file is part of the WebQuiz system.
 - adds Start pages with student identifiers and quiz submission
 - adds `\WebQuizSetup` for setting quiz options in the LaTeX preamble
 - adds controls for feedback, automatic answer checking and page layout
-- adds local browser previews and public-only upload bundles
 - adds effective per-quiz settings reports and installation diagnostics
 - adds direct setting queries and updates with `webquiz --settings`
 - adds a JSON marking API with private answer keys and CSV result recording
-- adds significant-figures and Unicode-normalised answer comparisons
+- adds `significant-figures` and Unicode-normalised answer comparisons
 - adds the `time` option for timed quizzes
+- adds the `--bundle` option to bundle the quiz as a gzip file
+- adds the `--preview` to preview the quiz in a local web browser
 - automates release, CDN and screenshot checks and expands regression testing
 - encrypts quiz answers and feedback to make them harder for students to read
 - improves colour themes, mobile layouts and keyboard navigation
