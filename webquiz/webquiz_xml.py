@@ -293,7 +293,7 @@ class QuizHandler(xml.sax.ContentHandler, xml.sax.handler.LexicalHandler):
 
         self.question_list[-1].comparison = attributes.get('comparison')
         self.question_list[-1].prompt = attributes.get('prompt')=='true'
-        if self.question_list[-1].comparison in ['complex', 'number', 'significant']:
+        if self.question_list[-1].comparison in ['complex', 'number', 'significant', 'expression']:
             self.mathjs = True
 
     def start_alternative(self, attributes):
@@ -302,8 +302,14 @@ class QuizHandler(xml.sax.ContentHandler, xml.sax.handler.LexicalHandler):
         self.question_list[-1].after_text += self.text.strip()
         self.text = ''
 
-    def end_alternative(self):
+    def model_answer(self):
         answer = re.sub(r'[ \t\r\n\f]+', ' ', self.text).strip()
+        if self.question_list[-1].comparison in ('number', 'significant', 'expression'):
+            answer = answer.replace('\u02c6', '^')  # TeX4ht's version of ^, as in 2^10
+        return answer
+
+    def end_alternative(self):
+        answer = self.model_answer()
         if not answer:
             self.webquiz_error('accept requires a nonempty answer')
         alternatives = self.question_list[-1].alternatives
@@ -434,7 +440,7 @@ class QuizHandler(xml.sax.ContentHandler, xml.sax.handler.LexicalHandler):
         '''
         # TeX4ht inserts line wraps into ordinary HTML text. Model answers
         # must use the whitespace a student sees, preserving nonbreaking spaces.
-        self.question_list[-1].answer = re.sub(r'[ \t\r\n\f]+', ' ', self.text).strip()
+        self.question_list[-1].answer = self.model_answer()
 
     def end_discussion(self):
         r'''

@@ -219,13 +219,14 @@
   .unknown/.code         = {\PackageError{webquiz}{Invalid choice option}{Use single, multiple or columns= followed by a positive integer.}},
   comparison/.is choice,
   comparison/complex/.code      = \relax,
+  comparison/expression/.code   = \relax,
   comparison/integer/.code      = \relax,
   comparison/lowercase/.code    = \relax,
   comparison/normalised/.code   = \relax,
   comparison/number/.code       = \relax,
   comparison/significant/.code  = \relax,
   comparison/string/.code       = \relax,
-  comparison/.unknown/.code     = {\PackageError{webquiz}{Invalid answer comparison}{Use complex, integer, lowercase, normalised, number, significant or string.}}
+  comparison/.unknown/.code     = {\PackageError{webquiz}{Invalid answer comparison}{Use complex, expression, integer, lowercase, normalised, number, significant or string.}}
 }
 
 % now process the options

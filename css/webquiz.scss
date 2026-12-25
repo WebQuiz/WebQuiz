@@ -274,6 +274,7 @@ div.side-menu {
             border-radius: 0.4rem;
         }
     }
+    #start-again { width: 100%; margin-inline-end: 0; }
     .school, .copyright { font-size: 0.7rem; margin: 1rem 0; line-height: 1.6; }
     .school a:empty { display: none; }
     .webquizlogo { font-variant: small-caps; font-weight: 700; }
@@ -597,7 +598,7 @@ html[data-webquiz-menu="drawer"] {
 // Print dark on white whichever palette is on screen, without the controls.
 @media print {
     html:root:root { @include colours(map.merge($light, ("surface": #fff))); }
-    #menu-icon, div.side-menu, .skip-link, #quizzes-menu-icon,
+    #menu-icon, div.side-menu, .skip-link, #start-again, #quizzes-menu-icon,
     .quiz-questions div.quiz-header span.arrows { display: none !important; }
     .quiz-questions { box-shadow: none; }
 }

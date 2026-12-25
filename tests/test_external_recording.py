@@ -109,14 +109,14 @@ class ExternalRecordingTests(unittest.TestCase):
             ('lowercase', 'ÉCOLE', 'éCoLe ', True),
             ('integer', '+0002', '2', True), ('integer', '2', '2.0', False),
             ('integer', '9007199254740993', '9007199254740992', False),
-            ('number', '0.3', '0.1+0.2', True), ('number', '0.3', '0.300001', False),
-            ('number', '0', 'sin(pi)', True), ('number', '0', '0.0001', False),
-            ('number', '9007199254740991', '9007199254740990', False), ('number', '1.6e-19', '1.7e-19', False), ('number', '0.75', '3/4', True),
-            ('number', '8', '2^3', True), ('number', '2', 'sqrt(4)', True),
-            ('number', '0', 'sin(0)', True), ('number', '1', 'log(e)', True),
-            ('number', '2', 'log(100,10)', True),
-            ('number', '1', '-5 % 3', True), ('number', '2', '8 % 3', True),
-            ('significant', '0.3', '0.1+0.2', True),
+            ('number', '0.3', '0.1+0.2', False), ('number', '0.3', '+ 0.30', True), ('expression', '0.3', '0.1+0.2', True), ('number', '0.3', '0.300001', False),
+            ('expression', '0', 'sin(pi)', True), ('number', '0', '0.0001', False),
+            ('number', '9007199254740991', '9007199254740990', False), ('number', '1.6e-19', '1.7e-19', False), ('number', '0.75', '3/4', False), ('number', '3/4', '6 / 8', True), ('number', '-3/4', '-0.75', True), ('number', '3/4', '3/0', False), ('number', '18', '36/2', False),
+            ('number', '8', '2^3', False), ('number', '2^3', '8', True), ('expression', '8', '2^3', True), ('expression', '2', 'sqrt(4)', True),
+            ('expression', '0', 'sin(0)', True), ('expression', '1', 'log(e)', True),
+            ('expression', '2', 'log(100,10)', True),
+            ('expression', '1', '-5 % 3', True), ('expression', '2', '8 % 3', True),
+            ('significant', '0.3', '0.1+0.2', False),
             ('significant', '0.3', '0.26', True), ('significant', '0.3', '0.35', False),
             ('significant', '0.300', '0.3004', True), ('significant', '0.300', '0.301', False),
             ('significant', '-0.3', '-0.35', False),
@@ -124,6 +124,7 @@ class ExternalRecordingTests(unittest.TestCase):
             ('significant', '3/4', '0.74999', False),
             ('complex', '2+3i', '2 + 3i', True), ('complex', '-i', '-1i', True),
             ('complex', '2e2-3e-2i', '200 - 0.03 i', True),
+            ('complex', '2+3i', '3i + 2', True), ('complex', '3+3i', '1+2+3i', False),
             ('complex', '2+3i', '2-3i', False),
         ]
         for comparison, answer, response, expected in cases:
@@ -143,7 +144,7 @@ class ExternalRecordingTests(unittest.TestCase):
             with self.subTest(value=value):
                 with self.assertRaises(ValueError):
                     grading.evaluate_number(value)
-                self.assertFalse(grading.compare_answer(value, model('2', 'number')))
+                self.assertFalse(grading.compare_answer(value, model('2', 'expression')))
 
     def test_complex_parser_does_not_join_separate_numeric_tokens(self):
         for value in ('1 2', '2 3i', '1 .2', '2 + 3 e2i', '2e +2i'):

@@ -170,6 +170,7 @@ const Words = {
     storageRequired: 'This quiz needs browser storage. Allow this site to save data, then reload before starting.',
     progress: 'Answered {answered}/{total}',
     question: 'Question', answered: 'answered', firstTry: 'right first attempt',
+    startAgain: 'Start again', confirmStartAgain: 'Start again? Your answers to this quiz will be cleared from this browser.',
     right: 'right', wrong: 'wrong', retry: 'Retry', downloadAnswers: 'Download my answers',
     submissionFailed: 'Your answers could not be saved. Retry, or download a copy.',
     noMore:        'There are no more unanswered questions',    // string used in alerts
@@ -220,8 +221,10 @@ function requestData(url, options, reader) {
     }, () => { if (controller) controller.abort(); });
 }
 
+const mathComparisons = ['number', 'significant', 'expression', 'complex'];
+
 function comparisonAvailable(comparison) {
-    if (!['number', 'significant', 'complex'].includes(comparison)) return true;
+    if (!mathComparisons.includes(comparison)) return true;
     return typeof math !== 'undefined' && math !== null &&
         (comparison === 'complex' ? typeof math.complex === 'function' :
          typeof (math.evaluate || math.eval) === 'function');
@@ -230,7 +233,7 @@ function comparisonAvailable(comparison) {
 async function requireGradingDependencies() {
     if (WQ.externalMarking) return;
     const questions = WQ.questions.slice(1).filter(q => q.type === 'input' &&
-        ['number', 'complex', 'significant'].includes(q.comparison));
+        mathComparisons.includes(q.comparison));
     if (questions.every(q => comparisonAvailable(q.comparison))) return;
     const script = document.getElementById('webquiz-mathjs');
     if (script && !['loaded', 'failed'].includes(script.dataset.webquizLoad) &&
@@ -686,7 +689,7 @@ function significantKey(value, figures) {
     return (value < 0 ? '-' : '') + digits.padEnd(figures, '0') + 'e' + exponent;
 }
 
-// Expressions such as 0.1+0.2 differ from their exact values in the last few
+// Calculations such as 0.1+0.2 differ from their exact values in the last few
 // digits. Ignore that rounding noise, but keep whole numbers exact.
 function sameNumber(a, b) {
     if (a === b) return true;
@@ -694,11 +697,25 @@ function sameNumber(a, b) {
     return Math.abs(a - b) <= (b === 0 ? 1e-15 : 1e-12 * Math.abs(b));
 }
 
+function evaluateNumber(expression) {
+    const value = (math.evaluate || math.eval)(String(expression));
+    return typeof value === 'number' && Number.isFinite(value) ? value : NaN;
+}
+
+// Students must type a number, so that a quiz is not a calculator. A fraction
+// is a number too, but only when the author also wrote the answer as one.
+function typedNumber(ans, val) {
+    const text = String(ans).trim();
+    const number = /^([+-]?)\s*((?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)$/.exec(text);
+    const fraction = /^([+-]?)\s*(\d+)\s*\/\s*(\d+)$/;
+    const parts = fraction.test(String(val).trim()) ? fraction.exec(text) : null;
+    const value = number ? Number(number[2]) : parts ? Number(parts[2]) / Number(parts[3]) : NaN;
+    return Number.isFinite(value) ? ((number || parts)[1] === '-' ? -value : value) : NaN;
+}
+
 function compareSignificant(ans, val) {
-    const evaluate = math.evaluate || math.eval;
-    const a = evaluate(String(ans)), b = evaluate(String(val));
-    if (typeof a !== 'number' || typeof b !== 'number' ||
-        !Number.isFinite(a) || !Number.isFinite(b)) return false;
+    const a = typedNumber(ans, val), b = evaluateNumber(val);
+    if (Number.isNaN(a) || Number.isNaN(b)) return false;
     const literal = /^[+-]?(\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.exec(String(val).trim());
     // Expressions have no written precision; zero has no significant digits.
     if (!literal || b === 0) return sameNumber(a, b);
@@ -713,8 +730,21 @@ function normalisedText(value) {
     return String(value).normalize('NFC').replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"');
 }
 
+// One real part and one imaginary part, in either order.
+const complexNumber = (() => {
+    const real = '(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?', imaginary = '(?:' + real + ')?\\s*[iI]';
+    return new RegExp('^\\s*[+-]?\\s*(?:' + real + '|' + imaginary + '|' + real + '\\s*[+-]\\s*' + imaginary +
+        '|' + imaginary + '\\s*[+-]\\s*' + real + ')\\s*$');
+})();
+
+// Model answers may be calculations, even where student answers may not.
+function validModel(comparison, model) {
+    return comparison === 'complex' ? compare.complex(model, model) : !Number.isNaN(evaluateNumber(model));
+}
+
 var compare = {
   'complex': function(ans, val) {// check real and imaginary parts
+               if (!complexNumber.test(String(ans))) return false;
                var a = math.complex(ans);
                var b = math.complex(val);
                return Number.isFinite(a.re) && Number.isFinite(a.im) &&
@@ -732,10 +762,10 @@ var compare = {
              },
   'significant': compareSignificant,
   'number':  function(ans, val) {// compare as numbers
-               const evaluate = math.evaluate || math.eval;
-               const a = evaluate(String(ans)), b = evaluate(String(val));
-               return typeof a === 'number' && typeof b === 'number' &&
-                   Number.isFinite(a) && Number.isFinite(b) && sameNumber(a, b);
+               return sameNumber(typedNumber(ans, val), evaluateNumber(val));
+             },
+  'expression': function(ans, val) {// evaluate the student's calculation too
+               return sameNumber(evaluateNumber(ans), evaluateNumber(val));
              },
   'string':  function(ans, val) {// compare as strings, ignoring outer spaces
                return String(val).trim() === String(ans).trim();
@@ -765,7 +795,7 @@ function gradeQuestion(qnum, savedAnswer = false) {
                 // Student syntax errors are incorrect answers. If the model
                 // answer now fails too, the grading service itself is broken.
                 try {
-                    if (models.some(model => !compare[question.comparison](model, model))) throw error;
+                    if (models.some(model => !validModel(question.comparison, model))) throw error;
                 } catch (modelError) { throw new GradingUnavailable(Words.mathLoadFailed); }
                 correct = false;
             }
@@ -843,11 +873,55 @@ function updateProgress() {
         if (button.title !== label) button.title = label;
     }
     const node = document.getElementById('quiz-progress');
+    updateStartAgain();
     if (!node) return;
     node.hidden = !WQ.showProgress || !WQ.started || !WQ.qTotal || WQ.currentQ < 0;
     if (node.hidden) return;
     const text = Words.progress.replace('{answered}', count).replace('{total}', WQ.qTotal);
     if (node.textContent !== text) node.textContent = text;
+}
+
+// Attempts sent to a marking service are never restarted here, and the button
+// must not reset the clock of a timed quiz that is still running.
+function canStartAgain() {
+    if (!WQ.loaded || WQ.markingApi) return false;
+    if (WQ.completed) return true;
+    return WQ.started && WQ.timeLimit <= 0 && WQ.questions.some((question, q) =>
+        q > 0 && (WQ.attempts[q] > 0 || hasStudentAnswer(q) || answerPresent(WQ.drafts[q])));
+}
+
+function updateStartAgain() {
+    let button = document.getElementById('start-again');
+    if (!button) {
+        if (!canStartAgain()) return;
+        button = document.createElement('button'); button.id = 'start-again';
+        button.type = 'button'; button.className = 'input-button';
+        button.textContent = Words.startAgain; button.onclick = startAgain;
+    }
+    button.hidden = !canStartAgain();
+    // The side menu can be closed, so a finished quiz shows it below the result.
+    if (WQ.completed && !document.getElementById('quiz-result')) return;
+    const menu = document.getElementById('side-menu');
+    const parent = !WQ.completed && menu || document.querySelector('.quiz-header') || document.body;
+    if (button.parentNode === parent) return;
+    const before = parent === menu && menu.querySelector('.theme-menu, .school');
+    if (before) menu.insertBefore(button, before);
+    else parent.appendChild(button);
+}
+
+// Reloading gives a fresh attempt, with a new question order, timer and
+// attempt identifier. Reset the controls first, because some browsers restore
+// what was typed, and which fields were locked, when a page is reloaded.
+function startAgain() {
+    if (!canStartAgain() || !confirm(Words.confirmStartAgain)) return;
+    if (WQ.timerId !== null) clearTimeout(WQ.timerId);
+    WQ.completed = false;
+    setAttemptControlsEnabled(true);
+    WQ.loaded = false; // nothing may save the old attempt again
+    for (const form of document.forms) form.reset();
+    sessionStorageOperation('removeItem');
+    window.scrollTo(0, 0);
+    window.location.reload();
 }
 
 function showNotice(message, qnum = null) {
@@ -1534,6 +1608,7 @@ function renderCompletion() {
     result.textContent = WQ.externalMarking
         ? (WQ.submitted ? Words.responsesSaved : Words.responsesReady)
         : Words.quizComplete.replace('{score}', score).replace('{total}', WQ.qTotal);
+    updateStartAgain();
     const container = document.getElementById('quiz-timer-submit');
     if (container) container.style.display = !WQ.markingApi || WQ.submitted ? 'none' : 'flex';
     const submit = document.getElementById('submit-button');
@@ -1654,10 +1729,10 @@ function submitQuiz(msg='') {
         // A broken library or invalid model answer must never turn every
         // student response into an ordinary incorrect answer.
         for (const question of WQ.externalMarking ? [] : WQ.questions.slice(1)) {
-            if (question.type === 'input' && ['number', 'complex', 'significant'].includes(question.comparison)) {
+            if (question.type === 'input' && mathComparisons.includes(question.comparison)) {
                 try {
                     if ([question.answer, ...(question.alternatives || [])].some(model =>
-                        !compare[question.comparison](model, model))) throw new Error('Invalid model answer');
+                        !validModel(question.comparison, model))) throw new Error('Invalid model answer');
                 } catch (error) { throw new GradingUnavailable(Words.mathLoadFailed); }
             }
         }

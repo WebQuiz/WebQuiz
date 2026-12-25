@@ -36,6 +36,8 @@ INTEGER = re.compile(r'[+-]?[0-9]+\Z')
 DECIMAL = r'(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?'
 LITERAL = re.compile(r'([+-]?)(' + DECIMAL + r')\Z')
 COMPLEX = re.compile(r'([+-]?' + DECIMAL + r')?([+-](?:' + DECIMAL + r')?)i\Z')
+IMAGINARY_FIRST = re.compile(r'([+-]?(?:' + DECIMAL + r')?i)([+-]' + DECIMAL + r')\Z')
+FRACTION = re.compile(r'([+-]?)\s*([0-9]+)\s*/\s*([0-9]+)\Z')
 FUNCTIONS = {
     'abs': (abs, 1, 1), 'sqrt': (math.sqrt, 1, 1),
     'sin': (math.sin, 1, 1), 'cos': (math.cos, 1, 1), 'tan': (math.tan, 1, 1),
@@ -60,7 +62,8 @@ BINARY = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
 MAX_QUESTIONS = 1000
 MAX_CHOICES = 1000
 MAX_TEXT = 65536
-COMPARISONS = {'string', 'lowercase', 'normalised', 'integer', 'number', 'significant', 'complex'}
+EXPRESSIONS = ('number', 'significant', 'expression')  # model answers may be calculations
+COMPARISONS = {'string', 'lowercase', 'normalised', 'integer', 'complex', *EXPRESSIONS}
 TEXT_QUOTES = str.maketrans({'\u2018': "'", '\u2019': "'", '\u201c': '"', '\u201d': '"'})
 
 
@@ -144,6 +147,10 @@ def evaluate_complex(expression):
         return complex(0, -1 if value == '-i' else 1)
     if value.endswith('i') and LITERAL.fullmatch(value[:-1]):
         return complex(0, _finite(float(value[:-1])))
+    match = IMAGINARY_FIRST.fullmatch(value)
+    if match:  # 3i+2 is the same as +2+3i
+        imaginary = match[1] if match[1][0] in '+-' else '+' + match[1]
+        value = match[2] + imaginary
     match = COMPLEX.fullmatch(value)
     if match and match[1] is not None:
         real = _finite(float(match[1]))
@@ -151,6 +158,22 @@ def evaluate_complex(expression):
         imaginary = imaginary + '1' if imaginary in ('+', '-') else imaginary
         return complex(real, _finite(float(imaginary)))
     raise ValueError('Unsupported complex number')
+
+
+def typed_number(response, model):
+    """Read a number typed by a student, without doing calculations for them.
+
+    A fraction such as 3/4 counts as a number only when the model is one too.
+    """
+    text = response.strip()
+    number = LITERAL.fullmatch(re.sub(r'\A([+-])\s+', r'\1', text))
+    if number:
+        return _finite(float(number[0]))
+    fraction = FRACTION.fullmatch(text)
+    if not fraction or len(text) > 2048 or not FRACTION.fullmatch(model.strip()):
+        raise ValueError('Expected a number')
+    value = _finite(float(fraction[2])) / _finite(float(fraction[3]))
+    return -value if fraction[1] == '-' else value
 
 
 def same_number(actual, expected):
@@ -185,11 +208,15 @@ def model_answer_problem(answer, comparison):
         except ValueError:
             return True, 'is not a complex number, such as 2+3i'
         return None
-    if comparison not in ('number', 'significant'):
+    if comparison not in EXPRESSIONS:
         return None
     try:
-        evaluate_number(answer)
-        return None
+        value = evaluate_number(answer)
+        if (comparison == 'expression' or LITERAL.fullmatch(answer.strip()) or
+                FRACTION.fullmatch(answer.strip()) or same_number(float(f'{value:.10g}'), value)):
+            return None
+        return False, ('has no short decimal form, and students cannot type calculations: write a decimal '
+                       'and use significant, or use expression to accept calculations')
     except ValueError:
         pass
     text = re.sub(r'(?<![A-Za-z_])' + DECIMAL, ' ', answer)
@@ -200,7 +227,7 @@ def model_answer_problem(answer, comparison):
 
 
 def significant_equal(response, answer):
-    actual, expected = evaluate_number(response), evaluate_number(answer)
+    actual, expected = typed_number(response, answer), evaluate_number(answer)
     match = LITERAL.fullmatch(answer.strip())
     if not match or expected == 0:
         return same_number(actual, expected)
@@ -252,12 +279,14 @@ def compare_answer(response, question):
         return integer(actual) == integer(model)
     try:
         if comparison == 'number':
+            return same_number(typed_number(response, expected), evaluate_number(expected))
+        if comparison == 'expression':
             return same_number(evaluate_number(response), evaluate_number(expected))
         if comparison == 'significant':
             return significant_equal(response, expected)
         if comparison == 'complex':
             return evaluate_complex(response) == evaluate_complex(expected)
-    except (ValueError, InvalidOperation):
+    except (ValueError, ArithmeticError, InvalidOperation):
         return False
     raise ValueError('Unsupported answer comparison')
 
@@ -299,7 +328,7 @@ def validate_answer_key(key, *, quiz=None, quiz_version=None, marking=True):
                     if comparison == 'integer':
                         if not INTEGER.fullmatch(answer.strip()):
                             raise ValueError('Invalid integer model')
-                    elif comparison in ('number', 'significant'):
+                    elif comparison in EXPRESSIONS:
                         evaluate_number(answer)
                     elif comparison == 'complex':
                         evaluate_complex(answer)

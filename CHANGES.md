@@ -26,7 +26,11 @@ This file is part of the WebQuiz system.
 - rebuilds local previews after source edits and bundles local mathematics assets
 - shows feedback when a timed or submitted quiz is complete
 - reports unknown class options and themes, and model answers that cannot be marked
-- ignores spaces around answers, and floating-point rounding in `number` answers
+- ignores spaces around answers
+- `number`, `significant` and `complex` no longer do students' calculations: the
+  answer must be a number, or a fraction if the model answer is a fraction. Use the
+  new `expression` comparison to accept calculations such as `pi/2`
+- adds a Start again button to quizzes that do not send results to a server
 - adds effective per-quiz settings reports and installation diagnostics
 - adds direct setting queries and updates with `webquiz --settings`
 - adds a JSON marking API with private answer keys and CSV result recording

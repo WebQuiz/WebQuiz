@@ -29,6 +29,7 @@ WORDS = {
     'right': 'side menu tick',
     'wrong': 'side menu cross',
     'retry': 'retry',
+    'startAgain': 'start again', 'confirmStartAgain': 'confirm start again',
     'downloadAnswers': 'download answers',
     'submissionFailed': 'submission failed',
     'pleaseAnswer': 'please answer',

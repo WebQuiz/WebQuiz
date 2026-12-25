@@ -432,7 +432,7 @@ formatter or publication preserves the previous HTML and answer data. Existing p
 preserved. Debugging retains TeX4ht diagnostics in the printed build-directory
 location.
 
-Numeric, complex and significant-figures answers require the numerical grading
+Number, expression, complex and significant-figures answers require the numerical grading
 library. If it fails to load or stops working, WebQuiz reports that grading is
 unavailable and preserves the previous grade. Integer and text comparisons do
 not require this library. Quiz-data and result requests have a 30-second deadline,

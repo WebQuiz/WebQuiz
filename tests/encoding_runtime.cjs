@@ -117,11 +117,12 @@ async function load(overrides = {}) {
             }), footer];
         questionContainer.children.forEach(node => { node.parentNode = questionContainer; });
     }
-    const forms = [{elements: [{value: ''}]}];
+    const forms = [{elements: [{value: ''}], reset() {}}];
+    let reloads = 0;
     specs.questions.slice(1).forEach((q, i) => {
         forms['Q' + (i + 1) + 'Form'] = {elements: q.type === 'input'
             ? [{value: '', type: 'text'}] : Array.from({length: q.choices}, () => ({checked: false, type: q.type === 'single' ? 'radio' : 'checkbox'})),
-            handlers: {},
+            handlers: {}, reset() {},
             addEventListener(event, fn) { this.handlers[event] = fn; },
             change() { if (this.handlers.change) this.handlers.change(); },
             input() { if (this.handlers.input) this.handlers.input(); },
@@ -189,7 +190,8 @@ async function load(overrides = {}) {
         clearTimeout: id => { if(id)id.list[id.index]=null; },
         addEventListener: (event, fn) => { events[event] = fn; },
         removeEventListener: event => { delete events[event]; },
-        location: input.pagePath ? {pathname: input.pagePath} : undefined,
+        location: input.pagePath ? {pathname: input.pagePath} : input.mode === 'start_again' ? {pathname: '', reload() { reloads++; }} : undefined,
+        scrollTo() {},
         localStorage: storage(localData), sessionStorage: storage(sessionData),
         fetch: async (url, data) => {
             if (data && data.method === 'POST') {
@@ -270,7 +272,7 @@ async function load(overrides = {}) {
         assert.equal(typeof mathScriptListeners.error, 'function');
         mathScriptListeners.error(new Error('script failed'));
     }
-    const needsMath = specs.questions.slice(1).some(q=>q.type==='input'&&['number','complex','significant'].includes(q.comparison));
+    const needsMath = specs.questions.slice(1).some(q=>q.type==='input'&&['number','complex','significant','expression'].includes(q.comparison));
     const failed = !!input.failure || (specs.markingMode === 'store' && !!input.cryptoFailure) ||
         (needsMath && !!input.mathFailure && input.mathFailure !== 'lost');
     assert.equal(await loading, !failed);
@@ -289,9 +291,9 @@ async function load(overrides = {}) {
         assert.equal(vm.runInContext('typeof ' + name, page), 'undefined');
     }
     assert.deepEqual(JSON.parse(vm.runInContext('JSON.stringify(WQ)', page)), {});
-    return {page, forms, element, alerts, logs, timers, requestTimers, requests, mathLibrary, nodes, typeset, warnings, events, questionContainer, scrolls, historyChanges, focusCalls};
+    return {page, forms, element, alerts, logs, timers, requestTimers, requests, mathLibrary, nodes, typeset, warnings, events, questionContainer, scrolls, historyChanges, focusCalls, reloads: () => reloads};
 }
-const saved = () => decode((specs.store === 'sessionStorage' ? sessionData : localData).get(input.pagePath ? input.pagePath + ':unicode' : 'unicode'));
+const saved = () => decode((specs.store === 'sessionStorage' ? sessionData : localData).get(input.pagePath ? input.pagePath + ':unicode' : input.mode === 'start_again' ? ':unicode' : 'unicode'));
 function marker(browser, q, name) {
     assert.ok(browser.element('button' + saved().buttonOrder[q]).classList.contains(name),
               `question ${q} should be marked ${name}`);
@@ -640,6 +642,43 @@ function marker(browser, q, name) {
             browser.page.checkAnswer(1);
             assert.equal(saved().correct[1], correct, answer);
         }
+        process.stdout.write('{}');
+        return;
+    }
+    if (input.mode === 'start_again') {
+        const button = () => { const node = browser.nodes.get('start-again'); return node && !node.hidden ? node : null; };
+        const begin = () => {
+            if (!specs.startPage) return;
+            browser.forms[0].elements[0].value = 'Student'; browser.page.startQuiz('name');
+        };
+        const answer = () => { browser.forms.Q1Form.elements[0].value = 'wrong'; browser.forms.Q1Form.input(); };
+        assert.equal(button(), null);
+        begin();
+        assert.equal(button(), null, 'There is nothing to clear yet');
+        answer();
+        assert.equal(!!button(), !specs.timeLimit && !specs.markingApi, 'A running clock must not be reset');
+        if (specs.markingApi) {
+            await browser.page.submitQuiz();
+            assert.equal(saved().submitted, true);
+            assert.equal(button(), null, 'A submitted attempt must not be restarted');
+            process.stdout.write('{}'); return;
+        }
+        const old = saved().attemptID;
+        if (input.finish) { await browser.page.submitQuiz(); assert.equal(saved().completed, true); }
+        const key = ':unicode', data = specs.store === 'sessionStorage' ? sessionData : localData;
+        input.confirm = false; button().onclick();
+        assert.equal(browser.reloads(), 0); assert.ok(data.has(key));
+        input.confirm = true; button().onclick();
+        assert.equal(browser.reloads(), 1); assert.equal(data.has(key), false);
+        assert.equal(browser.forms.Q1Form.elements[0].disabled, false);
+        browser.forms.Q1Form.input(); browser.page.checkAnswer(1);
+        assert.equal(data.has(key), false, 'The old attempt must not be saved again');
+        browser = await load(); begin();
+        assert.equal(button(), null);
+        const session = decode(data.get(key));
+        assert.notEqual(session.attemptID, old);
+        assert.equal(session.completed, false);
+        assert.deepEqual(session.attempts.slice(1).filter(Boolean), []);
         process.stdout.write('{}');
         return;
     }

@@ -780,6 +780,8 @@ class MakeWebQuiz(object):
                     'right': self.language['side_menu_tick'],
                     'wrong': self.language['side_menu_cross'],
                     'retry': self.language['retry'],
+                    'startAgain': self.language['start_again'],
+                    'confirmStartAgain': self.language['confirm_start_again'],
                     'downloadAnswers': self.language['download_answers'],
                     'submissionFailed': self.language['submission_failed'],
                     'pleaseAnswer': self.language['please_answer'],
@@ -1010,7 +1012,7 @@ class MakeWebQuiz(object):
                                  qnum=qnum,
                                  answer_label=escape(self.language['answer'], quote=True),
                                  answer_direction='ltr' if question.comparison in
-                                     ('number', 'significant', 'integer', 'complex') else 'auto',
+                                     ('number', 'significant', 'expression', 'integer', 'complex') else 'auto',
                                  answer=self.language['answer']+':' if question.prompt else ''
             )
         elif question.type in ['single', 'multiple']:

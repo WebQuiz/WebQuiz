@@ -628,7 +628,7 @@ pages = [
     Convert("index-en"),
     Convert("montypython"),
     Convert("nounits"),
-    Convert("number-significant", Question="2:1204|1:0.1+0.2"),
+    Convert("number-significant", Question="2:1204|1:0.3004"),
     Convert("onepage",          Question="1:3"),
     Convert("pst2pdf",          width=800),
     Convert("pstricks-ex",      delay=3000, width=1100),  # show both wide formula columns

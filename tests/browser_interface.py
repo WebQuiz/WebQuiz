@@ -21,6 +21,7 @@ from urllib.parse import urlsplit
 
 from browser_encryption import fixture_server, make_driver, wait_status, EncryptionHandler
 from selenium.webdriver.common.keys import Keys
+from selenium.webdriver.support.expected_conditions import alert_is_present, staleness_of
 from selenium.webdriver.support.ui import Select, WebDriverWait
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -93,6 +94,7 @@ def run(output):
         build(directory,public,'change',INPUT,check_on='change')
         build(directory,public,'long',INPUT*80)
         build(directory,public,'drawer',INPUT+CHOICE,menu_style='drawer',layout='reading',show_progress='false')
+        build(directory,public,'timed',INPUT+CHOICE,time_limit='5')
         build(directory,public,'submit',INPUT,submit_button='true',marking_api='/mark')
         html=(public/'button.html').read_text()
         for name,old,new in (('slow','/_assets/javascript/webquiz.min.js','/delayed-runtime.js'),
@@ -171,6 +173,37 @@ def run(output):
                 menu().select_by_value('')
                 assert driver.execute_script("return localStorage.getItem('webquiz-theme')") is None
                 reports.append('The colour theme menu applies, remembers and resets each choice')
+                # Start again clears one quiz, asks first, and is out of reach during a timed attempt.
+                again = lambda: [b for b in driver.find_elements('id','start-again') if b.is_displayed()]
+                def restart(accept=True):
+                    page = driver.find_element('css selector','html')
+                    again()[0].click()
+                    alert = WebDriverWait(driver,5).until(alert_is_present())
+                    if not accept: alert.dismiss(); return
+                    alert.accept()
+                    WebDriverWait(driver,10).until(staleness_of(page));wait_status(driver,'webquiz_initialised')
+                load('plain');driver.find_element('css selector','#Q1Form input[type=text]').send_keys('keep')
+                load('timed')
+                field = lambda: driver.find_element('css selector','#Q1Form input[type=text]')
+                field().send_keys('wrong')
+                assert not again()
+                driver.find_element('css selector','#submit-button input').click()
+                WebDriverWait(driver,5).until(alert_is_present()).accept()
+                assert not field().is_enabled()
+                assert 'quiz-header' in again()[0].find_element('xpath','..').get_attribute('class')
+                assert driver.find_element('id','quiz-result').rect['y'] < again()[0].rect['y']
+                driver.find_element('css selector','.quiz-header').screenshot(str(output/'start-again-complete.png'))
+                restart(accept=False); assert not field().is_enabled()
+                restart()
+                assert field().is_enabled() and field().get_attribute('value') == '' and not again()
+                assert not driver.find_elements('id','quiz-result') and not driver.find_element('id','feedback1').text
+                load('change'); assert not again()
+                field().send_keys('wrong',Keys.TAB)
+                assert again()[0].find_element('xpath','..').get_attribute('id') == 'side-menu'
+                driver.find_element('id','side-menu').screenshot(str(output/'start-again-menu.png'))
+                restart(); assert field().get_attribute('value') == '' and not again()
+                load('plain'); assert field().get_attribute('value') == 'keep'
+                reports.append('Start again clears only the current quiz, after confirmation and never while a clock runs')
                 load('alternatives')
                 driver.find_element('css selector','#Q1Form input[type=text]').send_keys('geometry')
                 check()

@@ -137,7 +137,7 @@ def main():
                 driver.save_screenshot(str(output / (language + '-start.png')))
                 driver.execute_script("""
                     document.forms[0].elements[0].value='Élève, A';startQuiz('name');
-                    const text=document.forms.Q1Form.elements.response;text.value='0.1+0.2';
+                    const text=document.forms.Q1Form.elements.response;text.value='0.3004';
                     text.dispatchEvent(new Event('input',{bubbles:true}));
                     for (const id of ['Q2option2','Q3option0','Q3option2']) {
                         const control=document.getElementById(id);control.checked=true;
@@ -155,7 +155,7 @@ def main():
                 with (results / (language + '.csv')).open(newline='', encoding='utf-8') as source:
                     rows = list(csv.reader(source))
                 assert len(rows) == 2 and rows[1][-1] == '3', rows
-                assert server.payloads[-1]['answers'] == ['0.1+0.2', 2, [2, 0]]
+                assert server.payloads[-1]['answers'] == ['0.3004', 2, [2, 0]]
                 assert not any(field in server.payloads[-1] for field in ('columns','values','results'))
                 assert driver.execute_script("return document.querySelectorAll('.button.cross,.button.tick,.button.star').length") == 0
                 driver.save_screenshot(str(output / (language + '-complete.png')))

@@ -23,7 +23,7 @@ NEW_MESSAGES = {
     'answered', 'retry', 'download_answers', 'submission_failed',
     'storage_required', 'storage_unavailable',
     'theme_menu', 'theme_default', 'theme_automatic', 'theme_light',
-    'theme_dark', 'theme_contrast',
+    'theme_dark', 'theme_contrast', 'start_again', 'confirm_start_again',
 }
 
 

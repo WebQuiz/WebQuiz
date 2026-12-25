@@ -73,7 +73,7 @@ def run(output, cache=None, watch_only=False):
                         driver.execute_cdp_cmd('Network.enable',{})
                         driver.execute_cdp_cmd('Network.setBlockedURLs',{'urls':['https://*']})
                         driver.get(server.url);wait_status(driver,'webquiz_initialised')
-                        driver.find_element(By.CSS_SELECTOR,'#Q1Form input[type=text]').send_keys('3/4')
+                        driver.find_element(By.CSS_SELECTOR,'#Q1Form input[type=text]').send_keys('0.75')
                         driver.find_element(By.CSS_SELECTOR,'#Q1Form input[name=answer]').click()
                         assert 'star' in driver.find_element(By.ID,'button1').get_attribute('class')
                         WebDriverWait(driver,15).until(lambda d:d.execute_script(

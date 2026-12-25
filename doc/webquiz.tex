@@ -685,7 +685,8 @@
       \LaTeXCode|lowercase| & Text that matches without distinguishing upper and lower case.\\
       \LaTeXCode|normalised| & Text allowing equivalent Unicode characters and straight or curly quotation marks.\\
       \LaTeXCode|integer| & An integer written directly, rather than a calculation.\\
-      \LaTeXCode|number| & An expression with the same numerical value, without rounding or a tolerance.\\
+      \LaTeXCode|number| & A number with the same value, rather than a calculation, without rounding or a tolerance.\\
+      \LaTeXCode|expression| & A number, or a calculation such as \BashCode|2*pi|, with the same value.\\
       \LaTeXCode|significant| & A value that agrees after rounding to the model answer's significant figures.\\
       \LaTeXCode|complex| & A complex number with the same real and imaginary parts.\\
       \bottomrule
@@ -701,7 +702,8 @@
     appropriate translation of \LaTeXCode|Answer| appears instead.
 
     The comparison types are described below, with code examples and
-    screenshots. The \LaTeXCode|number|, \LaTeXCode|complex| and
+    screenshots. The \LaTeXCode|number|, \LaTeXCode|expression|,
+    \LaTeXCode|complex| and
     \LaTeXCode|significant| comparisons use mathjs, a mathematics
     library that the quiz page loads in the student's browser. If it
     cannot be loaded, \WebQuiz reports the problem rather than marking
@@ -738,21 +740,42 @@
     \end{heading}
 
     \begin{heading}[number comparison]
-      The answers are compared as numbers, so students can enter a
-      numerical expression.
+      The answers are compared as numbers. Students must type a number,
+      such as \BashCode|0.75| or \BashCode|7.5e-1|, so they cannot use the quiz
+      as a calculator: if the answer is $18$ then \BashCode|36/2| is marked
+      wrong. Fractions such as \BashCode|3/4| are accepted only if you
+      write the answer as a fraction.
       \CrossIndex*{answer}{number}
       \index{answer comparison!number}\index{numeric comparison}
       \index{floating point arithmetic}
       \InputLatexCode{answer-number}
       \ScreenShot[0.64]{A question with a numeric answer}{answer-number}
-      The answer is given in the \LaTeX{} file as $3/4$, and the
-      equivalent decimal $0.75$ is accepted. This comparison does not
+      The answer is given in the \LaTeX{} file as $3/4$, so both
+      \BashCode|3/4| and the equivalent decimal \BashCode|0.75| are
+      accepted. This comparison does not
       round or allow a tolerance: $\mathtt{0.971}$ is not the same as
-      $\mathtt{0.97}$. The tiny differences caused by a computer's
-      floating point arithmetic are ignored, so $\mathtt{0.1+0.2}$ is
-      accepted for $\mathtt{0.3}$. Use the significant-figures comparison
+      $\mathtt{0.97}$. Use the significant-figures comparison
       below when the precision of the model answer should decide whether
       two numbers agree.
+
+      To accept a fraction as well as a decimal, add it with
+      \LaTeXCode|\accept| (\autoref{SS:alternatives}). For example,
+      \LaTeXCode|\answer[number]{0.5}| followed by
+      \LaTeXCode|\accept{1/2}| accepts both \BashCode|0.5| and
+      \BashCode|1/2|.
+    \end{heading}
+
+    \begin{heading}[expression comparison]
+      \CrossIndex*{answer}{expression}
+      \index{answer comparison!expression}
+      This is the same as the \LaTeXCode|number| comparison except that
+      the quiz also evaluates any calculation that the student types.
+      Use it for answers that are awkward to write as a decimal. For example,
+      \LaTeXCode|\answer[expression]{pi/2}| accepts \BashCode|pi/2| and
+      \BashCode|2*pi/4|. Since \BashCode|asin(1)| is accepted too,
+      only use this comparison when it does not matter if the quiz does
+      the arithmetic. The tiny differences caused by a computer's
+      floating point arithmetic are ignored.
     \end{heading}
 
     \begin{heading}[significant-figures comparison]
@@ -761,9 +784,10 @@
       The answers are compared after rounding to the number of significant
       figures given in the model answer. For example, if the answer is
       specified as \LaTeXCode|\answer[significant]{0.300}|, both answers
-      are rounded to three significant figures, so \BashCode|0.1+0.2|
+      are rounded to three significant figures, so \BashCode|0.3|
       and \BashCode|0.3004| are accepted, whereas \BashCode|0.301| is
-      marked wrong.
+      marked wrong. As with \LaTeXCode|number|, students must type a
+      number rather than a calculation.
 
       Leading zeros do not count as significant figures, but trailing
       zeros do. Thus \BashCode|0.0000120| and
@@ -1836,7 +1860,8 @@
     service instead. Either way, the answer fields are then locked. If
     the deadline passes while the page is closed, the attempt is
     completed when the student next opens it. A browser-marked timed quiz
-    needs no results server.
+    needs no results server, and students can use the
+    \textsf{Start again} button to repeat it once it is complete.
 
     A time limit enforced by the browser can be bypassed by changing the
     computer's clock or clearing the browser's stored data. Secure,
@@ -2623,7 +2648,8 @@
       changing modes.
 
       Text, integer and multiple-choice answers are compared in the
-      usual way. For numerical expressions, however, the server
+      usual way. For model answers that are calculations, and for the
+      \LaTeXCode|expression| comparison, however, the server
       understands only a restricted set of arithmetic, rather than the
       full \BashCode|mathjs| language available in the browser. Finite
       decimal and scientific literals, parentheses, the operators
@@ -3058,11 +3084,16 @@
           \index{shared computers}
           person who opens the quiz resumes the previous attempt.
 
-          To start again, a student can clear the website's stored
-          data or open a new private
+          To start again, a student can press \textsf{Start again}.
           \index{attempts!starting again}\index{saved progress!clearing}
-          window. Clearing a website's data removes progress for every
-          quiz on that website, so take care on shared machines.
+          This button appears below the title when a quiz is complete
+          and, in quizzes without a time limit, in the side menu once a
+          question has been answered. It asks for confirmation, clears
+          the answers to this quiz only, and then reloads the page.
+          Quizzes that send their results to a server do not have this
+          button; their saved progress is removed only by clearing the
+          website's stored data, which also removes the progress for
+          every other quiz on that website.
 
           If an updated quiz is no longer compatible with the saved
           progress, that progress is discarded. A quiz still runs when

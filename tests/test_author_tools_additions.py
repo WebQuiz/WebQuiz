@@ -95,7 +95,7 @@ class AuthorAdditionTests(unittest.TestCase):
         for comparison,answer,alternatives,responses in [
             ('string','colour',['color'],[('colour',True),('color',True),('Color',False)]),
             ('normalised',"O'Brien",['École'],[("O’Brien",True),('E\u0301cole',True),('school',False)]),
-            ('significant','0.30',['0.500'],[('0.1+0.2',True),('0.5004',True),('0.52',False)])]:
+            ('significant','0.30',['0.500'],[('0.1+0.2',False),('0.3004',True),('0.5004',True),('0.52',False)])]:
             question=dict(type='input',comparison=comparison,answer=answer,alternatives=alternatives)
             data=helper.generate([question])
             for filename in ('webquiz.js','webquiz.min.js'):

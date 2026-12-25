@@ -45,7 +45,10 @@ class LatexValidationReviewTests(LatexTestCase):
 \begin{question}Two.\answer[number]{two}\accept{2}\end{question}
 \begin{question}Three.\answer[complex]{2+3j}\end{question}
 \begin{question}Four.\answer[number]{$x/2$}\end{question}
-\begin{question}Five.\answer[number]{2pi}\end{question}''')
+\begin{question}Five.\answer[number]{2pi}\end{question}
+\begin{question}Six.\answer[number]{sqrt(2)}\end{question}
+\begin{question}Seven.\answer[number]{1/3}\accept{2^10}\end{question}
+\begin{question}Eight.\answer[expression]{sqrt(2)}\end{question}''')
         result = self.convert(name)
         output = result.stdout + result.stderr
         self.assertNotEqual(result.returncode, 0, output)
@@ -53,6 +56,10 @@ class LatexValidationReviewTests(LatexTestCase):
             self.assertIn(f'question {number}: the ', output)
         self.assertIn('without $ signs', output)
         self.assertIn('WebQuiz warning: question 5', output)
+        self.assertIn('WebQuiz warning: question 6', output)
+        self.assertIn('use expression to accept calculations', output)
+        self.assertNotIn('question 7', output)
+        self.assertNotIn('question 8', output)
         self.assertNotIn('Traceback', output)
         self.assertFalse((self.directory / (name + '.html')).exists())
 
