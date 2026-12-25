@@ -64,6 +64,12 @@ answered             = besvarad
 retry                = Försök igen
 download answers     = Ladda ned mina svar
 submission failed    = Dina svar kunde inte sparas. Försök igen eller ladda ned en kopia.
+theme menu          = Färgtema
+theme default       = Frågesportens standard
+theme automatic     = Automatiskt
+theme light         = Ljust
+theme dark          = Mörkt
+theme contrast      = Hög kontrast
 
 # WebQuizBodyEnd
 

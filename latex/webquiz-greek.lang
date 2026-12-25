@@ -64,6 +64,12 @@ answered             = απαντήθηκε
 retry                = Δοκιμάστε ξανά
 download answers     = Λήψη των απαντήσεών μου
 submission failed    = Δεν ήταν δυνατή η αποθήκευση των απαντήσεων. Δοκιμάστε ξανά ή κατεβάστε ένα αντίγραφο.
+theme menu          = Χρωματικό θέμα
+theme default       = Προεπιλογή του κουίζ
+theme automatic     = Αυτόματο
+theme light         = Ανοιχτόχρωμο
+theme dark          = Σκούρο
+theme contrast      = Υψηλή αντίθεση
 
 # WebQuizBodyEnd
 

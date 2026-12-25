@@ -64,6 +64,12 @@ answered             = beantwoord
 retry                = Opnieuw proberen
 download answers     = Mijn antwoorden downloaden
 submission failed    = Uw antwoorden konden niet worden opgeslagen. Probeer het opnieuw of download een kopie.
+theme menu          = Kleurthema
+theme default       = Standaard van de quiz
+theme automatic     = Automatisch
+theme light         = Licht
+theme dark          = Donker
+theme contrast      = Hoog contrast
 
 # WebQuizBodyEnd
 

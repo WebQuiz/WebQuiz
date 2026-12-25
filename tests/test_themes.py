@@ -11,19 +11,25 @@ import sys
 sys.path.insert(0,str(ROOT))
 from tools.webquiz_build import sass_executable
 SASS = sass_executable()
-PROBE = '''
-.__theme_audit__ {
-  text: $Text; panel: $BackGround; surface: $Surface; ink: $Ink;
-  muted: $Muted; accent: $Accent; control-border: $ControlBorder;
-  answered-background: color.mix($Accent, $BackGround, 9%);
-  button: $ButtonBackground; button-hover: $ButtonHover;
-  button-text: $ButtonText; button-border: $ButtonBorder;
-  feedback: color.mix($Accent, $BackGround, 5%);
-  success: $Success; success-background: color.mix($Success, $BackGround, 9%);
-  error: $Error; error-background: color.mix($Error, $BackGround, 9%);
-  first-try: $FirstTry; first-try-background: color.mix($FirstTry, $BackGround, 9%);
-}
-'''
+COLOUR_BLOCK = re.compile(r'(:root|html:root:root|html\[data-webquiz-theme="?(\w+)"?\])\{(--wq-color-scheme[^}]*)\}')
+READER_THEMES = {'light': 'light', 'dark': 'sleek', 'contrast': 'contrast'}
+
+
+LAYOUT = {'content-width', 'font-size', 'card-padding', 'control-gap'}
+
+
+def palettes(css):
+    """Return each block of colour properties, labelled by its selector and media query."""
+    found = {}
+    for match in COLOUR_BLOCK.finditer(css):
+        before = css[:match.start()]
+        # A palette inside a media query directly follows the opening brace.
+        media = re.search(r'@media ?([^{}]+)\{$', before)
+        name = (match[2] or 'own') + (' ' + media[1].strip() if media else '')
+        properties = {key.strip().removeprefix('--wq-'): value.strip()
+                      for key, value in (item.split(':', 1) for item in match[3].split(';') if item)}
+        found[name] = {key: value for key, value in properties.items() if key not in LAYOUT}
+    return found
 
 
 def contrast(first, second):
@@ -74,17 +80,53 @@ class ThemeTests(unittest.TestCase):
             directory = Path(directory)
             map_option = '--no-source-map'
             for source in sorted((ROOT / 'css').glob('webquiz-*.scss')):
-                probe = directory / source.name
-                probe.write_text(source.read_text(encoding='utf-8') + PROBE, encoding='utf-8')
-                result = subprocess.run([SASS, '--style', 'compressed', map_option, '-I',
-                                         str(ROOT / 'css'), str(probe)], cwd=directory,
-                                        text=True, capture_output=True, check=True)
-                cls.stylesheets[source.stem] = result.stdout
-                match = re.search(r'\.__theme_audit__\s*\{([^}]*)\}', result.stdout)
-                if match is None:
-                    raise AssertionError(source.name + ': Sass did not emit the colour audit')
-                cls.colours[source.stem] = dict(item.strip().split(':', 1)
-                    for item in match[1].split(';') if item.strip())
+                output = directory / source.with_suffix('.css').name
+                subprocess.run([SASS, '--style', 'compressed', map_option, str(source), str(output)],
+                               cwd=directory, text=True, capture_output=True, check=True)
+                css = output.read_text(encoding='utf-8')
+                cls.stylesheets[source.stem] = css
+                for name, colours in palettes(css).items():
+                    cls.colours[source.stem + ' ' + name] = colours
+        cls.own = {theme: palettes(css)['own'] for theme, css in cls.stylesheets.items()}
+
+    def test_every_stylesheet_contains_the_reader_palettes(self):
+        """The menu must work without loading, or bundling, another stylesheet."""
+        for theme, css in self.stylesheets.items():
+            with self.subTest(theme=theme):
+                found = palettes(css)
+                for choice, source in READER_THEMES.items():
+                    self.assertEqual(found[choice], self.own['webquiz-' + source])
+                scheme = 'light' if found['own']['color-scheme'] == 'dark' else 'dark'
+                self.assertEqual(found[f'auto (prefers-color-scheme: {scheme})'], found[scheme])
+                self.assertNotIn(f'auto (prefers-color-scheme: {found["own"]["color-scheme"]})', found)
+                self.assertEqual(found['auto (prefers-contrast: more)'], found['contrast'])
+                for name in ('contrast (prefers-color-scheme: dark)',
+                             'auto (prefers-contrast: more)and (prefers-color-scheme: dark)'):
+                    self.assertEqual(found[name], self.own['webquiz-darkcontrast'])
+                for name, colours in found.items():
+                    self.assertEqual(colours.keys(), found['own'].keys(), name)
+
+    def test_rules_take_every_colour_from_the_palette(self):
+        for theme, css in self.stylesheets.items():
+            with self.subTest(theme=theme):
+                rules = COLOUR_BLOCK.sub('', re.sub(r'/\*[\s\S]*?\*/', '', css))
+                self.assertEqual(re.findall(r':[^:;{}]*(?:#[0-9a-fA-F]{3,8}|rgb\([^)]*\))[^;{}]*', rules), [])
+                self.assertEqual(set(re.findall(r'var\(--wq-([\w-]+)', rules))
+                    - self.own[theme].keys(), LAYOUT | {'question-grid-width', 'question-columns'})
+
+    def test_high_contrast_themes_reach_the_enhanced_text_ratio(self):
+        for theme in ('webquiz-contrast', 'webquiz-darkcontrast'):
+            colours = self.own[theme]
+            for foreground, backgrounds in {
+                'text': ('panel', 'surface', 'feedback-background', 'answered-background'),
+                'muted': ('panel', 'surface'), 'heading': ('panel', 'surface', 'feedback-background'),
+                'button-text': ('button', 'button-hover'), 'rule': ('panel',),
+                'control-border': ('panel', 'surface'), 'success': ('surface', 'success-background'),
+                'error': ('surface', 'error-background'), 'first-try': ('surface', 'first-try-background'),
+            }.items():
+                for background in backgrounds:
+                    with self.subTest(theme=theme, foreground=foreground, background=background):
+                        self.require_contrast(theme, colours, foreground, background, 7)
 
     def test_release_verification_compares_css_bytes_instead_of_timestamps(self):
         from tools.webquiz_build import validate_themes
@@ -123,12 +165,12 @@ class ThemeTests(unittest.TestCase):
         self.assertTrue(self.colours, 'No theme palettes were found')
         for theme, colours in self.colours.items():
             for foreground, backgrounds in {
-                'text': ('panel', 'surface'),
-                'ink': ('panel', 'feedback', 'answered-background',
-                        'success-background', 'error-background', 'first-try-background'),
+                'text': ('panel', 'surface', 'feedback-background', 'answered-background',
+                         'success-background', 'error-background', 'first-try-background'),
                 'button-text': ('button', 'button-hover'),
                 'muted': ('panel', 'surface'),
-                'accent': ('panel', 'surface', 'feedback'),
+                'heading': ('panel', 'surface', 'feedback-background'),
+                'accent': ('panel', 'surface', 'feedback-background'),
                 'success': ('surface', 'success-background'),
                 'error': ('surface', 'error-background'),
                 'first-try': ('surface', 'first-try-background'),
@@ -139,7 +181,7 @@ class ThemeTests(unittest.TestCase):
 
     def test_interactive_boundaries_and_focus_indicators_are_distinguishable(self):
         for theme, colours in self.colours.items():
-            for foreground in ('control-border', 'accent'):
+            for foreground in ('control-border', 'heading'):
                 for background in ('panel', 'surface', 'answered-background', 'success-background',
                                    'error-background', 'first-try-background'):
                     with self.subTest(theme=theme, foreground=foreground, background=background):

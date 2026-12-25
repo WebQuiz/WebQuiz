@@ -67,6 +67,12 @@ answered             = answered
 retry                = Retry
 download answers     = Download my answers
 submission failed    = Your answers could not be saved. Retry, or download a copy.
+theme menu          = Colour theme
+theme default       = Quiz default
+theme automatic     = Automatic
+theme light         = Light
+theme dark          = Dark
+theme contrast      = High contrast
 
 # WebQuizBodyEnd
 

@@ -64,6 +64,12 @@ answered             = 回答済み
 retry                = 再試行
 download answers     = 自分の回答をダウンロード
 submission failed    = 回答を保存できませんでした。再試行するか、コピーをダウンロードしてください。
+theme menu          = 配色テーマ
+theme default       = クイズの標準
+theme automatic     = 自動
+theme light         = ライト
+theme dark          = ダーク
+theme contrast      = ハイコントラスト
 
 # WebQuizBodyEnd
 

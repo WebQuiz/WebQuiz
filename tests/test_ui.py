@@ -50,13 +50,27 @@ class InterfaceOptionsTests(unittest.TestCase):
 
 
 class InterfaceLatexTests(LatexTestCase):
+    def test_theme_menu_can_be_removed(self):
+        pages=[]
+        for name,options in (('menu',''),('locked','thememenu=false')):
+            self.write_document(name,r'\begin{question}Name a subject.\answer{algebra}\end{question}',options=options)
+            result=self.convert(name)
+            self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+            pages.append((self.directory/(name+'.html')).read_text(encoding='utf-8'))
+        menu,locked=pages
+        self.assertIn('<select disabled id="theme-menu">',menu)
+        # A saved choice has to be applied before the page is first painted.
+        self.assertLess(menu.index("getItem('webquiz-theme')"),menu.index('rel="stylesheet"'))
+        self.assertNotIn('theme-menu',locked)
+        self.assertNotIn('webquiz-theme',locked)
+
     def test_all_interface_options_reach_published_quiz(self):
         self.write_document('interface',r'\begin{question}Name a subject.\answer{algebra}\end{question}',
-            options='checkon=change,answerwidth=32,menustyle=drawer,layout=reading,showprogress=false')
+            options='checkon=change,answerwidth=32,menustyle=drawer,layout=reading,showprogress=false,thememenu=false')
         result=self.convert('interface',retain_xml=True)
         self.assertEqual(result.returncode,0,result.stdout+result.stderr)
         attrs=self.read_xml('interface').attrib
-        for key,value in {'check_on':'change','answer_width':'32','menu_style':'drawer','layout':'reading','show_progress':'false'}.items():
+        for key,value in {'check_on':'change','answer_width':'32','menu_style':'drawer','layout':'reading','show_progress':'false','theme_menu':'false'}.items():
             self.assertEqual(attrs[key],value)
         spec=self.read_spec('interface')
         self.assertEqual((spec['checkOn'],spec['menuStyle'],spec['showProgress']),('change','drawer',False))

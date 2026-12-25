@@ -64,6 +64,12 @@ answered             = 已回答
 retry                = 重试
 download answers     = 下载我的答案
 submission failed    = 无法保存答案。请重试或下载副本。
+theme menu          = 颜色主题
+theme default       = 测验默认
+theme automatic     = 自动
+theme light         = 浅色
+theme dark          = 深色
+theme contrast      = 高对比度
 
 # WebQuizBodyEnd
 

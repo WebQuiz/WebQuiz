@@ -162,6 +162,9 @@
     answerwidth/.initial = DeFaUlT,
     % theme
     theme/.initial             = DeFaUlT,
+    thememenu/.code = {\WQ@BooleanOption{#1}{\pgfkeysalso{thememenu value=true}}{\pgfkeysalso{thememenu value=false}}{thememenu}},
+    thememenu/.default = true,
+    thememenu value/.initial = DeFaUlT,
     % tikz
     tikz/.code = {\WQ@BooleanOption{#1}{\global\WQ@Tikztrue}{\global\WQ@Tikzfalse}{tikz}},
     tikz/.default = true,

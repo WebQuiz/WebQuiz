@@ -46,18 +46,20 @@ class LatexOptionValueTests(LatexTestCase):
     def test_explicit_false_does_not_enable_bare_flags(self):
         self.check_values('false-options',
             'feedback=false,onepage=false,submit=false,hidesidemenu=false,randomised=false,'
-            'debugging=false,tikz=false,pst2pdf=false,showprogress=false',
+            'debugging=false,tikz=false,pst2pdf=false,showprogress=false,thememenu=false',
             {'feedback value':'false','onepage value':'false','submit value':'false',
              'hidesidemenu value':'false','shufflequestions value':'false',
-             'shuffleparts value':'false','pst2pdf value':'false','showprogress value':'false'},
+             'shuffleparts value':'false','pst2pdf value':'false','showprogress value':'false',
+             'thememenu value':'false'},
             {'Debugging':'false','Tikz':'false'})
 
     def test_bare_flags_and_negated_values_keep_their_meaning(self):
         self.check_values('bare-options',
-            'feedback,onepage,submit,hidesidemenu,randomparts,debugging,tikz,pst2pdf,showprogress',
+            'feedback,onepage,submit,hidesidemenu,randomparts,debugging,tikz,pst2pdf,showprogress,thememenu',
             {'feedback value':'true','onepage value':'true','submit value':'true',
              'hidesidemenu value':'true','shufflequestions value':'false',
-             'shuffleparts value':'true','pst2pdf value':'true','showprogress value':'true'},
+             'shuffleparts value':'true','pst2pdf value':'true','showprogress value':'true',
+             'thememenu value':'true'},
             {'Debugging':'true','Tikz':'true'})
         self.check_values('negated-options',
             'nofeedback=false,separatepages=false,nosubmit=false,showsidemenu=false,fixedorder=false',
@@ -68,7 +70,7 @@ class LatexOptionValueTests(LatexTestCase):
 
     def test_invalid_boolean_and_storage_values_fail_before_output(self):
         for option in ('feedback=maybe','onepage=0','nofeedback=no','debugging=maybe',
-                       'tikz=no','pst2pdf=no','randomorder=no','showprogress=yes','store=sesion'):
+                       'tikz=no','pst2pdf=no','randomorder=no','showprogress=yes','thememenu=yes','store=sesion'):
             with self.subTest(option=option):
                 self.write_document('invalid',BODY,options=option)
                 result=self.compile('pdflatex','invalid')

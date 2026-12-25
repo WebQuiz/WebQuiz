@@ -22,6 +22,8 @@ NEW_MESSAGES = {
     'responses_ready', 'responses_saved', 'loading', 'skip_question', 'progress',
     'answered', 'retry', 'download_answers', 'submission_failed',
     'storage_required', 'storage_unavailable',
+    'theme_menu', 'theme_default', 'theme_automatic', 'theme_light',
+    'theme_dark', 'theme_contrast',
 }
 
 

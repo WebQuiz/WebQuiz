@@ -21,7 +21,7 @@ from urllib.parse import urlsplit
 
 from browser_encryption import fixture_server, make_driver, wait_status, EncryptionHandler
 from selenium.webdriver.common.keys import Keys
-from selenium.webdriver.support.ui import WebDriverWait
+from selenium.webdriver.support.ui import Select, WebDriverWait
 
 ROOT = Path(__file__).resolve().parents[1]
 INPUT = '<question><text>Enter a mathematical subject.</text><answer comparison="string" prompt="true"><text>algebra</text></answer></question>'
@@ -78,6 +78,7 @@ def run(output):
         directory = Path(temporary);public=directory/'public';public.mkdir()
         build(directory,public,'button',INPUT+CHOICE)
         build(directory,public,'alternatives',INPUT.replace('</question>','<alternative><text>geometry</text></alternative></question>'))
+        build(directory,public,'plain',INPUT,theme_menu='false')
         build(directory,public,'review',INPUT*2)
         build(directory,public,'review-hidden',INPUT*2,show_progress='false')
         build(directory,public,'review-french',INPUT*2,language='french')
@@ -135,6 +136,41 @@ def run(output):
                 assert driver.find_element('id','quiz-storage-warning').is_displayed()
                 assert driver.find_element('css selector','#Q1Form input[type=text]').is_enabled()
                 driver.execute_cdp_cmd('Page.removeScriptToEvaluateOnNewDocument', {'identifier': probe['identifier']})
+                # Readers' colours apply at once, survive a reload and reach other quizzes.
+                load('button')
+                background = lambda: driver.execute_script('return getComputedStyle(document.querySelector(".quiz-questions")).backgroundColor')
+                menu = lambda: Select(driver.find_element('id','theme-menu'))
+                own = background()
+                menu().select_by_value('dark')
+                assert background() == 'rgb(40, 45, 51)'
+                driver.refresh();wait_status(driver,'webquiz_initialised')
+                assert background() == 'rgb(40, 45, 51)'
+                assert menu().first_selected_option.get_attribute('value') == 'dark'
+                load('review-french')
+                assert background() == 'rgb(40, 45, 51)'
+                load('plain')
+                assert background() == own and not driver.find_elements('id','theme-menu')
+                load('button')
+                for scheme, contrast, choice, expected in (
+                        ('dark','no-preference','auto','rgb(40, 45, 51)'),
+                        ('light','no-preference','auto',own),
+                        ('light','more','auto','rgb(255, 255, 255)'),
+                        ('dark','more','auto','rgb(0, 0, 0)'),
+                        ('dark','no-preference','contrast','rgb(0, 0, 0)'),
+                        ('light','no-preference','contrast','rgb(255, 255, 255)'),
+                        ('dark','more','',own)):
+                    driver.execute_cdp_cmd('Emulation.setEmulatedMedia',{'features':[
+                        {'name':'prefers-color-scheme','value':scheme},{'name':'prefers-contrast','value':contrast}]})
+                    menu().select_by_value(choice)
+                    assert background() == expected, (scheme,contrast,choice,background())
+                menu().select_by_value('dark')
+                driver.execute_cdp_cmd('Emulation.setEmulatedMedia',{'media':'print','features':[]})
+                assert background() == 'rgb(255, 255, 255)'
+                assert not driver.find_element('id','side-menu').is_displayed()
+                driver.execute_cdp_cmd('Emulation.setEmulatedMedia',{'media':'','features':[]})
+                menu().select_by_value('')
+                assert driver.execute_script("return localStorage.getItem('webquiz-theme')") is None
+                reports.append('The colour theme menu applies, remembers and resets each choice')
                 load('alternatives')
                 driver.find_element('css selector','#Q1Form input[type=text]').send_keys('geometry')
                 check()

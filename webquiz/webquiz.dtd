@@ -53,6 +53,7 @@
     store              CDATA #IMPLIED
     submit_button      %boolean; #IMPLIED
     theme              CDATA #IMPLIED
+    theme_menu         %boolean; #IMPLIED
     time_limit         CDATA #IMPLIED
 >
 

@@ -64,6 +64,12 @@ answered             = répondu
 retry                = Réessayer
 download answers     = Télécharger mes réponses
 submission failed    = Vos réponses n’ont pas pu être enregistrées. Réessayez ou téléchargez une copie.
+theme menu          = Thème de couleurs
+theme default       = Thème du quiz
+theme automatic     = Automatique
+theme light         = Clair
+theme dark          = Sombre
+theme contrast      = Contraste élevé
 
 # WebQuizBodyEnd
 

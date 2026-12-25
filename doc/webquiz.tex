@@ -1376,7 +1376,7 @@
       markingapi, markingmode, nofeedback, nosubmit, onepage, pst2pdf,
       randomised, randomorder, randomparts, randomquestions,
       separatepages, showprogress, showsidemenu, store, submit,
-      theme, tikz, time, webdirectory
+      theme, thememenu, tikz, time, webdirectory
     \end{latexcode}
     By default, the online quiz displays one question at a time and
     students can check their answers as they go. The options change this
@@ -1788,6 +1788,21 @@
         \ListWebQuizThemes
        Example screenshots of all \WebQuiz themes can be found in
        \hyperref[SS:themes]{Appendix A}.
+
+    \item[thememenu=true,false]
+    \CrossIndex{document class options}{thememenu}\index{theme!browser menu}
+
+       By default, the side menu lets readers choose their own colours:
+       the quiz's theme, a light, dark or high contrast one, or
+       \textit{Automatic}, which follows their device's dark mode and
+       contrast settings. The browser remembers the choice for all of the
+       quizzes on the same web site. Every quiz starts with the theme set by
+       its author.
+
+       Use \LaTeXCode|thememenu=false| to remove the menu and always use the
+       quiz's own theme. Consider this if the quiz uses its own text colours:
+       for example, pure blue text is easy to read on a white background but
+       almost unreadable on a dark one.
 
     \item[time]\CrossIndex{document class options}{time}
     \phantomsection\label{SS:timedQuizzes}
@@ -2813,6 +2828,9 @@
       \item[theme]\CrossIndex{webquizrc}{theme}
         colour theme for quiz pages
         \hfill (\autoref{SS:classOptions})
+      \item[theme-menu]\CrossIndex{webquizrc}{theme-menu}
+        whether readers can change the colour theme
+        \hfill (\autoref{SS:classOptions})
       \item[store]\CrossIndex{webquizrc}{store}
         browser storage used for saved progress
         \hfill (\autoref{SS:storage})
@@ -2972,6 +2990,12 @@
           \LaTeXCode|theme=xxx| or the corresponding
           \LaTeXCode|\WebQuizSetup| setting; see \autoref{SS:classOptions}.
           \CrossIndex{webquizrc}{theme}
+
+        \item[theme-menu]\CrossIndex{webquizrc}{theme-menu}
+          Use \BashCode|theme-menu = false| to stop readers from changing the
+          colour theme in their browser. The document-class option
+          \LaTeXCode|thememenu| overrides this for one quiz; see
+          \autoref{SS:classOptions}.
 
       \end{description}
 
@@ -3218,7 +3242,13 @@
   \LaTeXCode|fresh| (mint and teal), \LaTeXCode|spring| (lime and green),
   \LaTeXCode|lively| (apricot and coral) and \LaTeXCode|vibrant| (violet).
   \LaTeXCode|earthy| uses sand and ochre; \LaTeXCode|light| and
-  \LaTeXCode|muted| have quieter, neutral palettes.
+  \LaTeXCode|muted| have quieter, neutral palettes. For the strongest
+  contrast, use \LaTeXCode|contrast| (black on white) or
+  \LaTeXCode|darkcontrast| (white on black).
+
+  These choices set the colours that a quiz starts with. Unless you use
+  \LaTeXCode|thememenu=false|, readers can change them in their browser.
+  Quizzes are always printed in dark colours on a white background.
 
   You can submit new themes, or changes to existing ones, through the
   \href{https://\WebQuizIni{repository}/issues}{issue tracker}; where

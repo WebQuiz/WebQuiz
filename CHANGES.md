@@ -20,6 +20,8 @@ This file is part of the WebQuiz system.
 - adds Start pages with student identifiers and quiz submission
 - adds `\WebQuizSetup` for setting quiz options in the LaTeX preamble
 - adds controls for feedback, automatic answer checking and page layout
+- adds a browser menu for light, dark, high contrast and automatic colours, which
+  `thememenu=false` removes, and the `contrast` and `darkcontrast` themes
 - accepts alternative model answers with `\accept`
 - rebuilds local previews after source edits and bundles local mathematics assets
 - adds effective per-quiz settings reports and installation diagnostics

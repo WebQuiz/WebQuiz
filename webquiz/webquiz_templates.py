@@ -30,11 +30,21 @@ html_meta = r'''<meta http-equiv="Content-Type" content="text/html; charset=utf-
   <meta name="Copyright" content="WebQuiz: {copyright}">
   <meta name="keywords" content="WebQuiz, TeX4ht, make4ht, latex, python, quiz, mathematics">
   <link rel="icon" href="https://avatars.githubusercontent.com/u/66367670?s=96&v=4">
+  {theme_script}
   <link href="{webquiz_url}/css/webquiz-{theme}.css" type="text/css" rel="stylesheet">
   {quiz_stylesheet}
   <script id="webquiz-runtime" async src="{webquiz_url}/javascript/webquiz.min.js" onload="this.dataset.webquizLoad='loaded'" onerror="this.dataset.webquizLoad='failed'"></script>
   <script id="webquiz-mathjax" async src="{mathjax}" onload="this.dataset.webquizLoad='loaded'" onerror="this.dataset.webquizLoad='failed'"></script>
 '''
+
+# Apply a saved theme before the stylesheets load, so that the page is never
+# drawn in the wrong colours first. webquiz.js looks after the menu itself.
+theme_script = r'''<script>
+    try {
+      const theme = localStorage.getItem('webquiz-theme');
+      if (/^(auto|light|dark|contrast)$/.test(theme)) document.documentElement.dataset.webquizTheme = theme;
+    } catch (error) { /* Without browser storage the quiz keeps its own theme. */ }
+  </script>'''
 
 # javascript for setting up the questions
 mathjs=r'''  <script id="webquiz-mathjs" async src="{url}"
@@ -117,11 +127,6 @@ breadcrumbs = r'''<div class="breadcrumbs">
 '''
 
 
-# TODO Add a drop-down menu to the navigation to dynamically change the theme?
-# Should we add a menu to change the theme dynamically? If so then the code
-# below should be added to the breadcrumbs and then fixed a little. Perhaps the
-# trickiest bit is finding the current list of supported themes.
-
 # question buttons
 button = r'        <button type="button" disabled id="button{b}" class="button {cls}" {attempt_control} content=" " onClick="gotoQuestion({b})">{b}</button>'
 discuss = r'        <li class="discussion"><button type="button" disabled id="button-{b}" class="discussion-button" {attempt_control} onClick="gotoQuestion(-{b})">{title}</button></li>'
@@ -130,7 +135,7 @@ side_menu = r'''<div id="menu-icon">
       <button type="button" disabled id="side-label-open" class="question-label" aria-label="{questions}" onclick="toggleSideMenu();">&#10006;&nbsp;{side_questions}
       </button>
     </div>
-    <div id="side-menu" class="side-menu" role="navigation" aria-label="{questions}" style="--wq-question-columns:{question_columns};">{discussion_list}{question_buttons}
+    <div id="side-menu" class="side-menu" role="navigation" aria-label="{questions}" style="--wq-question-columns:{question_columns};">{discussion_list}{question_buttons}{theme_menu}
       <div class="school">
         {department}<br>
         {institution}
@@ -142,6 +147,19 @@ side_menu = r'''<div id="menu-icon">
         <br>&copy; {copyright_label}<br><span dir="ltr" style="overflow: visible;">{copyright_years}</span>
       </div>
     </div>'''
+
+# The values match the data-webquiz-theme selectors in css/webquiz.scss
+theme_menu = r'''
+      <div class="theme-menu">
+        <label for="theme-menu">{theme_menu}</label>
+        <select disabled id="theme-menu">
+          <option value="">{theme_default}</option>
+          <option value="auto">{theme_automatic}</option>
+          <option value="light">{theme_light}</option>
+          <option value="dark">{theme_dark}</option>
+          <option value="contrast">{theme_contrast}</option>
+        </select>
+      </div>'''
 
 question_buttons = r'''
       <div class="buttons">

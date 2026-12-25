@@ -1,0 +1,34 @@
+/*!
+ * -----------------------------------------------------------------------
+ *   webquiz-contrast.css | colour specifications for contrast theme
+ * -----------------------------------------------------------------------
+ *
+ *   Copyright (C) Andrew Mathas, University of Sydney
+ *
+ *   Distributed under the terms of the GNU General Public License (GPL)
+ *               http://www.gnu.org/licenses/
+ *
+ *   This file is part of the WebQuiz system.
+ *
+ *   <Andrew.Mathas@sydney.edu.au>
+ * ----------------------------------------------------------------------
+ */
+
+// High contrast on white, with black borders.
+// The browser's "High contrast" choice uses these colours too: see $contrast in
+// webquiz.scss, which tests/test_themes.py compares with this file.
+@use "webquiz" as * with (
+    $Text: #000000,
+    $BackGround: #ffffff,
+    $Heading: #00308f,
+    $Surface: #ffffff,
+    $Muted: #000000,
+    $Rule: #000000,
+    $ControlBorder: #000000,
+    $ButtonBackground: #00308f,
+    $ButtonText: #ffffff,
+    $ButtonHover: #000000,
+    $Success: #00491a,
+    $Error: #8f0018,
+    $FirstTry: #573600
+);

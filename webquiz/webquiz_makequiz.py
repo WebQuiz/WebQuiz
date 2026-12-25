@@ -630,6 +630,8 @@ class MakeWebQuiz(object):
             attributes['quiz_stylesheet'] = '<link href="' + escape(stylesheet.as_posix(), quote=True) + '" type="text/css" rel="stylesheet">'
         escaped = {key: escape(str(value), quote=True) for key, value in attributes.items()}
         escaped['quiz_stylesheet'] = attributes['quiz_stylesheet']
+        escaped['theme_script'] = (webquiz_templates.theme_script
+                                   if getattr(self.quiz, 'theme_menu', True) else '')
         self.header += webquiz_templates.html_meta.format(
             **escaped)
         if self.quiz.mathjs:
@@ -677,7 +679,9 @@ class MakeWebQuiz(object):
             question_buttons=question_buttons,
             question_columns=question_grid_columns(self.number_questions),
             copyright_years=self.metadata.copyright.split()[0],
-            **self.language)
+            **{**self.language,
+               'theme_menu': webquiz_templates.theme_menu.format(**self.language)
+                             if getattr(self.quiz, 'theme_menu', True) else ''})
 
     def add_question_javascript(self):
         """

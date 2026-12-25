@@ -64,6 +64,12 @@ answered             = odpowiedziano
 retry                = Spróbuj ponownie
 download answers     = Pobierz moje odpowiedzi
 submission failed    = Nie udało się zapisać odpowiedzi. Spróbuj ponownie lub pobierz kopię.
+theme menu          = Motyw kolorystyczny
+theme default       = Domyślny dla quizu
+theme automatic     = Automatyczny
+theme light         = Jasny
+theme dark          = Ciemny
+theme contrast      = Wysoki kontrast
 
 # WebQuizBodyEnd
 

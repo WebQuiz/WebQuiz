@@ -65,6 +65,12 @@ answered             = zodpovězeno
 retry                = Zkusit znovu
 download answers     = Stáhnout mé odpovědi
 submission failed    = Odpovědi se nepodařilo uložit. Zkuste to znovu nebo si stáhněte kopii.
+theme menu          = Barevný motiv
+theme default       = Výchozí pro kvíz
+theme automatic     = Automaticky
+theme light         = Světlý
+theme dark          = Tmavý
+theme contrast      = Vysoký kontrast
 
 # WebQuizBodyEnd
 

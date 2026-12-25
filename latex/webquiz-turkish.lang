@@ -64,6 +64,12 @@ answered             = yanıtlandı
 retry                = Yeniden dene
 download answers     = Yanıtlarımı indir
 submission failed    = Yanıtlarınız kaydedilemedi. Yeniden deneyin veya bir kopyasını indirin.
+theme menu          = Renk teması
+theme default       = Testin varsayılanı
+theme automatic     = Otomatik
+theme light         = Açık
+theme dark          = Koyu
+theme contrast      = Yüksek karşıtlık
 
 # WebQuizBodyEnd
 

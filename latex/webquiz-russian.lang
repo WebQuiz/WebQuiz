@@ -64,6 +64,12 @@ answered             = ответ дан
 retry                = Повторить
 download answers     = Скачать мои ответы
 submission failed    = Не удалось сохранить ответы. Повторите попытку или скачайте копию.
+theme menu          = Цветовая тема
+theme default       = Тема викторины
+theme automatic     = Автоматически
+theme light         = Светлая
+theme dark          = Тёмная
+theme contrast      = Высокая контрастность
 
 # WebQuizBodyEnd
 

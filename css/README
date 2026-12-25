@@ -26,6 +26,8 @@ columns below 700px. The default theme retains its warm brown palette.
 The other themes have deliberately different identities:
 
     blue       cobalt blue, sky and white
+    contrast   black on white, with strong borders
+    darkcontrast  white on black, with strong borders
     darkblue   midnight navy and sky blue
     darkred    deep wine and rose
     earthy     sandstone, ochre and cream
@@ -44,12 +46,13 @@ links, control outlines or answer status markers. $ButtonBackground, $ButtonText
 $ButtonHover and $ButtonBorder customise primary actions independently of the
 numbered navigation buttons. The defaults preserve outlined, softly tinted
 buttons for custom themes that supply only the three required colours.
-$Muted and $HeadingFont may also be overridden. Dark themes give images a white
+$Muted, $Rule, $ControlBorder, $Success, $Error, $FirstTry and $HeadingFont may
+also be overridden. Dark themes give images a white
 backing so transparent TeX drawings retain their original colours and contrast.
 
 Keep body/accent/muted/status text at 4.5:1 contrast or better against its actual
 background, including the page canvas. Check button text against both normal and
-hover fills. Input boundaries, button outlines against the surrounding panel,
+hover fills. The contrast and darkcontrast themes need 7:1 for text. Input boundaries, button outlines against the surrounding panel,
 and focus indicators need at least 3:1 contrast. Decorative separators and
 highlights need not meet text contrast. tests/test_themes.py compiles all themes
 and checks these colour combinations. The sources use @use modules and namespaced colour functions; use Dart Sass 1.79 or newer.
@@ -65,6 +68,14 @@ A minimal custom theme uses the shared module like this:
       $BackGround: #ffffff,
       $Heading: #245a43
     );
+
+Every colour is compiled to a --wq-* custom property. Each stylesheet contains
+its own theme together with the four palettes that readers can select from the
+browser menu: light, dark (sleek), contrast and darkcontrast. The menu sets
+data-webquiz-theme on the html element; the "auto" and "contrast" choices use
+media queries to follow the device settings. When changing one of those four
+themes, make the same change to its palette in webquiz.scss; the tests compare
+them. The menu is omitted when theme-menu is false.
 
 For layout adjustments, override --wq-content-width, --wq-font-size,
 --wq-card-padding and --wq-control-gap in a stylesheet loaded after WebQuiz.

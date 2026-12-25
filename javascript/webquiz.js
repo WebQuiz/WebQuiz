@@ -349,6 +349,28 @@ function showSideMenu() {
     }
 }
 
+// Readers can replace the quiz's colours with one of a few standard palettes.
+// The choice belongs to the reader rather than to this attempt: it is shared by
+// all quizzes on the site and is kept apart from saved answers. The page applies
+// a saved choice itself, before its stylesheets load.
+function initThemeMenu() {
+    const menu = document.getElementById('theme-menu');
+    const page = document.documentElement?.dataset;
+    if (!menu || !page) return;
+    menu.value = page.webquizTheme || '';
+    menu.disabled = false;
+    menu.onchange = () => {
+        if (menu.value) page.webquizTheme = menu.value;
+        else delete page.webquizTheme;
+        try {
+            if (menu.value) window.localStorage.setItem('webquiz-theme', menu.value);
+            else window.localStorage.removeItem('webquiz-theme');
+        } catch (error) {
+            console.warn('WebQuiz cannot remember the colour theme in this browser:', error);
+        }
+    };
+}
+
 // toggle the display of the side menu and its many associated labels
 function toggleSideMenu() {
     WQ.menuTouched = true;
@@ -1152,6 +1174,7 @@ async function webQuizInit(questions, discussions, quizName, loadMessages = {}, 
     WQ.drafts = [];
     WQ.lastCheckedAnswers = [];
     setQuizStatus('webquiz_loading');
+    initThemeMenu();
     WQ.storageKey = (window.location ? window.location.pathname + ':' : '') + quizName;
     // Support keyboard activation for navigation controls that retain their
     // original element types for existing theme and layout compatibility.

@@ -484,6 +484,11 @@ class WebQuizSettings:
             "can_set_from_latex": True,
             "help": "Default colour theme used on web pages",
         },
+        theme_menu={
+            "default": True,
+            "can_set_from_latex": True,
+            "help": "Let readers change the colour theme in their browser",
+        },
         version={
             "help": "WebQuiz version number for webquizrc settings",
             "settable": False,
