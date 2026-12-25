@@ -63,6 +63,7 @@ progress             = Respondidas: {answered}/{total}
 answered             = respondida
 retry                = Tentar novamente
 start again          = Recomeçar
+solution             = Resolução
 confirm start again  = Recomeçar? As suas respostas a este questionário serão apagadas deste navegador.
 download answers     = Descarregar as minhas respostas
 submission failed    = Não foi possível guardar as respostas. Tente novamente ou descarregue uma cópia.

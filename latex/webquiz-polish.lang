@@ -63,6 +63,7 @@ progress             = Odpowiedzi: {answered}/{total}
 answered             = odpowiedziano
 retry                = Spróbuj ponownie
 start again          = Zacznij od nowa
+solution             = Rozwiązanie
 confirm start again  = Zacząć od nowa? Odpowiedzi w tym quizie zostaną usunięte z tej przeglądarki.
 download answers     = Pobierz moje odpowiedzi
 submission failed    = Nie udało się zapisać odpowiedzi. Spróbuj ponownie lub pobierz kopię.

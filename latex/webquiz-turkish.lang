@@ -63,6 +63,7 @@ progress             = Yanıtlanan: {answered}/{total}
 answered             = yanıtlandı
 retry                = Yeniden dene
 start again          = Yeniden başla
+solution             = Çözüm
 confirm start again  = Yeniden başlansın mı? Bu testteki yanıtlarınız bu tarayıcıdan silinecek.
 download answers     = Yanıtlarımı indir
 submission failed    = Yanıtlarınız kaydedilemedi. Yeniden deneyin veya bir kopyasını indirin.

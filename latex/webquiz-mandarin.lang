@@ -63,6 +63,7 @@ progress             = 已回答 {answered}/{total}
 answered             = 已回答
 retry                = 重试
 start again          = 重新开始
+solution             = 解答
 confirm start again  = 要重新开始吗？您在本测验中的答案将从此浏览器中清除。
 download answers     = 下载我的答案
 submission failed    = 无法保存答案。请重试或下载副本。

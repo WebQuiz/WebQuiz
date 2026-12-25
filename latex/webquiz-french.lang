@@ -63,6 +63,7 @@ progress             = Réponses : {answered}/{total}
 answered             = répondu
 retry                = Réessayer
 start again          = Recommencer
+solution             = Solution
 confirm start again  = Recommencer ? Vos réponses à ce quiz seront effacées de ce navigateur.
 download answers     = Télécharger mes réponses
 submission failed    = Vos réponses n’ont pas pu être enregistrées. Réessayez ou téléchargez une copie.

@@ -862,6 +862,34 @@
     They work with both browser and private marking and are included in
     the printable solutions. They are not published in grade-mode data.
 
+    \subsubsection{Worked solutions}\label{SS:solutions}
+    \index{environment!solutions}\index{solutions environment}
+    \CrossIndex{question environment}{solutions}
+    To give students a worked solution, put a \LaTeXCode|solutions|
+    environment at the end of a question, after the
+    \LaTeXCode|\answer| or \LaTeXCode|choice| environment and any
+    feedback. For example:
+    \InputLatexCode{solutions}
+    The solution can contain several paragraphs, displayed equations,
+    lists and images. Students see a \textsf{Solution} heading below the question,
+    which they click to open or close the solution:
+    \ScreenShot[0.64]{A worked solution}{solutions}
+    The solution becomes available when:
+    \begin{itemize}
+      \item the student answers the question correctly;
+      \item a quiz with a time limit or a Submit button is complete; or
+      \item in other quizzes, the student has checked three wrong
+      answers. Use the class option \LaTeXCode|solutionafter=n| to change
+      this number (\autoref{SS:classOptions}).
+    \end{itemize}
+    Wrong answers never reveal a solution while marks are being
+    recorded, because a student could copy the solution and then submit
+    the correct answer. Solutions are not shown when the feedback is
+    turned off, and they are not published when
+    \LaTeXCode|markingmode=grade|. The printable version of the quiz
+    always includes them. If the choices are shuffled, do not refer to
+    them by letter in the solution.
+
     \subsubsection{Multiple choice questions}\label{SS:choice}
     \index{environment!choice}
     \index{question environment!choice}
@@ -1404,7 +1432,7 @@
       markingapi, markingmode, nofeedback, nosubmit, onepage, pst2pdf,
       randomised, randomorder, randomparts, randomquestions,
       separatepages, showprogress, showsidemenu, store, submit,
-      theme, thememenu, tikz, time, webdirectory
+      solutionafter, theme, thememenu, tikz, time, webdirectory
     \end{latexcode}
     You can also use the options of the standard \LaTeXCode|article| class,
     such as \LaTeXCode|12pt|. \WebQuiz warns you about any option that
@@ -1806,6 +1834,13 @@
       position: wording such as ``all of the above'' can become
       misleading.
 
+    \item[solutionafter=n]
+    \CrossIndex{document class options}{solutionafter}\index{solutions environment!attempts}
+    In practice quizzes, students can open the worked solution to a
+    question after $n$ wrong answers, where $n$ is an integer from 0 to 99
+    (\DefaultValue{solutionafter=3}). With \LaTeXCode|solutionafter=0| the
+    solutions are always available. See \autoref{SS:solutions}.
+
     \item[store=local,session]
     \CrossIndex{document class options}{store}
     The default, \LaTeXCode|store=local|, saves the student's progress
@@ -2113,13 +2148,19 @@
            fetched by your own \Javascript{} code must be uploaded
            separately.
 
+           \item[\ddash scorm] \CrossIndex{command-line option}{scorm}
+           Make a package, \BashCode|QUIZ-scorm.zip|, for a learning
+           management system such as Moodle or Canvas; see
+           \autoref{SS:scorm}. This does not create or change the quiz's
+           web page.
+
            \item[\ddash watch] \CrossIndex{command-line option}{watch}
            Use with \BashCode|--preview| to rebuild after source changes.
            The last successful preview stays available while a build runs,
            including when the new source contains an error.
 
            \item[\ddash local-assets] \CrossIndex{command-line option}{local-assets}
-           Use with \BashCode|--bundle| to include matching \WebQuiz scripts,
+           Use with \BashCode|--bundle| or \BashCode|--scorm| to include matching \WebQuiz scripts,
            styles, MathJax and, when needed, mathjs:
            \begin{bashcode}
              > webquiz --bundle --local-assets quiz.tex
@@ -2440,8 +2481,10 @@
       \index{CGI scripts}\index{CSV files}\index{scores}
       A typical revision quiz is self-contained: the browser checks
       the answers, displays scores and, if required, runs a timer. You
-      can also keep a central record of students' results, but this
-      needs a program on a web server to receive them. This program is
+      can also keep a central record of students' results. The easiest way is
+      to put the quiz in your institution's learning management system,
+      such as Moodle or Canvas; see \autoref{SS:scorm}. Otherwise, you
+      need a program on a web server to receive the results. This program is
       called a marking API (or marking service), and you give its web
       address with the \LaTeXCode|markingapi={URL}| option. The
       \LaTeXCode|submit| option asks students for a name or student
@@ -2471,6 +2514,50 @@
       and set up access controls, keeping the results, attempt journals
       and private configuration out of the publicly accessible
       directories.
+
+      \subsubsection{Using a learning management system}\label{SS:scorm}
+      \index{SCORM}\index{learning management systems}
+      \index{Moodle}\index{Canvas}\index{results!learning management systems}
+      Many learning management systems, or LMSs, accept quizzes as
+      SCORM packages. To make one, run:
+      \begin{bashcode}
+        > webquiz --scorm quiz.tex
+      \end{bashcode}
+      \CrossIndex{command-line option}{scorm}
+      This creates the file \BashCode|quiz-scorm.zip|. Upload it to your LMS
+      as a SCORM package, without unzipping it. For example, in Moodle
+      add a \textsf{SCORM package} activity to your course. In Canvas,
+      your institution must first turn on the SCORM app. You do not
+      need a web server or a marking API.
+
+      The LMS knows who the student is, so \WebQuiz does not ask for a name, and
+      the LMS receives a mark out of 100. The mark is recorded:
+      \begin{itemize}
+        \item when the student submits the quiz, or time runs out, if the quiz
+        uses the \LaTeXCode|submit| or \LaTeXCode|time| options;
+        \item each time that an answer is checked, for other quizzes. These quizzes are
+        complete when every question has been checked, and students
+        can improve their mark by correcting their answers.
+      \end{itemize}
+      For a test, use \LaTeXCode|submit| together with a time limit or
+      \LaTeXCode|nofeedback|, as otherwise students can check their
+      answers before they submit them. Use the settings in the LMS to
+      limit the number of attempts; the \textsf{Start again} button is
+      not shown. If a student leaves part way through an attempt then
+      they can usually continue it later, even on a different computer.
+      The answers to a very long quiz may be too big for the LMS to
+      store, in which case students must continue in the same browser.
+
+      As with all quizzes that are marked by the browser, a determined
+      student could find the answers or change their mark, so do not rely on
+      this for high-stakes assessment. SCORM packages cannot be used with
+      \LaTeXCode|markingmode=grade|, and they ignore any
+      \LaTeXCode|markingapi|. The packages follow version 1.2 of the SCORM
+      standard. Test each package in your LMS before giving it to students.
+
+      The package contains the \WebQuiz scripts and styles, but
+      loads MathJax over the internet. Add \BashCode|--local-assets| to
+      include MathJax as well, which makes the package much larger.
 
       \subsubsection{Recording browser-calculated scores}
       The default is \LaTeXCode|markingmode=store|. The browser checks
@@ -2868,6 +2955,9 @@
       \item[theme-menu]\CrossIndex{webquizrc}{theme-menu}
         whether readers can change the colour theme
         \hfill (\autoref{SS:classOptions})
+      \item[solution-after]\CrossIndex{webquizrc}{solution-after}
+        wrong answers before practice quizzes show solutions
+        \hfill (\autoref{SS:solutions})
       \item[store]\CrossIndex{webquizrc}{store}
         browser storage used for saved progress
         \hfill (\autoref{SS:storage})
@@ -2993,6 +3083,12 @@
           let you build the same source for different servers without
           editing it.
 
+        \item[solution-after]\CrossIndex{webquizrc}{solution-after}
+          Sets the number of wrong answers after which practice quizzes
+          show worked solutions. The class option
+          \LaTeXCode|solutionafter| overrides this for one quiz; see
+          \autoref{SS:solutions}.
+
         \item[breadcrumbs]\CrossIndex{webquizrc}{breadcrumbs}\index{breadcrumbs}
           Sets the default breadcrumbs (navigation links) at the top of
           the quiz page. Override them in the quiz file using the
@@ -3090,7 +3186,8 @@
           and, in quizzes without a time limit, in the side menu once a
           question has been answered. It asks for confirmation, clears
           the answers to this quiz only, and then reloads the page.
-          Quizzes that send their results to a server do not have this
+          Quizzes that send their results to a server or learning
+          management system do not have this
           button; their saved progress is removed only by clearing the
           website's stored data, which also removes the progress for
           every other quiz on that website.

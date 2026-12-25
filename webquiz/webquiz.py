@@ -380,6 +380,7 @@ class WebQuizSettings:
     settings = dict(
         check_on={"default": 'button', "can_set_from_latex": True, "help": 'When to check answers: button or change'},
         answer_width={"default": 20, "can_set_from_latex": True, "help": 'Answer field width in characters (1..120)'},
+        solution_after={"default": 3, "can_set_from_latex": True, "help": 'Wrong attempts before practice quizzes show solutions (0..99)'},
         menu_style={"default": 'auto', "can_set_from_latex": True, "help": 'Question menu: auto, sidebar or drawer'},
         layout={"default": 'wide', "can_set_from_latex": True, "help": 'Quiz layout: wide or reading'},
         show_progress={"default": True, "can_set_from_latex": True, "help": 'Display current question and answered count'},
@@ -1051,8 +1052,10 @@ if __name__ == "__main__":
             help='Build one quiz and open a localhost preview (no web server setup)')
         parser.add_argument('--bundle', action='store_true',
             help='Create QUIZ-upload.zip containing the public quiz files')
+        parser.add_argument('--scorm', action='store_true',
+            help='Create QUIZ-scorm.zip for Moodle, Canvas and other learning management systems')
         parser.add_argument('--watch', action='store_true', help='Rebuild on source changes while --preview is running')
-        parser.add_argument('--local-assets', action='store_true', help='Include matching web and mathematics assets in --bundle (downloads once)')
+        parser.add_argument('--local-assets', action='store_true', help='Include matching web and mathematics assets in --bundle or --scorm (downloads once)')
         parser.add_argument('--check-marking', action='store_true', help='With --diagnostics QUIZ, validate private models for the bundled marking API')
         parser.add_argument('--check-build', action='store_true', help=argparse.SUPPRESS)
 
@@ -1138,8 +1141,15 @@ if __name__ == "__main__":
         invocation_directory = Path.cwd()
         if options.watch and not options.preview:
             parser.error('--watch requires --preview')
-        if options.local_assets and not options.bundle:
-            parser.error('--local-assets requires --bundle')
+        if options.local_assets and not (options.bundle or options.scorm):
+            parser.error('--local-assets requires --bundle or --scorm')
+        if options.scorm:
+            for other, conflicting in (('--bundle', options.bundle), ('--preview', options.preview),
+                                       ('--marking-api', options.marking_api is not None), ('--check-marking', options.check_marking)):
+                if conflicting:
+                    parser.error('--scorm cannot be combined with ' + other)
+        # A SCORM package never replaces the quiz's ordinary web page.
+        options.check_build = options.check_build or options.scorm
         if options.check_marking and not (options.check_build or options.diagnostics and options.quiz_file):
             parser.error('--check-marking requires --diagnostics QUIZ')
         if options.settings != '':
@@ -1161,11 +1171,11 @@ if __name__ == "__main__":
             parser.error('--diagnostics accepts at most one quiz file')
         if options.preview and len(options.quiz_file) != 1:
             parser.error('--preview requires exactly one quiz file')
-        if options.report_settings and (options.preview or options.bundle):
-            other = '--preview' if options.preview else '--bundle'
+        if options.report_settings and (options.preview or options.bundle or options.scorm):
+            other = '--preview' if options.preview else '--bundle' if options.bundle else '--scorm'
             parser.error('--settings cannot be combined with ' + other)
         for flag, enabled in (('--preview', options.preview), ('--bundle', options.bundle),
-                              ('--settings', options.report_settings)):
+                              ('--scorm', options.scorm), ('--settings', options.report_settings)):
             if not enabled:
                 continue
             for other, conflicting in (('--settings', bool(options.settings)),
@@ -1175,6 +1185,8 @@ if __name__ == "__main__":
                     parser.error(flag + ' cannot be combined with ' + other)
         if options.bundle and not options.quiz_file:
             parser.error('--bundle requires a quiz file')
+        if options.scorm and not options.quiz_file:
+            parser.error('--scorm requires a quiz file')
 
         if options.shorthelp:
             parser.print_usage()
@@ -1358,7 +1370,18 @@ if __name__ == "__main__":
                     # The author-selected path survives pst2pdf's private wrapper.
                     build.source_path = source
                     build.invocation_directory = invocation_directory
-                    if options.check_build:
+                    if options.scorm and not options.report_settings:
+                        try:
+                            package = webquiz_author.write_bundle(build, webquiz_author.scorm_files(
+                                build, local_assets=options.local_assets),
+                                source.absolute().with_name(source.stem + '-scorm.zip'))
+                        except (OSError, ValueError) as error:
+                            webquiz_util.webquiz_error(options.debugging,
+                                'the SCORM package could not be created: ' + str(error))
+                        if options.quiet < 2:
+                            print(f'Created {package}.')
+                            print('Upload this file to your learning management system as a SCORM package, without unzipping it.')
+                    elif options.check_build:
                         pass  # The diagnostic subprocess checks the full build without publishing.
                     elif options.report_settings:
                         webquiz_author.print_effective_settings(build)

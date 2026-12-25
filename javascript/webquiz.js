@@ -34,10 +34,12 @@ let WQ = (function() {
         finishingTime: null,
         markingApi: null,
         onePage: false,
+        solutionAfter: 3,
         questionOrder: [],
         questions: [],
         partOrder: [],
         partSymbols: [],
+        scorm: null,
         store: 'localStorage',
         externalMarking: false,
         markingMode: 'store',
@@ -272,6 +274,108 @@ function reportGradingFailure(error) {
     warning.style.clear = 'both';
     warning.style.display = 'block';
     if (typeof warning.scrollIntoView === 'function') warning.scrollIntoView({block: 'nearest'});
+}
+
+// ----------------------------------------------------------------------
+// SCORM 1.2: pages made by webquiz --scorm report their marks to the learning
+// management system (LMS) that opens them, using the API object it provides.
+const SCORM_DATA_LIMIT = 4096; // characters of suspend_data allowed by SCORM 1.2
+
+function findScormAPI() {
+    const search = start => {
+        for (let frame = start, depth = 0; frame && depth < 20; depth++) {
+            try { if (frame.API) return frame.API; }
+            catch (error) { return null; } // a frame from another site
+            if (frame === frame.parent) return null;
+            frame = frame.parent;
+        }
+        return null;
+    };
+    return search(window) || search(window.opener);
+}
+
+function connectScorm() {
+    if (!document.querySelector('meta[name="webquiz-scorm"]')) return;
+    const crumbs = document.querySelector('.breadcrumbs');
+    if (crumbs) crumbs.hidden = true; // links to pages that are not in the package
+    const scorm = WQ.scorm = {api: null, writable: false, opened: Date.now(), student: '', resume: ''};
+    try {
+        const api = findScormAPI();
+        if (!api || String(api.LMSInitialize('')) !== 'true') throw new Error('No SCORM API');
+        scorm.api = api;
+        const get = name => String(api.LMSGetValue('cmi.core.' + name) ?? '');
+        scorm.student = get('student_name');
+        // Several students can use one computer, so keep their progress apart.
+        WQ.storageKey += ':scorm:' + get('student_id');
+        const mode = get('lesson_mode');
+        scorm.writable = !mode || mode === 'normal';
+        if (get('entry') === 'ab-initio') sessionStorageOperation('removeItem'); // a new attempt
+        else {
+            // The LMS copy may be newer than one left behind in this browser.
+            const data = String(api.LMSGetValue('cmi.suspend_data') ?? '');
+            if (data) sessionStorageOperation('setItem', data);
+        }
+        if (scorm.writable) {
+            if (['', 'not attempted'].includes(get('lesson_status'))) setScorm('core.lesson_status', 'incomplete');
+            // Later visits continue this attempt, even if this page crashes.
+            setScorm('core.exit', 'suspend');
+            api.LMSCommit('');
+        }
+    } catch (error) { console.error('SCORM is unavailable:', error); }
+    window.addEventListener('pagehide', closeScorm);
+    window.addEventListener('pageshow', event => { if (event.persisted) window.location.reload(); });
+}
+
+function setScorm(name, value) {
+    return String(WQ.scorm.api.LMSSetValue('cmi.' + name, String(value))) === 'true';
+}
+
+// Called whenever progress is saved. The LMS stores it at the next commit.
+function saveScormProgress(data) {
+    if (!WQ.scorm?.writable) return;
+    try { setScorm('suspend_data', data.length <= SCORM_DATA_LIMIT ? data : ''); }
+    catch (error) { console.error('SCORM progress was not saved:', error); }
+}
+
+// Report the current mark. Practice quizzes have no Submit button, so they are
+// complete once every question has been checked.
+function reportScorm() {
+    const scorm = WQ.scorm;
+    if (!scorm || scorm.api && !scorm.writable) return true;
+    let saved = false;
+    try {
+        if (scorm.api) {
+            let score = 0, checked = 0;
+            for (let q = 1; q <= WQ.qTotal; q++) {
+                if (WQ.correct[q]) score++;
+                if (WQ.correct[q] || WQ.attempts[q] > 0) checked++;
+            }
+            const values = [['core.lesson_status', WQ.completed || checked === WQ.qTotal && !WQ.startPage ? 'completed' : 'incomplete']];
+            if (WQ.qTotal) values.push(['core.score.min', 0], ['core.score.max', 100],
+                ['core.score.raw', Math.round(10000 * score / WQ.qTotal) / 100]);
+            saved = values.map(([name, value]) => setScorm(name, value)).every(Boolean) &&
+                String(scorm.api.LMSCommit('')) === 'true';
+        }
+    } catch (error) { console.error('SCORM marks were not saved:', error); }
+    submissionNotice(saved ? null : Words.submissionFailed);
+    return saved;
+}
+
+function closeScorm() {
+    const scorm = WQ.scorm;
+    if (!scorm.api) return;
+    try {
+        if (scorm.writable) {
+            const seconds = Math.floor((Date.now() - scorm.opened) / 1000);
+            const pad = (value, length) => String(value).padStart(length, '0');
+            setScorm('core.session_time', pad(Math.min(9999, Math.floor(seconds / 3600)), 4) + ':' +
+                pad(Math.floor(seconds / 60) % 60, 2) + ':' + pad(seconds % 60, 2));
+            setScorm('core.exit', WQ.completed ? '' : 'suspend');
+            scorm.api.LMSCommit('');
+        }
+        scorm.api.LMSFinish('');
+    } catch (error) { console.error('The SCORM session was not closed:', error); }
+    scorm.api = null;
 }
 
 function newAttemptID() {
@@ -533,6 +637,34 @@ function showCompletedFeedback() {
         // Release this container so that the next question does not clear it.
         WQ.currentFeedback = null;
         WQ.currentFeedbackTag = null;
+    }
+}
+
+// A solution appears once its question is right or the quiz is over. Practice
+// quizzes also show it after some wrong attempts, but a quiz that ends does
+// not: the student could copy the solution and then submit the right answer.
+function solutionAvailable(q) {
+    if (!WQ.feedback || WQ.externalMarking) return false;
+    if (WQ.completed) return true;
+    if (!WQ.started || WQ.timeLimit > 0) return false;
+    return WQ.correct[q] || (!WQ.startPage && !WQ.markingApi && !WQ.scorm && WQ.attempts[q] >= WQ.solutionAfter);
+}
+
+function updateSolutions() {
+    for (let q = 1; q <= WQ.qTotal; q++) {
+        const html = WQ.questions[q]?.solution, node = html && document.getElementById('solution' + q);
+        if (!node || !node.hidden || !solutionAvailable(q)) continue;
+        const text = document.createElement('div');
+        text.innerHTML = html;
+        node.appendChild(text);
+        node.hidden = false;
+        // Mathematics can only be measured when it is visible.
+        let typeset = false;
+        node.ontoggle = () => {
+            if (typeset || !node.open || !window.MathJax?.Hub) return;
+            typeset = true;
+            window.MathJax.Hub.Queue(['Typeset', window.MathJax.Hub, text]);
+        };
     }
 }
 
@@ -865,6 +997,7 @@ function correctAnswerIsCurrent(q) {
 }
 
 function updateProgress() {
+    updateSolutions();
     const count = answeredQuestionCount();
     const skipCorrect = skipCorrectQuestions(count);
     for (const button of document.querySelectorAll('[data-webquiz-next]')) {
@@ -881,10 +1014,10 @@ function updateProgress() {
     if (node.textContent !== text) node.textContent = text;
 }
 
-// Attempts sent to a marking service are never restarted here, and the button
+// Attempts recorded by a marking service, or by SCORM, are never restarted here, and the button
 // must not reset the clock of a timed quiz that is still running.
 function canStartAgain() {
-    if (!WQ.loaded || WQ.markingApi) return false;
+    if (!WQ.loaded || WQ.markingApi || WQ.scorm) return false;
     if (WQ.completed) return true;
     return WQ.started && WQ.timeLimit <= 0 && WQ.questions.some((question, q) =>
         q > 0 && (WQ.attempts[q] > 0 || hasStudentAnswer(q) || answerPresent(WQ.drafts[q])));
@@ -1012,6 +1145,7 @@ function checkAnswer(qnum) {
     if (grade.tag) showFeedback(grade.tag);
     updateQuestionMarker(buttonNumber(qnum), qnum);
     saveQuizData();
+    reportScorm();
 }
 
 function gradeAllQuestions(savedAnswers) {
@@ -1274,6 +1408,7 @@ async function webQuizInit(questions, discussions, quizName, loadMessages = {}, 
     setQuizStatus('webquiz_loading');
     initThemeMenu();
     WQ.storageKey = (window.location ? window.location.pathname + ':' : '') + quizName;
+    connectScorm();
     // Support keyboard activation for navigation controls that retain their
     // original element types for existing theme and layout compatibility.
     document.addEventListener('keydown', event => {
@@ -1329,7 +1464,7 @@ async function webQuizInit(questions, discussions, quizName, loadMessages = {}, 
         createQuizIndexMenu();
     }
 
-    const revision = revisionMonitor(specificationsUrl);
+    const revision = WQ.scorm ? null : revisionMonitor(specificationsUrl);
     // Specifications are data rather than executable JavaScript, even though
     // their filename retains the .js extension for existing installations.
     try {
@@ -1523,6 +1658,12 @@ function initSession(timeLimit) {
     }
     WQ.currentQ = 0;
     setAttemptControlsEnabled(false);
+    // The LMS already knows who the student is.
+    const name = WQ.scorm?.student && document.forms[0].elements[0];
+    if (name) {
+        name.value = WQ.scorm.student;
+        name.closest('label').hidden = true;
+    }
 }
 
 function buttonNumber(qnum) {
@@ -1639,7 +1780,9 @@ function saveQuizData() {
     for (const field of sessionFields) session[field] = WQ[field];
     updateProgress();
     session.signature = WQ.signature;
-    sessionStorageOperation('setItem', encodeSessionData(session));
+    const data = encodeSessionData(session);
+    sessionStorageOperation('setItem', data);
+    saveScormProgress(data);
 }
 
 function submitQuiz(msg='') {
@@ -1651,7 +1794,7 @@ function submitQuiz(msg='') {
     // Complete and persist the quiz locally even when there is no marking API.
     // Retries use this fixed result, rather than reading editable controls again.
     if (!finishQuiz()) return Promise.resolve(false);
-    if (!WQ.markingApi) return Promise.resolve(true);
+    if (!WQ.markingApi) return Promise.resolve(reportScorm());
     const headers = ['Student'];
     const results = [WQ.studentID || ''];
     let total = 0;

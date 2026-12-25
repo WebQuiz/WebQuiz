@@ -157,7 +157,9 @@ access and permits those third parties to serve scripts on the quiz page.
 To follow source edits in a local preview, use `webquiz --preview --watch quiz.tex`.
 For a self-contained upload, use `webquiz --bundle --local-assets quiz.tex`;
 the mathematics assets are downloaded and verified once, then cached. Both
-features use only Python's standard library. The manual describes alternative
+features use only Python's standard library. To put a quiz in Moodle, Canvas or
+another learning management system, upload the SCORM 1.2 package made by
+`webquiz --scorm quiz.tex`. The manual describes alternative
 model answers with `\accept` and the expanded per-quiz diagnostics.
 
 ## Maintainer commands

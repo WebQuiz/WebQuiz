@@ -84,6 +84,8 @@ def validate_setting(key, value, definition):
         raise ValueError(key.replace('_','-') + ' must be one of ' + ', '.join(choices[key]))
     if key == 'answer_width' and not 1 <= value <= 120:
         raise ValueError('answer-width must be between 1 and 120')
+    if key == 'solution_after' and not 0 <= value <= 99:
+        raise ValueError('solution-after must be between 0 and 99')
     if key == 'store':
         aliases = {'local': 'local', 'localstorage': 'local',
                    'session': 'session', 'sessionstorage': 'session'}

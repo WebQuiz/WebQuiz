@@ -54,6 +54,15 @@
       { \ClassError{webquiz}{answerwidth~must~be~an~integer~from~1~to~120}
           {Use~answerwidth=20,~for~example.} }
   }
+\cs_new_protected:Npn \WQ@SetSolutionAfter #1
+  {
+    \tl_set:Nx \l_tmpa_tl {#1}
+    \tl_trim_spaces:N \l_tmpa_tl
+    \exp_args:NnV \regex_match:nnTF { \A ( [0-9] | [1-9][0-9] ) \Z } \l_tmpa_tl
+      { \exp_args:NnV \pgfkeyssetvalue {/WQ@ClassOptions/solutionafter} \l_tmpa_tl }
+      { \ClassError{webquiz}{solutionafter~must~be~an~integer~from~0~to~99}
+          {Use~solutionafter=3,~for~example.} }
+  }
 % Keep values explicit: pgfkeys styles otherwise silently ignore =false.
 \cs_new_protected:Npn \WQ@BooleanOption #1#2#3#4
   {
@@ -160,6 +169,8 @@
     showprogress value/.initial = DeFaUlT,
     answerwidth/.code = {\WQ@SetAnswerWidth{#1}},
     answerwidth/.initial = DeFaUlT,
+    solutionafter/.code = {\WQ@SetSolutionAfter{#1}},
+    solutionafter/.initial = DeFaUlT,
     % theme
     theme/.initial             = DeFaUlT,
     thememenu/.code = {\WQ@BooleanOption{#1}{\pgfkeysalso{thememenu value=true}}{\pgfkeysalso{thememenu value=false}}{thememenu}},
@@ -379,6 +390,7 @@
 \newif\ifWQ@InQuizIndex
 \newif\ifWQ@InWhenright
 \newif\ifWQ@InWhenwrong
+\newif\ifWQ@HasSolutions
 
 % -----------------------------------------------------------------------
 % the quizindex environment and \quiz macro
@@ -547,6 +559,7 @@
   \global\WQ@InFeedbackfalse%
   \global\WQ@InWhenrightfalse%
   \global\WQ@InWhenwrongfalse%
+  \global\WQ@HasSolutionsfalse%
   \refstepcounter{question}%
   \WQ@RecordLabels%
 }
@@ -703,6 +716,24 @@
 \def\WQ@When#1{\WQ@WhenStart{#1}\leavevmode\medskip\newline\textit{Feedback when #1:}\space}
 \def\whenRight{\WQ@When{right}}
 \def\whenWrong{\WQ@When{wrong}}
+
+% -----------------------------------------------------------------------
+% solutions environment: a worked solution at the end of a question
+% -----------------------------------------------------------------------
+
+\def\WQ@SolutionsStart{%
+  \WQ@Debugging{Starting solutions...}%
+  \ifWQ@InQuestion\else\WQ@Error{solutions environments must be contained in a question}\fi%
+  \ifWQ@InChoice\WQ@Error{solutions environments must come after the choice environment}\fi%
+  \ifWQ@HasResponse\else\WQ@Error{solutions environments must come after the \noexpand\answer or choice environment}\fi%
+  \ifWQ@HasSolutions\WQ@Error{Only one solutions environment per question is allowed}\fi%
+  \global\WQ@HasSolutionstrue%
+}
+\def\WQ@SolutionsEnd{\WQ@Debugging{Ending solutions...}}
+
+\newenvironment{solutions}
+  {\WQ@SolutionsStart\par\medskip\noindent\textit{Solution:}\space\ignorespaces}
+  {\par\WQ@SolutionsEnd}
 
 \endinput
 %% End of file `webquiz.cls'.

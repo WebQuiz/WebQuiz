@@ -27,7 +27,7 @@ class InterfaceOptionsTests(unittest.TestCase):
         self.assertEqual((quiz.check_on,quiz.answer_width,quiz.menu_style,quiz.layout,quiz.show_progress),('button',24,'sidebar','wide',True))
 
     def test_invalid_values_fail(self):
-        for key,values in {'check_on':['blur',''], 'answer_width':[0,121,'3.2'],
+        for key,values in {'check_on':['blur',''], 'answer_width':[0,121,'3.2'], 'solution_after':[-1,100,'x'],
                            'menu_style':['small'], 'layout':['narrow'], 'show_progress':['yes']}.items():
             for value in values:
                 with self.subTest(key=key,value=value),redirect_stdout(io.StringIO()),self.assertRaises(SystemExit):
@@ -79,7 +79,7 @@ class InterfaceLatexTests(LatexTestCase):
         self.assertIn('size="32"',html)
 
     def test_bad_interface_options_have_clear_latex_errors(self):
-        for option in ('checkon=blur','menustyle=tiny','layout=small','showprogress=yes','answerwidth=0','answerwidth=121'):
+        for option in ('checkon=blur','menustyle=tiny','layout=small','showprogress=yes','answerwidth=0','answerwidth=121','solutionafter=100','solutionafter=-1'):
             with self.subTest(option=option):
                 self.write_document('invalid',r'\begin{question}Test.\answer{x}\end{question}',options=option)
                 result=self.compile('pdflatex','invalid')

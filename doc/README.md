@@ -44,8 +44,8 @@ command; the manual includes an example for TeXShop.
 usage: webquiz [-h] [-q] [-d] [--shell-escape] [-l | -x] [-r RCFILE]
                   [--webquiz-url URL] [--marking-mode {store,grade}]
                   [--marking-api URL] [--web-directory DIRECTORY]
-                  [--api-directory DIRECTORY] [--preview] [--bundle] [--watch]
-                  [--local-assets] [--check-marking] [-e |
+                  [--api-directory DIRECTORY] [--preview] [--bundle] [--scorm]
+                  [--watch] [--local-assets] [--check-marking] [-e |
                   -s [NAME[=VALUE]|FILE]] [--diagnostics]
                   [quiz_file ...]
 
@@ -78,9 +78,11 @@ options:
                         server setup)
   --bundle              Create QUIZ-upload.zip containing the public quiz
                         files
+  --scorm               Create QUIZ-scorm.zip for Moodle, Canvas and other
+                        learning management systems
   --watch               Rebuild on source changes while --preview is running
   --local-assets        Include matching web and mathematics assets in
-                        --bundle (downloads once)
+                        --bundle or --scorm (downloads once)
   --check-marking       With --diagnostics QUIZ, validate private models for
                         the bundled marking API
   -e, --edit-settings   Edit default settings for webquiz

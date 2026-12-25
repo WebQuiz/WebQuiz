@@ -1,0 +1,35 @@
+% --------------------------------------------------------------------------
+%   solutions.tex | WebQuiz example: worked solutions
+% --------------------------------------------------------------------------
+%
+%   Copyright (C) Andrew Mathas, University of Sydney
+%
+%   Distributed under the terms of the GNU General Public License (GPL)
+%                 http://www.gnu.org/licenses/
+%
+%   This file is part of the WebQuiz system.
+%
+%   <Andrew.Mathas@sydney.edu.au>
+% --------------------------------------------------------------------------
+
+% WebQuizBodyStart
+\documentclass[onepage]{webquiz}
+\title{A worked solution}
+\begin{document}
+
+  \begin{question}
+     What is the sum of the integers from $1$ to $100$?
+     \answer[integer]{5050}
+     \whenRight Well done!
+     \whenWrong Try adding the first and last numbers.
+     \begin{solutions}
+        Pair the first number with the last, the second with the second
+        last, and so on. There are $50$ pairs and each adds up to $101$.
+
+        Therefore,
+        \[ 1+2+\dots+100 = 50\times101 = 5050. \]
+     \end{solutions}
+  \end{question}
+
+\end{document}
+% WebQuizBodyEnd

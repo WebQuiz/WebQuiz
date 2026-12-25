@@ -63,6 +63,7 @@ progress             = Отвечено: {answered}/{total}
 answered             = ответ дан
 retry                = Повторить
 start again          = Начать заново
+solution             = Решение
 confirm start again  = Начать заново? Ваши ответы в этой викторине будут удалены из этого браузера.
 download answers     = Скачать мои ответы
 submission failed    = Не удалось сохранить ответы. Повторите попытку или скачайте копию.

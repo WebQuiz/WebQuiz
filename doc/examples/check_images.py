@@ -641,6 +641,7 @@ pages = [
     Convert("simple",           src='pdf',  page_out='simple-pdf'),
     Convert("theme-default",    page_out="quizindex-dropdown", js='toggleQuizIndexMenu();'),
     Convert("theme-*",          width=800, question="1:1,7|3:1|3:1,7|6:4", js_end='toggleQuizIndexMenu();', delay=3000),
+    Convert("solutions",        Question="1:5050", js='document.getElementById("solution1").open=true;'),
     Convert("tikz-ex"),
     Convert("start-page",       start=False),
     Convert("timed",            start=False),

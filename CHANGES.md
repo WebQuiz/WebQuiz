@@ -30,6 +30,9 @@ This file is part of the WebQuiz system.
 - `number`, `significant` and `complex` no longer do students' calculations: the
   answer must be a number, or a fraction if the model answer is a fraction. Use the
   new `expression` comparison to accept calculations such as `pi/2`
+- adds a `solutions` environment for worked solutions, and the `solutionafter` option
+- adds `webquiz --scorm`, which makes packages for Moodle, Canvas and other learning
+  management systems and records marks in their gradebooks
 - adds a Start again button to quizzes that do not send results to a server
 - adds effective per-quiz settings reports and installation diagnostics
 - adds direct setting queries and updates with `webquiz --settings`

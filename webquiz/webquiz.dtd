@@ -37,6 +37,7 @@
     marking_mode       (store|grade|DeFaUlT) #IMPLIED
     check_on CDATA #IMPLIED
     answer_width CDATA #IMPLIED
+    solution_after CDATA #IMPLIED
     menu_style CDATA #IMPLIED
     layout CDATA #IMPLIED
     show_progress CDATA #IMPLIED
@@ -95,7 +96,7 @@
 
 <!-- Text after a choice can be unwrapped character data or TeX4ht markup.
      The reader checks that each question has exactly one answer or choice. -->
-<!ELEMENT question (#PCDATA|text|choice|answer|alternative|when|%inline;)*>
+<!ELEMENT question (#PCDATA|text|choice|answer|alternative|when|solutions|%inline;)*>
 <!ELEMENT choice (a*,(item,feedback?,a*)+)>
 <!ATTLIST choice type (single|multiple) #REQUIRED columns CDATA #REQUIRED>
 <!ELEMENT item (symbol?,text)>
@@ -105,6 +106,7 @@
 <!ELEMENT alternative (text)>
 <!ELEMENT answer (text)>
 <!ATTLIST answer prompt (true|false) #REQUIRED comparison CDATA #REQUIRED>
+<!ELEMENT solutions (text)>
 <!ELEMENT when (text)>
 <!ATTLIST when type (right|wrong) #REQUIRED>
 <!ELEMENT text (#PCDATA)>

@@ -1,12 +1,15 @@
 """Real conversion checks for author preview/export/settings workflows."""
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import unittest
 import zipfile
 
 from latex_support import LatexTestCase, ROOT
+sys.path.insert(0, str(ROOT/'webquiz'))
+from webquiz_codec import decode_specifications
 
 
 class LatexAuthorToolsTests(LatexTestCase):
@@ -34,6 +37,47 @@ class LatexAuthorToolsTests(LatexTestCase):
             self.assertTrue(any(name.startswith('author quiz/wq-') for name in names))
             self.assertFalse(any(name.endswith(('.tex', '.pdf', '.json', '.log', '.orig')) for name in names))
         self.assertIn('This is pdfTeX', (self.directory/'.webquiz-logs/author quiz.log').read_text())
+
+    def test_scorm_package_from_real_conversion_does_not_publish_the_quiz(self):
+        source = self.write_document('scorm quiz',
+            r'''\begin{question}What is $1+1$?\answer[number]{2}
+\begin{solutions}First.
+
+Second, $1+1=2$.\end{solutions}\end{question}
+\begin{question}Pick.\begin{choice}\correct Yes \feedback Right \incorrect No\end{choice}
+\begin{solutions}Yes\end{solutions}\end{question}''', options='solutionafter=2')
+        result = self.cli('--scorm', source)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('scorm quiz-scorm.zip', result.stdout)
+        self.assertFalse(source.with_suffix('.html').exists())
+        self.assertFalse((self.directory/'scorm quiz').exists())
+        with zipfile.ZipFile(self.directory/'scorm quiz-scorm.zip') as archive:
+            names = set(archive.namelist())
+            page = archive.read('scorm quiz.html').decode()
+            data = archive.read(next(name for name in names if '/wq-' in name)).decode()
+        self.assertIn('imsmanifest.xml', names)
+        self.assertFalse(any(name.endswith(('.tex', '.json', '.log')) for name in names))
+        self.assertIn('<meta name="webquiz-scorm" content="1.2">', page)
+        self.assertNotIn('Second', page)
+        specs = decode_specifications(data, key=re.search('name="webquiz-data-key" content="([^"]+)', page)[1])
+        self.assertEqual(specs['solutionAfter'], 2)
+        self.assertRegex(specs['questions'][1]['solution'], r'(?s)^First\.\s*<p>Second, .*<math')
+        self.assertEqual(specs['questions'][2]['solution'], 'Yes')
+
+        result = self.cli('--scorm', '--marking-mode', 'grade', source)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('--scorm cannot be used with markingmode=grade', result.stdout + result.stderr)
+
+    def test_misplaced_solutions_are_reported(self):
+        solution = r'\begin{solutions}S\end{solutions}'
+        for name, body, message in (
+                ('outside', solution + r'\begin{question}Q\answer{1}\end{question}', 'must be contained in a question'),
+                ('early', r'\begin{question}Q' + solution + r'\answer{1}\end{question}', 'must come after'),
+                ('twice', r'\begin{question}Q\answer{1}' + solution*2 + r'\end{question}', 'Only one solutions')):
+            with self.subTest(name=name):
+                result = self.cli(self.write_document(name, body))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, ' '.join((result.stdout + result.stderr).split()))
 
     def test_settings_report_uses_actual_setup_and_never_publishes(self):
         source = self.write_document('effective',

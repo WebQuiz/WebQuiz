@@ -272,6 +272,10 @@ class AuthorToolsTests(unittest.TestCase):
         for arguments, message in (
                 (['--settings', 'quiz.tex', '--bundle'], '--settings cannot be combined with --bundle'),
                 (['--settings', 'quiz.tex', '--preview'], '--settings cannot be combined with --preview'),
+                (['--scorm'], '--scorm requires a quiz file'),
+                (['--scorm', '--bundle', 'quiz.tex'], '--scorm cannot be combined with --bundle'),
+                (['--scorm', '--marking-api', 'https://example.com', 'quiz.tex'], '--scorm cannot be combined with --marking-api'),
+                (['--settings', 'quiz.tex', '--scorm'], '--settings cannot be combined with --scorm'),
                 (['--bundle', '--diagnostics', 'quiz.tex'], '--bundle cannot be combined with --diagnostics')):
             with self.subTest(arguments=arguments):
                 result = subprocess.run([*command, *arguments], text=True, capture_output=True, timeout=10)

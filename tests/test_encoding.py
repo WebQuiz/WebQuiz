@@ -407,6 +407,26 @@ class EncodingTests(unittest.TestCase):
                 script = self.generate([dict(type='input', comparison=method, answer=answer)])
                 self.browser(script, 'numeric', responses=responses)
 
+    def test_solutions_do_not_give_away_marks_that_are_being_recorded(self):
+        questions = [dict(type='input', comparison='string', answer=a, solutions=f'Because <b>{a}</b>.') for a in ('one', 'two')]
+        for after, expected, options in (
+                (3, dict(practice=True), {}), (0, dict(practice=True), dict(solution_after=0)),
+                (1, dict(practice=True), dict(solution_after=1)), (3, {}, dict(submit_button=True)),
+                (3, {}, dict(time_limit=5)), (3, dict(hidden=True), dict(feedback=False))):
+            with self.subTest(after=after, **options):
+                script = self.generate(questions, **options)
+                self.assertIn('<details id="solution1"', self.generated_html)
+                self.assertNotIn('Because', self.generated_html)
+                self.browser(script, 'solutions', after=after, **expected)
+        self.generate([dict(type='input', comparison='string', answer='one')])
+        self.assertNotIn('<details', self.generated_html)
+
+    def test_private_quizzes_never_publish_solutions(self):
+        script = self.generate([dict(type='input', comparison='string', answer='one', solutions='Private reasoning')],
+                               marking_mode='grade', marking_api='https://example.com/mark', submit_button=True, feedback=False)
+        self.assertNotIn('Private reasoning', json.dumps(self.decode(script)))
+        self.assertNotIn('<details', self.generated_html)
+
     def test_start_again_clears_only_attempts_that_may_be_restarted(self):
         for finish, options in ((False, {}), (False, dict(submit_button=True)), (True, dict(submit_button=True)),
                                 (True, dict(time_limit=5)), (True, dict(time_limit=5, store='session')),

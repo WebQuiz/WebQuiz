@@ -63,6 +63,7 @@ progress             = Beantwoord {answered}/{total}
 answered             = beantwoord
 retry                = Opnieuw proberen
 start again          = Opnieuw beginnen
+solution             = Oplossing
 confirm start again  = Opnieuw beginnen? Uw antwoorden op deze quiz worden uit deze browser gewist.
 download answers     = Mijn antwoorden downloaden
 submission failed    = Uw antwoorden konden niet worden opgeslagen. Probeer het opnieuw of download een kopie.

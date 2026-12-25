@@ -17,7 +17,8 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 CHECKS = {'interface': 'browser_interface.py', 'start-page': 'browser_start_page.py',
           'reload': 'browser_reload.py', 'external-marking': 'browser_external.py',
-          'dependencies': 'browser_dependencies.py', 'author-workflows': 'browser_author.py'}
+          'dependencies': 'browser_dependencies.py', 'author-workflows': 'browser_author.py',
+          'scorm': 'browser_scorm.py'}
 
 
 def run(root=ROOT, output=None, names=None, asset_cache=None):

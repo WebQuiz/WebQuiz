@@ -84,6 +84,7 @@ async function load(overrides = {}) {
     element('submit-button').controls = [{type: 'button', disabled: false}];
     specs.questions.slice(1).forEach((q, i) => {
         for (const prefix of ['question', 'button', 'feedback']) element(prefix + (i + 1));
+        if (q.solution) element('solution' + (i + 1)).hidden = true;
     });
     specs.discussions.slice(1).forEach((d, i) => {
         element('question-' + (i + 1)); element('button-' + (i + 1));
@@ -641,6 +642,31 @@ function marker(browser, q, name) {
             browser.forms.Q1Form.elements[0].value = answer;
             browser.page.checkAnswer(1);
             assert.equal(saved().correct[1], correct, answer);
+        }
+        process.stdout.write('{}');
+        return;
+    }
+    if (input.mode === 'solutions') {
+        const shown = () => [1,2].map(q => browser.element('solution' + q).hidden === false);
+        if (specs.startPage) { browser.forms[0].elements[0].value = 'Student'; browser.page.startQuiz('name'); }
+        const check = (q, answer) => {
+            browser.forms['Q' + q + 'Form'].elements[0].value = answer; browser.forms['Q' + q + 'Form'].input();
+            browser.page.checkAnswer(q);
+        };
+        assert.deepEqual(shown(), [input.after === 0, input.after === 0]);
+        check(1, 'one');
+        assert.equal(shown()[0], !input.hidden && !specs.timeLimit);
+        for (let attempt = 1; attempt <= 4; attempt++) {
+            check(2, 'wrong' + attempt);
+            assert.equal(shown()[1], !!input.practice && attempt >= input.after, 'attempt ' + attempt);
+        }
+        if (!input.hidden) {
+            if (!input.practice) await browser.page.submitQuiz();
+            assert.deepEqual(shown(), [true, true]);
+            assert.equal(browser.element('solution2').children.length, 1);
+            assert.equal(browser.element('solution2').children[0].innerHTML, 'Because <b>two</b>.');
+            browser = await load();
+            assert.deepEqual(shown(), [true, true]); // a reload keeps it
         }
         process.stdout.write('{}');
         return;

@@ -64,6 +64,7 @@ progress             = Zodpovězeno {answered}/{total}
 answered             = zodpovězeno
 retry                = Zkusit znovu
 start again          = Začít znovu
+solution             = Řešení
 confirm start again  = Začít znovu? Vaše odpovědi v tomto kvízu budou z tohoto prohlížeče vymazány.
 download answers     = Stáhnout mé odpovědi
 submission failed    = Odpovědi se nepodařilo uložit. Zkuste to znovu nebo si stáhněte kopii.

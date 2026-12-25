@@ -154,6 +154,11 @@ class MakeWebQuiz(object):
         self.check_author_values()
         if getattr(self.options, 'report_settings', False):
             return
+        if getattr(self.options, 'scorm', False):
+            if self.quiz.marking_mode == 'grade':
+                self.webquiz_error('--scorm cannot be used with markingmode=grade: a learning management system '
+                                   'records marks that are calculated in the browser')
+            self.quiz.marking_api = ''  # the learning management system records the marks instead
         self.configure_output_directories()
         if self.quiz.marking_mode == 'grade':
             if not self.quiz.marking_api.strip():
@@ -227,7 +232,9 @@ class MakeWebQuiz(object):
             self.public_outputs[self.html_path] = page.encode('utf-8')
             self.public_outputs[(self.web_directory / self.specifications_path).resolve()] = self.quiz_specifications.encode('ascii')
             try:
-                webquiz_author.public_files(self)
+                # A SCORM package brings its own assets and checks them itself.
+                if not getattr(self.options, 'scorm', False):
+                    webquiz_author.public_files(self)
             except (OSError, ValueError) as error:
                 self.webquiz_error('Local resource check failed: ' + str(error))
             if getattr(self.options, 'check_marking', False):
@@ -818,6 +825,8 @@ class MakeWebQuiz(object):
                 content_json = json.dumps(content, ensure_ascii=False, sort_keys=True,
                                           separators=(',', ':')).encode('utf-8')
                 wq['contentSignature'] = hashlib.sha256(content_json).hexdigest()
+            if any(getattr(question, 'solutions', '') for question in self.quiz.question_list) and not external:
+                wq['solutionAfter'] = getattr(self.quiz, 'solution_after', 3)
             key_questions = []
             api_config = external or bool(self.quiz.marking_api)
             if api_config:
@@ -859,6 +868,11 @@ class MakeWebQuiz(object):
                             if key not in ('answer', 'alternatives', 'comparison')}
                 else:
                     spec['feedback'] = self.question_feedback(question, i + 1)
+                    solution = getattr(question, 'solutions', '')
+                    if solution:
+                        if webquiz_util.html_direction(self.language) == 'rtl':
+                            solution = webquiz_util.isolate_math(solution)
+                        spec['solution'] = solution
                 wq['questions'].append(spec)
 
             if api_config:
@@ -995,7 +1009,10 @@ class MakeWebQuiz(object):
                     question_number=f'{self.language.question} {qnum+1}. ',
                     number_class='question-label' if self.quiz.one_page else 'visually-hidden',
                     display=display,
-                    question=self.print_question(quiz_question, qnum + 1)
+                    question=self.print_question(quiz_question, qnum + 1),
+                    solution=webquiz_templates.question_solution.format(
+                        qnum=qnum + 1, solution=self.language['solution'])
+                        if getattr(quiz_question, 'solutions', '') and self.quiz.marking_mode != 'grade' else ''
                 )
                 for (qnum, quiz_question) in enumerate(self.quiz.question_list))
 

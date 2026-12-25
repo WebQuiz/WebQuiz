@@ -12,6 +12,7 @@ r"""
     <Andrew.Mathas@sydney.edu.au>
 ------------------------------------------------------------------------------
 """
+import hashlib
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -180,9 +181,55 @@ def public_files(build, *, preview_assets=False, local_assets=False):
     return files
 
 
-def write_bundle(build, files):
+def scorm_files(build, *, local_assets=False):
+    """Turn one build into a SCORM 1.2 package for a learning management system.
+
+    The package carries its own copy of the matching WebQuiz script and style.
+    Nothing is published: only the in-memory page is marked as a SCORM page.
+    """
+    files = public_files(build, preview_assets=True, local_assets=local_assets)
+    if not any(name.startswith('__webquiz_assets__/javascript/') for name in files):
+        raise ValueError('Matching local WebQuiz assets were not found; install the complete WebQuiz package')
+    page = build.html_path.name
+    text = files[page].decode('utf-8')
+    if '</head>' not in text:
+        raise ValueError('The quiz page has no </head> tag')
+    files[page] = text.replace('</head>', '  <meta name="webquiz-scorm" content="1.2">\n</head>', 1).encode('utf-8')
+    files.pop('quizindex.js', None)
+    files.pop('imsmanifest.xml', None)
+    title = escape(' '.join(build.quiz.title.split()) or build.html_path.stem)
+    identifier = 'webquiz-' + hashlib.sha256(build.html_path.stem.encode('utf-8')).hexdigest()[:16]
+    resources = '\n'.join('      <file href="' + escape(quote(name)) + '"/>' for name in sorted(files))
+    files['imsmanifest.xml'] = f'''<?xml version="1.0" encoding="UTF-8"?>
+<manifest identifier="{identifier}" version="1.0"
+    xmlns="http://www.imsproject.org/xsd/imscp_rootv1p1p2"
+    xmlns:adlcp="http://www.adlnet.org/xsd/adlcp_rootv1p2">
+  <metadata>
+    <schema>ADL SCORM</schema>
+    <schemaversion>1.2</schemaversion>
+  </metadata>
+  <organizations default="webquiz">
+    <organization identifier="webquiz">
+      <title>{title}</title>
+      <item identifier="quiz" identifierref="quiz-page" isvisible="true">
+        <title>{title}</title>
+      </item>
+    </organization>
+  </organizations>
+  <resources>
+    <resource identifier="quiz-page" type="webcontent" adlcp:scormtype="sco" href="{escape(quote(page))}">
+{resources}
+    </resource>
+  </resources>
+</manifest>
+'''.encode('utf-8')
+    return files
+
+
+def write_bundle(build, files, destination=None):
     """Atomically replace a compact, public-only ZIP alongside the built page."""
-    destination = build.html_path.with_name(build.html_path.stem + '-upload.zip')
+    if destination is None:
+        destination = build.html_path.with_name(build.html_path.stem + '-upload.zip')
     temporary = None
     try:
         with tempfile.NamedTemporaryFile(dir=destination.parent, prefix='.webquiz-upload-',
@@ -289,7 +336,7 @@ def watch_inputs(build, command):
                 any(part.startswith('.') for part in relative.parts) or
                 relative.parts[0] in (build.quiz_name, '__webquiz_assets__', 'build') or
                 path.suffix.lower() not in extensions or
-                path == build.html_path or path.name.endswith(('-upload.zip', '-good.png', '-test.png', '-diff.png'))):
+                path == build.html_path or path.name.endswith(('-upload.zip', '-scorm.zip', '-good.png', '-test.png', '-diff.png'))):
             continue
         if path.is_file():
             paths.add(path)

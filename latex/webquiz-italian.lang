@@ -63,6 +63,7 @@ progress             = Risposte date: {answered}/{total}
 answered             = risposta data
 retry                = Riprova
 start again          = Ricomincia
+solution             = Soluzione
 confirm start again  = Ricominciare? Le risposte a questo quiz verranno cancellate da questo browser.
 download answers     = Scarica le mie risposte
 submission failed    = Non è stato possibile salvare le risposte. Riprova o scarica una copia.

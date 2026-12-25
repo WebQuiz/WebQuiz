@@ -271,7 +271,8 @@ class QuizHandler(xml.sax.ContentHandler, xml.sax.handler.LexicalHandler):
         self.question_list.append(
             Data(text = '',      # The text of the question
                 type = None,    # input, or single or multiple choice
-                after_text = '' # text at end of question
+                after_text = '', # text at end of question
+                solutions = ''   # worked solution
             )
         )
 
@@ -379,6 +380,17 @@ class QuizHandler(xml.sax.ContentHandler, xml.sax.handler.LexicalHandler):
             self.webquiz_debug('After_text is now {}'.format(self.question_list[-1].after_text))
             self.text = ''
         self.current_tags[-1] = 'feedback_'+attributes.get('type')
+
+    def start_solutions(self, attributes):
+        if not self.question_list or self.question_list[-1].type is None:
+            self.webquiz_error('solutions must follow the answer or choice in a question')
+        if self.question_list[-1].solutions:
+            self.webquiz_error('Only one solutions element per question is allowed')
+        self.question_list[-1].after_text += ' ' + self.text.strip() if self.text.strip() else ''
+        self.text = ''
+
+    def end_solutions(self):
+        self.question_list[-1].solutions = self.text.strip()
 
     #---- end of start elements ---------------------------------------------
 

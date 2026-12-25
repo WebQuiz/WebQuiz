@@ -237,9 +237,12 @@ index_item = r'''<li><a href="{url}">{title}</a></li>'''
 # now we come to the question wrappers
 question_wrapper = r'''<div id="question{qnum}" class="question" style="display:{display};" {attempt_state}>
       <h2 id="question{qnum}-heading" class="{number_class}">{question_number}</h2>{question}
-      <div id="feedback{qnum}" class="answer" aria-live="polite"></div>
+      <div id="feedback{qnum}" class="answer" aria-live="polite"></div>{solution}
       </div>
 '''
+
+question_solution = r'''
+      <details id="solution{qnum}" class="solution" hidden><summary>{solution}</summary></details>'''
 
 question_text = r'''  <div id="question{qnum}-text" class="question-text">{question_text}</div>
       <form id="Q{qnum}Form" onSubmit="return submitAnswer({qnum});">

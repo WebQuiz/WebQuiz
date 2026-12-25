@@ -446,6 +446,14 @@ input[type="text"] {
 }
 .input-button:hover, .submit-button:hover, .start-button input:hover { background: var(--wq-button-hover); }
 input:disabled { cursor: default; opacity: 0.65; }
+.solution {
+    margin: 1rem 0;
+    padding: 0.5rem 1rem;
+    border: 1px solid var(--wq-control-border);
+    border-radius: 0.4rem;
+    background: var(--wq-panel);
+    summary { min-height: 1.75rem; cursor: pointer; font-weight: 600; color: var(--wq-heading); }
+}
 .start-button { margin-top: 1rem; }
 // Zero specificity lets an author's own stylesheet set a different backing.
 :where(.quiz-questions) img, :where(.quiz-questions) object { background: var(--wq-image-background); }
