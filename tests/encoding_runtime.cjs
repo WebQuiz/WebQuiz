@@ -643,6 +643,33 @@ function marker(browser, q, name) {
         process.stdout.write('{}');
         return;
     }
+    if (input.mode === 'completed_feedback') {
+        if (specs.startPage) {
+            browser.forms[0].elements[0].value = 'Student';
+            browser.page.startQuiz('name');
+        }
+        const answer = () => {
+            browser.forms.Q1Form.elements[0].value = 'wrong'; browser.forms.Q1Form.change();
+            browser.forms.Q2Form.elements[1].checked = true; browser.forms.Q2Form.change();
+        };
+        const shown = () => [1,2,3].map(q => browser.element('feedback' + q).innerHTML);
+        const feedback = specs.questions.map(question => question && question.feedback);
+        const expected = input.hidden ? ['', '', ''] :
+            [feedback[1].q1false, feedback[2].q2feedback2, feedback[3].q3feedback1];
+        answer();
+        if (specs.timeLimit) browser.page.checkAnswer(1);
+        assert.deepEqual(shown(), ['', '', '']);
+        await browser.page.submitQuiz();
+        assert.equal(saved().completed, true);
+        assert.deepEqual(shown(), expected);
+        assert.ok(!saved().currentFeedbackTag);
+        if (!specs.onePage) { browser.page.gotoQuestion(2); browser.page.gotoQuestion(1); }
+        assert.deepEqual(shown(), expected); // navigation must not clear it
+        browser = await load();
+        assert.deepEqual(shown(), expected); // nor must a reload
+        process.stdout.write('{}');
+        return;
+    }
     if (input.mode === 'shuffle_parts') {
         if (input.choiceLabels) {
             for (const form of Object.values(browser.forms)) {

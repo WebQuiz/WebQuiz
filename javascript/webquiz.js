@@ -506,6 +506,8 @@ function showFeedback(tag) {
             for (const part of WQ.partOrder[qnum]) list.appendChild(items[part]);
         }
     }
+    // A completed quiz cannot be tried again.
+    if (WQ.completed) container.querySelector('.try-again')?.remove();
     if (container.firstElementChild) container.firstElementChild.style.display = 'block';
     container.style.display = 'block';
     WQ.currentFeedback = container;
@@ -514,6 +516,20 @@ function showFeedback(tag) {
     // Feedback can contain mathematics that was absent at initial typesetting.
     if (window.MathJax && window.MathJax.Hub) {
         window.MathJax.Hub.Queue(['Typeset', window.MathJax.Hub, container]);
+    }
+}
+
+// Once a quiz is complete its answers are locked, so each question can carry
+// its own feedback. This does not depend on which question is displayed.
+function showCompletedFeedback() {
+    if (!WQ.feedback || WQ.externalMarking || !WQ.completed) return;
+    hideFeedback();
+    for (let q = 1; q <= WQ.qTotal; q++) {
+        const tag = gradeQuestion(q, true)?.tag;
+        if (tag) showFeedback(tag);
+        // Release this container so that the next question does not clear it.
+        WQ.currentFeedback = null;
+        WQ.currentFeedbackTag = null;
     }
 }
 
@@ -670,6 +686,14 @@ function significantKey(value, figures) {
     return (value < 0 ? '-' : '') + digits.padEnd(figures, '0') + 'e' + exponent;
 }
 
+// Expressions such as 0.1+0.2 differ from their exact values in the last few
+// digits. Ignore that rounding noise, but keep whole numbers exact.
+function sameNumber(a, b) {
+    if (a === b) return true;
+    if (Number.isSafeInteger(a) && Number.isSafeInteger(b)) return false;
+    return Math.abs(a - b) <= (b === 0 ? 1e-15 : 1e-12 * Math.abs(b));
+}
+
 function compareSignificant(ans, val) {
     const evaluate = math.evaluate || math.eval;
     const a = evaluate(String(ans)), b = evaluate(String(val));
@@ -677,7 +701,7 @@ function compareSignificant(ans, val) {
         !Number.isFinite(a) || !Number.isFinite(b)) return false;
     const literal = /^[+-]?(\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.exec(String(val).trim());
     // Expressions have no written precision; zero has no significant digits.
-    if (!literal || b === 0) return a === b;
+    if (!literal || b === 0) return sameNumber(a, b);
     const figures = literal[1].replace('.', '').replace(/^0+/, '').length;
     return significantKey(a, figures) === significantKey(b, figures);
 }
@@ -701,20 +725,20 @@ var compare = {
                return /^[+-]?\d+$/.test(a) && /^[+-]?\d+$/.test(b) && BigInt(a) === BigInt(b);
              },
   'lowercase':  function(ans, val) {//convert to lowercase string and compare
-               return val==String(ans).toLowerCase();
+               return String(val).trim() === String(ans).trim().toLowerCase();
              },
   'normalised': function(ans, val) {
-               return normalisedText(ans) === normalisedText(val);
+               return normalisedText(ans).trim() === normalisedText(val).trim();
              },
   'significant': compareSignificant,
   'number':  function(ans, val) {// compare as numbers
                const evaluate = math.evaluate || math.eval;
                const a = evaluate(String(ans)), b = evaluate(String(val));
                return typeof a === 'number' && typeof b === 'number' &&
-                   Number.isFinite(a) && Number.isFinite(b) && a === b;
+                   Number.isFinite(a) && Number.isFinite(b) && sameNumber(a, b);
              },
-  'string':  function(ans, val) {// compare as strings
-               return val==String(ans);
+  'string':  function(ans, val) {// compare as strings, ignoring outer spaces
+               return String(val).trim() === String(ans).trim();
              }
 };
 
@@ -770,7 +794,7 @@ function gradeQuestion(qnum, savedAnswer = false) {
         return {answer: selected, answered: selected.length > 0 || question.answer.length === 0,
                 correct: badAnswers.length === 0,
                 tag: 'q' + qnum + 'feedback' + (badAnswers.length === 0 ? 0 :
-                    1 + badAnswers[Math.floor(Math.random() * badAnswers.length)])};
+                    1 + badAnswers[savedAnswer ? 0 : Math.floor(Math.random() * badAnswers.length)])};
     }
     return null;
 }
@@ -1465,6 +1489,7 @@ function restartQuiz() {
     }
     if (isQuestionNumber(WQ.currentQ)) history.replaceState(WQ.currentQ, '', '');
     if (WQ.completed) {
+        showCompletedFeedback();
         renderCompletion();
         if (WQ.markingApi && !WQ.submitted) return submitQuiz();
     } else {
@@ -1526,7 +1551,7 @@ function finishQuiz() {
         } else if (!gradeAllQuestions(expired)) return false;
         if (expired) for (let q = 1; q <= WQ.qTotal; q++) restoreStudentAnswer(q);
         WQ.completed = true;
-        hideFeedback();
+        showCompletedFeedback();
         saveQuizData();
     }
     renderCompletion();

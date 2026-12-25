@@ -640,7 +640,7 @@
 
   The following quiz has one question, where students type in their
   answer. Their answer is compared with the correct answer as a string,
-  which it must match exactly:
+  which it must match, including capital letters:
     \InputLatexCode{answer}
     \macroIndex{answer}\CrossIndex{question environment}*{answer}
     \CrossIndex{question environment}*{answer*}
@@ -671,18 +671,21 @@
     answer is compared with the correct answer; the default is
     \LaTeXCode|string|. The starred form changes only the label before
     the input box, not how the answer is marked. The comparison types
-    are:
+    are listed below. \WebQuiz reports an error if the correct answer is
+    not suitable for its comparison type, such as
+    \LaTeXCode|\answer[integer]{x+1}|. Write the answer as students will
+    type it, without \LaTeXCode|$| signs.
 
     \begin{center}
     \begin{tabular}{@{}p{0.21\linewidth}p{0.71\linewidth}@{}}
       \toprule
       Method & What the quiz accepts\\
       \midrule
-      \LaTeXCode|string| & The exact text, including case.\\
+      \LaTeXCode|string| & The same text, including case.\\
       \LaTeXCode|lowercase| & Text that matches without distinguishing upper and lower case.\\
       \LaTeXCode|normalised| & Text allowing equivalent Unicode characters and straight or curly quotation marks.\\
       \LaTeXCode|integer| & An integer written directly, rather than a calculation.\\
-      \LaTeXCode|number| & An expression with the same numerical value, using strict comparison.\\
+      \LaTeXCode|number| & An expression with the same numerical value, without rounding or a tolerance.\\
       \LaTeXCode|significant| & A value that agrees after rounding to the model answer's significant figures.\\
       \LaTeXCode|complex| & A complex number with the same real and imaginary parts.\\
       \bottomrule
@@ -745,9 +748,9 @@
       The answer is given in the \LaTeX{} file as $3/4$, and the
       equivalent decimal $0.75$ is accepted. This comparison does not
       round or allow a tolerance: $\mathtt{0.971}$ is not the same as
-      $\mathtt{0.97}$. Floating point arithmetic can also introduce
-      small differences, so $\mathtt{0.3}$ is not guaranteed to agree
-      with $\mathtt{0.1+0.2}$. Use the significant-figures comparison
+      $\mathtt{0.97}$. The tiny differences caused by a computer's
+      floating point arithmetic are ignored, so $\mathtt{0.1+0.2}$ is
+      accepted for $\mathtt{0.3}$. Use the significant-figures comparison
       below when the precision of the model answer should decide whether
       two numbers agree.
     \end{heading}
@@ -793,19 +796,20 @@
       letter typed with a separate combining accent (technically, this
       uses Unicode NFC normalisation).
 
-      Case, accents and whitespace still matter, so \BashCode|Paris| and
+      Case, accents and the spaces between words still matter, so \BashCode|Paris| and
       \BashCode|paris| are different answers. This comparison is useful
       when \TeX{} has turned an apostrophe in the model answer into a
       curly one, but students type a straight apostrophe on their
-      keyboard. The default \LaTeXCode|string| comparison requires an
-      exact match.
+      keyboard. The default \LaTeXCode|string| comparison treats these
+      as different.
     \end{heading}
 
     \begin{heading}[string comparison]
     This is the default, so \LaTeXCode|\answer{word}| and
     \LaTeXCode|\answer[string]{word}| are equivalent. The student's
-    answer is correct only if it matches the quiz answer exactly,
-    including case.
+    answer is correct only if it matches the quiz answer, including
+    case. Spaces before and after the answer are ignored, as they are
+    in every comparison.
     \InputLatexCode{answer-string}
     \ScreenShot[0.64]{A question with a string answer}{answer-string}
     \CrossIndex*{answer}{string}
@@ -1378,6 +1382,10 @@
       separatepages, showprogress, showsidemenu, store, submit,
       theme, thememenu, tikz, time, webdirectory
     \end{latexcode}
+    You can also use the options of the standard \LaTeXCode|article| class,
+    such as \LaTeXCode|12pt|. \WebQuiz warns you about any option that
+    nothing recognises, which is usually a misspelling.
+
     By default, the online quiz displays one question at a time and
     students can check their answers as they go. The options change this
     without changing the questions. Some common examples:
@@ -1514,7 +1522,10 @@
     \LaTeXCode|nofeedback|. This hides the feedback, and the control then
     moves through every question, including those already answered
     correctly. In a timed quiz, feedback is withheld while the timer is
-    running, whatever this option says.
+    running, whatever this option says. Once a quiz has been submitted, or
+    its time has run out, each question shows the feedback for the
+    student's answer, unless \LaTeXCode|nofeedback| is used or the quiz is
+    marked privately.
 
     \item[fixedorder=true,false]
     \CrossIndex{document class options}{fixedorder}

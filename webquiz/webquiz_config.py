@@ -17,6 +17,7 @@ Read WebQuiz configuration without loading TeX or conversion modules.
 """
 import json
 import os
+from difflib import get_close_matches
 from pathlib import Path
 import re
 import warnings
@@ -26,6 +27,17 @@ import warnings
 # described in tools/README.md; changing the major version changes its API.
 DEFAULT_MATHJAX_URL = 'https://cdnjs.cloudflare.com/ajax/libs/mathjax/2.7.1/MathJax.js'
 DEFAULT_MATHJS_URL = 'https://cdnjs.cloudflare.com/ajax/libs/mathjs/5.4.0/math.min.js'
+
+
+# The compiled css/webquiz-*.css files; tests/test_themes.py keeps these in step.
+THEMES = ('blue', 'contrast', 'darkblue', 'darkcontrast', 'darkred', 'default',
+          'earthy', 'fresh', 'light', 'lively', 'muted', 'sleek', 'spring', 'vibrant')
+
+
+def suggestion(value, choices):
+    """Return ' Did you mean ...?' when a misspelling has an obvious correction."""
+    matches = get_close_matches(value.lower(), choices, n=1, cutoff=0.6)
+    return f' Did you mean {matches[0]}?' if matches else ''
 
 
 def find_user_rcfile():

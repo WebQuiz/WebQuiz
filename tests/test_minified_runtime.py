@@ -20,7 +20,7 @@ class MinifiedRuntimeTests(unittest.TestCase):
             runtime=ROOT / 'javascript/webquiz.min.js', **data)
 
     test_unicode_and_json = test_encoding.EncodingTests.test_multilingual_answers_and_json_escaping
-    test_numeric_precision = test_encoding.EncodingTests.test_significant_figures_comparison_keeps_number_comparison_strict
+    test_numeric_precision = test_encoding.EncodingTests.test_comparisons_ignore_rounding_noise_and_outer_spaces_only
     test_choices_and_saved_progress = test_encoding.EncodingTests.test_choices_grading_and_reload_of_zero_index
     test_shuffled_feedback = test_encoding.EncodingTests.test_shuffled_choices_keep_grading_feedback_and_saved_answers_together
     test_json_submission_and_recording = test_encoding.EncodingTests.test_timed_unicode_submission_and_date_reload

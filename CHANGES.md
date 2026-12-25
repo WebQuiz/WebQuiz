@@ -24,6 +24,9 @@ This file is part of the WebQuiz system.
   `thememenu=false` removes, and the `contrast` and `darkcontrast` themes
 - accepts alternative model answers with `\accept`
 - rebuilds local previews after source edits and bundles local mathematics assets
+- shows feedback when a timed or submitted quiz is complete
+- reports unknown class options and themes, and model answers that cannot be marked
+- ignores spaces around answers, and floating-point rounding in `number` answers
 - adds effective per-quiz settings reports and installation diagnostics
 - adds direct setting queries and updates with `webquiz --settings`
 - adds a JSON marking API with private answer keys and CSV result recording

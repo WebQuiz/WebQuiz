@@ -91,15 +91,15 @@ class ChoiceReviewTests(unittest.TestCase):
             ('o\'brien says "Café".', False),
             ('O\'Brien says "Cafe".', False),
             ('O\'Brien  says "Café".', False),
-            (' O\'Brien says "Café".', False),
-            ('O\'Brien says "Café". ', False),
+            (' O\'Brien says "Café".', True),
+            ('O\'Brien says "Café". ', True),
             ('O\'Brien says "Café"', False),
         ]
         for comparison in ('normalised', 'string', 'lowercase'):
             with self.subTest(comparison=comparison):
                 script = self.generate([dict(type='input', comparison=comparison, answer=model)])
                 cases = responses if comparison == 'normalised' else [
-                    (answer, answer.lower() == model.lower() if comparison == 'lowercase' else answer == model)
+                    (answer, answer.strip().lower() == model.lower() if comparison == 'lowercase' else answer.strip() == model)
                     for answer, _ in responses]
                 if comparison == 'lowercase':
                     cases.append((model.upper(), True))

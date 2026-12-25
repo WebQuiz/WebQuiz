@@ -44,7 +44,7 @@ Who?\answer[normalised]{O'Brien}\whenRight Yes.\whenWrong Try again.
         self.assertEqual(spec['questions'][1]['answer'], 'O’Brien')
         script = read_script(self.directory / 'normalised-answer/wq-normalised-answer.js')
         test_encoding.EncodingTests.browser(self, script, 'numeric',
-            responses=[["O'Brien", True], ['O’Brien', True], ['O’brien', False], [" O'Brien", False]])
+            responses=[["O'Brien", True], ['O’Brien', True], ['O’brien', False], [" O'Brien", True]])
 
     def test_formatted_and_mathematical_choice_labels_survive_native_conversion(self):
         self.write_document('formatted-labels', r'''

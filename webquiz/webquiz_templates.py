@@ -267,7 +267,7 @@ multiple_item = '''<td><input type="checkbox" id="Q{qnum}option{part}" aria-labe
 '''
 
 tf_feedback_text = r'''
-        <div id="q{choice}{feedback}" class="feedback"><em class="dazzle">{correct_answer}</em> <em>{answer2}</em>
+        <div id="q{choice}{feedback}" class="feedback"><em class="dazzle">{correct_answer}</em> <em class="try-again">{answer2}</em>
            <div>{text}</div>
         </div>'''
 single_feedback = r'''

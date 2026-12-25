@@ -375,7 +375,7 @@ class EncodingTests(unittest.TestCase):
                                one_page=True, discussions=['Introduction'])
         self.browser(script, 'onepage_order')
 
-    def test_significant_figures_comparison_keeps_number_comparison_strict(self):
+    def test_comparisons_ignore_rounding_noise_and_outer_spaces_only(self):
         cases = [
             ('significant', '0.300', [('0.1+0.2', True), ('0.3004', True), ('0.301', False), ('0.2994', False)]),
             ('significant', '0.97', [('0.971', True), ('0.974', True), ('0.975', False)]),
@@ -385,13 +385,26 @@ class EncodingTests(unittest.TestCase):
             ('significant', '0.000', [('0', True), ('-0', True), ('0.00001', False)]),
             ('significant', '3/4', [('0.75', True), ('0.751', False)]),
             ('significant', '0.0000120', [('0.00001204', True), ('0.0000121', False)]),
-            ('number', '0.3', [('0.3', True), ('0.1+0.2', False)]),
+            ('number', '0.3', [('0.3', True), ('0.1+0.2', True), ('0.300001', False)]),
+            ('number', '0', [('0.1+0.2-0.3', True), ('0.0001', False)]),
+            ('number', '9007199254740991', [('9007199254740990', False)]),
+            ('number', '1.6e-19', [('1.7e-19', False), ('0', False)]),
+            ('string', 'New York', [(' New York ', True), ('New  York', False), ('new york', False)]),
+            ('lowercase', 'Paris', [('PARIS ', True)]),
+            ('normalised', "O'Brien", [(' O\u2019Brien', True)]),
             ('significant', '0.300', [('Infinity', False), ('NaN', False), ('[0.3]', False), ('bad syntax', False)]),
         ]
         for method, answer, responses in cases:
             with self.subTest(method=method, answer=answer):
                 script = self.generate([dict(type='input', comparison=method, answer=answer)])
                 self.browser(script, 'numeric', responses=responses)
+
+    def test_feedback_is_available_once_a_quiz_is_complete(self):
+        for options in (dict(time_limit=5), dict(submit_button=True), dict(time_limit=5, one_page=True)):
+            with self.subTest(**options):
+                self.browser(self.lifecycle_quiz(**options), 'completed_feedback')
+        with self.subTest(feedback=False):
+            self.browser(self.lifecycle_quiz(time_limit=5, feedback=False), 'completed_feedback', hidden=True)
 
     def test_shuffled_choices_keep_grading_feedback_and_saved_answers_together(self):
         questions = [dict(type='single', columns=2, items=[SimpleNamespace(correct=c)

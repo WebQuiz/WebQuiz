@@ -14,7 +14,7 @@ class NormalisedTextTests(unittest.TestCase):
             ("O’Brien", "O'Brien", True), ('‘école’', "'e\u0301cole'", True),
             ('“Bonjour”', '"Bonjour"', True), ('Å', 'A\u030a', True),
             ('école', 'École', False), ('école', 'ecole', False),
-            ('école', ' école', False), ('well–known', 'well-known', False),
+            ('école', ' école ', True), ('well–known', 'well-known', False),
             ('①', '1', False), ('one two', 'one  two', False),
             ('école', '', False)]:
             question = dict(type='input', comparison='normalised', answer=answer)
@@ -24,7 +24,7 @@ class NormalisedTextTests(unittest.TestCase):
                 grading.validate_answer_key(key, marking=True)
                 self.assertEqual(grading.compare_answer(response, question), expected)
                 exact = {**question, 'comparison': 'string'}
-                self.assertEqual(grading.compare_answer(response, exact), answer == response)
+                self.assertEqual(grading.compare_answer(response, exact), answer == response.strip())
 
 
 if __name__ == '__main__':

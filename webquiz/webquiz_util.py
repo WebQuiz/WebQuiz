@@ -134,6 +134,11 @@ def webquiz_error(debugging, msg, err=None):
     sys.exit(1)
 
 
+def webquiz_warning(msg):
+    """Report a likely mistake without stopping; keep it out of piped output."""
+    print('WebQuiz warning: ' + msg, file=sys.stderr, flush=True)
+
+
 ###############################################################################
 def restrict_windows_path(path):
     """Apply an owner/SYSTEM/Administrators-only inheritable NTFS ACL.

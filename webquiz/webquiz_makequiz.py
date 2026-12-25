@@ -151,6 +151,7 @@ class MakeWebQuiz(object):
             self.htlatex_quiz_file()
 
         self.read_xml_file()
+        self.check_author_values()
         if getattr(self.options, 'report_settings', False):
             return
         self.configure_output_directories()
@@ -238,6 +239,51 @@ class MakeWebQuiz(object):
                     self.webquiz_error('Private marking check failed: ' + str(error))
         else:
             self.publish_web_page(page)
+
+    def check_author_values(self):
+        """Report values that LaTeX accepts but that would break the web page."""
+        from webquiz_config import THEMES, suggestion
+        from webquiz_grading import model_answer_problem
+        theme = getattr(self.quiz, 'theme', 'default')
+        if theme not in THEMES:
+            message = f'unknown theme "{theme}".' + suggestion(theme, THEMES) + ' The themes are: ' + ', '.join(THEMES)
+            # A site that hosts its own WebQuiz files can add its own themes.
+            if (getattr(self.settings, 'origins', {}).get('webquiz_url', 'default') == 'default'
+                    and 'webquiz_url' not in getattr(self.settings, 'cli_overrides', {})):
+                self.webquiz_error(message)
+            webquiz_util.webquiz_warning(message)
+        problems = []
+        for number, question in enumerate(getattr(self.quiz, 'question_list', ()), 1):
+            if question.type != 'input':
+                continue
+            for answer in [question.answer, *getattr(question, 'alternatives', ())]:
+                problem = model_answer_problem(answer, question.comparison)
+                if problem is None:
+                    continue
+                shown = re.sub(r'\s+', ' ', re.sub(r'<!--.*?-->|<[^>]*>', '', answer)).strip() if '<math' in answer else answer
+                message = f'question {number}: the {question.comparison} answer "{shown}" {problem[1]}'
+                if problem[0]:
+                    problems.append(message)
+                else:
+                    webquiz_util.webquiz_warning(message)
+        if problems:
+            self.webquiz_error('\n  '.join(problems))
+
+    def warn_unused_options(self, log_text):
+        """Report class options that neither LaTeX nor any package has used."""
+        from webquiz_config import suggestion
+        unused = re.search(r'Unused global option\(s\):\s*\[(.*?)\]\.', log_text, re.S)
+        if not unused:
+            return
+        try:
+            class_file = Path(webquiz_util.kpsewhich('webquiz.cls')).read_text(encoding='utf-8', errors='replace')
+        except (OSError, subprocess.CalledProcessError):
+            class_file = ''
+        known = set(re.findall(r'^ +([a-z]+)/\.(?:code|initial|is choice)', class_file, re.M))
+        for option in re.sub(r'\s+', '', unused[1]).split(','):
+            name = option.split('=')[0]
+            webquiz_util.webquiz_warning(f'the document class option "{name}" is unknown and has no effect.'
+                                         + suggestion(name, known))
 
     def configure_output_directories(self):
         """Resolve output roots independently of the isolated TeX workspace."""
@@ -524,6 +570,8 @@ class MakeWebQuiz(object):
             if result.returncode != 0:
                 self.webquiz_error(f'make4ht failed for {self.quiz_file}.tex (exit {result.returncode})'
                                   + '\n  Full log: ' + str(saved_log))
+
+            self.warn_unused_options(log_text)
 
             # Stage the compiled stylesheet with the other quiz resources.
             css_file = build_directory / (compile_name + '.css')

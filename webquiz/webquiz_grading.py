@@ -153,11 +153,57 @@ def evaluate_complex(expression):
     raise ValueError('Unsupported complex number')
 
 
+def same_number(actual, expected):
+    """Ignore floating-point noise, but keep whole numbers exact."""
+    if actual == expected:
+        return True
+    if all(value.is_integer() and abs(value) < 2 ** 53 for value in (actual, expected)):
+        return False
+    return abs(actual - expected) <= (1e-15 if expected == 0 else 1e-12 * abs(expected))
+
+
+# Names that mathjs evaluates to a real number without calling a function.
+MATHJS_CONSTANTS = {'pi', 'PI', 'e', 'E', 'tau', 'phi', 'LN2', 'LN10', 'LOG2E',
+                    'LOG10E', 'SQRT1_2', 'SQRT2'}
+
+
+def model_answer_problem(answer, comparison):
+    """Return (fatal, message) for a model answer that cannot be marked.
+
+    mathjs accepts more than evaluate_number does, such as 2pi and 5!. Reject
+    only models that neither can evaluate, and warn about any other failure.
+    """
+    if '<math' in answer:
+        return True, 'contains typeset mathematics, which students cannot type: write it without $ signs'
+    if comparison == 'integer':
+        if INTEGER.fullmatch(answer.strip()):
+            return None
+        return True, 'is not an integer, such as 42'
+    if comparison == 'complex':
+        try:
+            evaluate_complex(answer)
+        except ValueError:
+            return True, 'is not a complex number, such as 2+3i'
+        return None
+    if comparison not in ('number', 'significant'):
+        return None
+    try:
+        evaluate_number(answer)
+        return None
+    except ValueError:
+        pass
+    text = re.sub(r'(?<![A-Za-z_])' + DECIMAL, ' ', answer)
+    names = set(re.findall(r'[A-Za-z_][A-Za-z0-9_]*', text)) - MATHJS_CONSTANTS - {'mod'}
+    if not answer.isascii() or (names and '(' not in answer and '/' not in answer):
+        return True, 'is not a number, such as 1.5 or 3/4'
+    return False, 'could not be checked: make sure that this question works in the web page'
+
+
 def significant_equal(response, answer):
     actual, expected = evaluate_number(response), evaluate_number(answer)
     match = LITERAL.fullmatch(answer.strip())
     if not match or expected == 0:
-        return actual == expected
+        return same_number(actual, expected)
     # The exponent does not contribute to the precision written in the model.
     mantissa = re.split('[eE]', match[2])[0]
     figures = len(mantissa.replace('.', '').lstrip('0'))
@@ -189,11 +235,11 @@ def compare_answer(response, question):
         return False
     comparison = question['comparison']
     if comparison == 'string':
-        return response == expected
+        return response.strip() == expected.strip()
     if comparison == 'lowercase':
-        return response.lower() == expected.lower()
+        return response.strip().lower() == expected.strip().lower()
     if comparison == 'normalised':
-        return normalise_text(response) == normalise_text(expected)
+        return normalise_text(response).strip() == normalise_text(expected).strip()
     if comparison == 'integer':
         actual, model = response.strip(), expected.strip()
         if not INTEGER.fullmatch(actual) or not INTEGER.fullmatch(model):
@@ -206,7 +252,7 @@ def compare_answer(response, question):
         return integer(actual) == integer(model)
     try:
         if comparison == 'number':
-            return evaluate_number(response) == evaluate_number(expected)
+            return same_number(evaluate_number(response), evaluate_number(expected))
         if comparison == 'significant':
             return significant_equal(response, expected)
         if comparison == 'complex':

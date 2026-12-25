@@ -105,11 +105,13 @@ class ExternalRecordingTests(unittest.TestCase):
 
     def test_numeric_integer_complex_and_significant_comparisons(self):
         cases = [
-            ('string', 'école', 'école', True), ('string', 'école', ' école', False),
-            ('lowercase', 'ÉCOLE', 'éCoLe', True),
+            ('string', 'école', 'école', True), ('string', 'école', ' école ', True), ('string', 'New York', 'New  York', False),
+            ('lowercase', 'ÉCOLE', 'éCoLe ', True),
             ('integer', '+0002', '2', True), ('integer', '2', '2.0', False),
             ('integer', '9007199254740993', '9007199254740992', False),
-            ('number', '0.3', '0.1+0.2', False), ('number', '0.75', '3/4', True),
+            ('number', '0.3', '0.1+0.2', True), ('number', '0.3', '0.300001', False),
+            ('number', '0', 'sin(pi)', True), ('number', '0', '0.0001', False),
+            ('number', '9007199254740991', '9007199254740990', False), ('number', '1.6e-19', '1.7e-19', False), ('number', '0.75', '3/4', True),
             ('number', '8', '2^3', True), ('number', '2', 'sqrt(4)', True),
             ('number', '0', 'sin(0)', True), ('number', '1', 'log(e)', True),
             ('number', '2', 'log(100,10)', True),

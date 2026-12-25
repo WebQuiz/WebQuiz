@@ -38,3 +38,37 @@ class LatexValidationReviewTests(LatexTestCase):
         self.assertEqual(questions[2]['comparison'], 'string')
         self.assertIn('\u2019', questions[1]['answer'])
         self.assertEqual(questions[1]['answer'], questions[2]['answer'])
+
+    def test_unsuitable_model_answers_are_reported_together(self):
+        name = 'bad-answers'
+        self.write_document(name, r'''\begin{question}One.\answer[integer]{x+1}\end{question}
+\begin{question}Two.\answer[number]{two}\accept{2}\end{question}
+\begin{question}Three.\answer[complex]{2+3j}\end{question}
+\begin{question}Four.\answer[number]{$x/2$}\end{question}
+\begin{question}Five.\answer[number]{2pi}\end{question}''')
+        result = self.convert(name)
+        output = result.stdout + result.stderr
+        self.assertNotEqual(result.returncode, 0, output)
+        for number in (1, 2, 3, 4):
+            self.assertIn(f'question {number}: the ', output)
+        self.assertIn('without $ signs', output)
+        self.assertIn('WebQuiz warning: question 5', output)
+        self.assertNotIn('Traceback', output)
+        self.assertFalse((self.directory / (name + '.html')).exists())
+
+    def test_unknown_class_options_are_reported_but_package_options_are_not(self):
+        name = 'options'
+        self.write_document(name, r'\begin{question}One.\answer{1}\end{question}',
+                            options='12pt,a4paper,dvipsnames,theem=blue,onepage',
+                            preamble=r'\usepackage{xcolor}')
+        result = self.convert(name)
+        output = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 0, output)
+        self.assertEqual(output.count('WebQuiz warning'), 1, output)
+        self.assertIn('"theem" is unknown and has no effect. Did you mean theme?', output)
+
+    def test_unknown_theme_is_reported(self):
+        name = 'theme'
+        self.write_document(name, r'\begin{question}One.\answer{1}\end{question}', options='theme=bleu')
+        result = self.convert(name)
+        self.assertIn('unknown theme "bleu". Did you mean blue?', result.stdout + result.stderr)

@@ -9,7 +9,9 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 import sys
 sys.path.insert(0,str(ROOT))
+sys.path.insert(0,str(ROOT / "webquiz"))
 from tools.webquiz_build import sass_executable
+from webquiz_config import THEMES
 SASS = sass_executable()
 COLOUR_BLOCK = re.compile(r'(:root|html:root:root|html\[data-webquiz-theme="?(\w+)"?\])\{(--wq-color-scheme[^}]*)\}')
 READER_THEMES = {'light': 'light', 'dark': 'sleek', 'contrast': 'contrast'}
@@ -88,6 +90,9 @@ class ThemeTests(unittest.TestCase):
                 for name, colours in palettes(css).items():
                     cls.colours[source.stem + ' ' + name] = colours
         cls.own = {theme: palettes(css)['own'] for theme, css in cls.stylesheets.items()}
+
+    def test_known_themes_match_the_stylesheets(self):
+        self.assertEqual({'webquiz-' + theme for theme in THEMES}, set(self.stylesheets))
 
     def test_every_stylesheet_contains_the_reader_palettes(self):
         """The menu must work without loading, or bundling, another stylesheet."""

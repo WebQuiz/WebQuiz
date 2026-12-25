@@ -529,6 +529,8 @@ def diagnostic_build(cli_path, quiz_file, *, arguments=(), timeout=120):
             transcript += '\nTest conversion exceeded its time limit.\n'
         if process.returncode == 0:
             print('OK: ' + source.name + ' built successfully (no files published)')
+            if transcript.strip():
+                print(transcript.strip())
             return True
         # Retain one report containing the child diagnostic and compiler log.
     except (OSError, subprocess.TimeoutExpired) as error:
