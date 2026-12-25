@@ -66,3 +66,6 @@ download answers     = Mijn antwoorden downloaden
 submission failed    = Uw antwoorden konden niet worden opgeslagen. Probeer het opnieuw of download een kopie.
 
 # WebQuizBodyEnd
+
+storage unavailable = Uw voortgang kan niet in deze browser worden opgeslagen. Houd deze pagina open en download uw antwoorden voordat u deze sluit.
+storage required = Deze quiz heeft browseropslag nodig. Sta toe dat deze website gegevens opslaat en laad de pagina opnieuw voordat u begint.

@@ -67,3 +67,6 @@ download answers     = Stáhnout mé odpovědi
 submission failed    = Odpovědi se nepodařilo uložit. Zkuste to znovu nebo si stáhněte kopii.
 
 # WebQuizBodyEnd
+
+storage unavailable = V tomto prohlížeči nelze uložit váš postup. Nechte tuto stránku otevřenou a před zavřením si stáhněte odpovědi.
+storage required = Tento kvíz vyžaduje úložiště prohlížeče. Povolte tomuto webu ukládat data a před zahájením stránku znovu načtěte.

@@ -98,6 +98,8 @@ class QuizHandler(xml.sax.ContentHandler, xml.sax.handler.LexicalHandler):
         self.text = ''
         self.after_text = ''
         self.title = ''
+        self.title_html = ''
+        self._heading_owner = None
         self.unit_code = ''
         self.unit_name = ''
 
@@ -188,7 +190,15 @@ class QuizHandler(xml.sax.ContentHandler, xml.sax.handler.LexicalHandler):
             return
         if (tag in ('heading', 'short_heading') and len(self.current_tags) > 1
                 and self.current_tags[-2] == 'discussion'):
+            self._heading_owner = self.discussion_list[-1]
             self._heading_tag = tag
+            self._heading_parts = []
+            self._heading_depth = 0
+            return
+
+        if tag == 'title' and self.current_tags[-2:] == ['webquiz', 'title']:
+            self._heading_owner = self
+            self._heading_tag = 'title_html'
             self._heading_parts = []
             self._heading_depth = 0
             return
@@ -275,6 +285,7 @@ class QuizHandler(xml.sax.ContentHandler, xml.sax.handler.LexicalHandler):
             )
         self.question_list[-1].type = 'input'
         self.question_list[-1].answer = ''
+        self.question_list[-1].alternatives = []
         self.question_list[-1].feedback_right = ''
         self.question_list[-1].feedback_wrong = ''
         self.question_list[-1].text += self.text
@@ -284,6 +295,21 @@ class QuizHandler(xml.sax.ContentHandler, xml.sax.handler.LexicalHandler):
         self.question_list[-1].prompt = attributes.get('prompt')=='true'
         if self.question_list[-1].comparison in ['complex', 'number', 'significant']:
             self.mathjs = True
+
+    def start_alternative(self, attributes):
+        if not self.question_list or self.question_list[-1].type != 'input':
+            self.webquiz_error('accept must follow an input answer')
+        self.question_list[-1].after_text += self.text.strip()
+        self.text = ''
+
+    def end_alternative(self):
+        answer = re.sub(r'[ \t\r\n\f]+', ' ', self.text).strip()
+        if not answer:
+            self.webquiz_error('accept requires a nonempty answer')
+        alternatives = self.question_list[-1].alternatives
+        if len(alternatives) >= 32:
+            self.webquiz_error('A question supports at most 32 alternative answers')
+        alternatives.append(answer)
 
     def start_choice(self, attributes):
         r'''
@@ -359,8 +385,16 @@ class QuizHandler(xml.sax.ContentHandler, xml.sax.handler.LexicalHandler):
                     self._heading_parts.append('</' + tag + '>')
                 self._heading_depth -= 1
             else:
-                setattr(self.discussion_list[-1], self._heading_tag,
-                        ''.join(self._heading_parts).strip())
+                value = ''.join(self._heading_parts).strip()
+                setattr(self._heading_owner, self._heading_tag, value)
+                if self._heading_owner is self:
+                    from html.parser import HTMLParser
+                    class PlainTitle(HTMLParser):
+                        def handle_data(parser, data):
+                            self.title += data
+                    self.title = ''
+                    PlainTitle(convert_charrefs=True).feed(value)
+                    self.title = self.title.strip()
                 self._heading_parts = None
                 self._heading_tag = None
                 self.text = ''

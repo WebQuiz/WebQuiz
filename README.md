@@ -154,6 +154,12 @@ local copies of MathJax and mathjs as needed (MathJax has a URL setting;
 mathjs currently uses a fixed CDN URL). The default CDN setup requires internet
 access and permits those third parties to serve scripts on the quiz page.
 
+To follow source edits in a local preview, use `webquiz --preview --watch quiz.tex`.
+For a self-contained upload, use `webquiz --bundle --local-assets quiz.tex`;
+the mathematics assets are downloaded and verified once, then cached. Both
+features use only Python's standard library. The manual describes alternative
+model answers with `\accept` and the expanded per-quiz diagnostics.
+
 ## Maintainer commands
 
 The [interactive online manual](https://webquiz.github.io/WebQuiz/webquiz-online-manual.html)

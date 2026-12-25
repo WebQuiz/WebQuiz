@@ -86,6 +86,23 @@ class ThemeTests(unittest.TestCase):
                 cls.colours[source.stem] = dict(item.strip().split(':', 1)
                     for item in match[1].split(';') if item.strip())
 
+    def test_release_verification_compares_css_bytes_instead_of_timestamps(self):
+        from tools.webquiz_build import validate_themes
+        import os,time
+        with tempfile.TemporaryDirectory(prefix='webquiz-css-freshness-') as directory:
+            root=Path(directory);(root/'css').mkdir()
+            source=ROOT/'css/webquiz-default.scss'
+            for name in ('webquiz.scss',source.name):
+                shutil.copyfile(ROOT/'css'/name,root/'css'/name)
+            target=root/'css'/source.with_suffix('.css').name
+            subprocess.run([SASS,'--style','compressed','--no-source-map',str(root/'css'/source.name),str(target)],check=True,capture_output=True)
+            os.utime(target,(0,0))
+            self.assertIn('match',validate_themes(root))
+            target.write_text('body{color:magenta}')
+            future=time.time()+60;os.utime(target,(future,future))
+            with self.assertRaisesRegex(ValueError,'differs'):
+                validate_themes(root)
+
     def test_compressed_stylesheets_retain_theme_license_notices(self):
         for theme, css in self.stylesheets.items():
             with self.subTest(theme=theme):

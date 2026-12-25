@@ -31,7 +31,7 @@ html_meta = r'''<meta http-equiv="Content-Type" content="text/html; charset=utf-
   <meta name="keywords" content="WebQuiz, TeX4ht, make4ht, latex, python, quiz, mathematics">
   <link rel="icon" href="https://avatars.githubusercontent.com/u/66367670?s=96&v=4">
   <link href="{webquiz_url}/css/webquiz-{theme}.css" type="text/css" rel="stylesheet">
-  <link href="{quiz_name}/{quiz_name}.css" type="text/css" rel="stylesheet">
+  {quiz_stylesheet}
   <script id="webquiz-runtime" async src="{webquiz_url}/javascript/webquiz.min.js" onload="this.dataset.webquizLoad='loaded'" onerror="this.dataset.webquizLoad='failed'"></script>
   <script id="webquiz-mathjax" async src="{mathjax}" onload="this.dataset.webquizLoad='loaded'" onerror="this.dataset.webquizLoad='failed'"></script>
 '''
@@ -39,7 +39,8 @@ html_meta = r'''<meta http-equiv="Content-Type" content="text/html; charset=utf-
 # javascript for setting up the questions
 mathjs=r'''  <script id="webquiz-mathjs" async src="{url}"
     onload="this.dataset.webquizLoad='loaded'" onerror="this.dataset.webquizLoad='failed'"></script>'''
-mathjs = mathjs.format(url=DEFAULT_MATHJS_URL)
+mathjs_template = mathjs
+mathjs = mathjs_template.format(url=DEFAULT_MATHJS_URL)
 
 webquiz_init = r'''<script type="module">
   (async () => {{
@@ -68,7 +69,7 @@ webquiz_init = r'''<script type="module">
   if (typeof window.webQuizInit === 'function' &&
       window.webQuizInit.encryptionVersion === 1 &&
       window.webQuizInit.revisionVersion === 2 &&
-      window.webQuizInit.interfaceVersion === 1 &&
+      window.webQuizInit.interfaceVersion === 2 &&
       (!loadMessages.externalMarking || window.webQuizInit.externalMarkingVersion === 1) &&
       (!loadMessages.startPage || window.webQuizInit.startPageVersion === 1) &&
       (!loadMessages.markingMode || window.webQuizInit.markingModeVersion === 2)) {{

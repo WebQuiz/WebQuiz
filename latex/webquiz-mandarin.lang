@@ -66,3 +66,6 @@ download answers     = 下载我的答案
 submission failed    = 无法保存答案。请重试或下载副本。
 
 # WebQuizBodyEnd
+
+storage unavailable = 此浏览器无法保存您的答题进度。请保持此页面打开，并在关闭前下载您的答案。
+storage required = 此测验需要浏览器存储。请允许此网站保存数据，然后在开始前重新加载页面。

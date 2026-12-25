@@ -230,16 +230,19 @@
       \begin{quote}
         \WebQuiz turns quizzes written in ordinary \LaTeX{} into
         interactive web pages. A quiz can contain text, mathematics,
-        images and diagrams, with feedback that helps students work
-        towards an answer. No \HTML{} or \Javascript{} is needed.
+        images and diagrams, together with interactive feedback to help
+        students learn. The quizzes are constructed purely from the
+        \LaTeX{} source, with no technical knowledge of \HTML{} or
+        \Javascript{} required.
 
         \vfill
         \ScreenShot[0.88]{An example \WebQuiz web page}{quiz-page}
 
-       To see what \WebQuiz quizzes look like, and how they are written,
-       have a look at the \OnlineManual*. The online manual was written
-       using \WebQuiz, so it serves as a quick introduction to writing
-       quizzes with \WebQuiz, and it shows how quizzes can include both
+       Look at the \OnlineManual* to see what the quizzes created by \WebQuiz quizzes look like,
+       and how they are written using \LaTeX. The online manual was
+       created using \WebQuiz, so it serves both as an example of a
+       \WebQuiz quiz and as a quick introduction to writing
+       quizzes with \WebQuiz,  it shows how quizzes can include both
        questions and information pages. This lets you try
        some of the supported question types and see how feedback to
        students is (optionally) built into the quizzes. The online
@@ -537,6 +540,15 @@
     and, when no bundled copies are available, the \WebQuiz scripts and
     styles.
 
+    While writing a quiz, you can let the preview follow your edits:
+    \begin{bashcode}
+      > webquiz --preview --watch quiz.tex
+    \end{bashcode}
+    Saving the source or a local included file rebuilds the quiz and
+    refreshes the same browser page. If an edit does not compile, the
+    previous preview remains available; correct the error and save again.
+    \CrossIndex{command-line option}{watch}
+
     To put the quiz on your department's web server, run
   \begin{bashcode}
       > webquiz --bundle quiz.tex
@@ -611,7 +623,8 @@
       \item[discussion] Includes optional discussion, or revision,
       material in the quiz web page.
       \item[quizindex] Writes an index page for the quizzes in
-      a unit of study and provides a drop-down menu that quizzes can use.
+      a unit of study and provides a drop-down menu for accessing all of
+      the quizzes in the current directory.
     \end{description}
   This section describes these environments, with examples. A quiz
   need not use all four: for example, it can contain questions without
@@ -798,6 +811,28 @@
     \CrossIndex*{answer}{string}
     \index{answer comparison!string}\index{case-sensitive answers}
     \end{heading}
+
+    \subsubsection{More than one accepted answer}\label{SS:alternatives}
+    \macroIndex{accept}\index{answer comparison!alternative answers}
+    Sometimes two different words or spellings are equally good answers.
+    Keep the usual \LaTeXCode|\answer| and add each alternative with
+    \LaTeXCode|\accept|. For example:
+    \begin{latexcode}
+      \begin{question}
+        Complete the phrase: a primary \dots
+        \answer{colour}
+        \accept{color}
+        \whenRight Yes: both spellings are accepted.
+      \end{question}
+    \end{latexcode}
+    All accepted answers use the comparison method chosen by
+    \LaTeXCode|\answer| and share its feedback. For instance,
+    \LaTeXCode|\answer[lowercase]{colour}| also accepts capitalised
+    versions of both spellings. With \LaTeXCode|significant|, each
+    alternative has the precision written in that alternative.
+    There can be up to 32 alternatives, all within the same question.
+    They work with both browser and private marking and are included in
+    the printable solutions. They are not published in grade-mode data.
 
     \subsubsection{Multiple choice questions}\label{SS:choice}
     \index{environment!choice}
@@ -2010,7 +2045,8 @@
            \item[\ddash preview] \CrossIndex{command-line option}{preview}
            Build one quiz and open it in your browser straight from your
            own computer, with no web server needed. Press Ctrl+C to stop
-           the preview. The preview shows this build only, so rerun the
+           the preview. With \BashCode|--watch|, saving author inputs rebuilds
+           and refreshes this preview. Without it, the preview shows this build only, so rerun the
            command after editing the source. If copies of the matching
            scripts and styles come with your \WebQuiz installation, the
            preview uses them; the published \HTML{} is unchanged.
@@ -2025,6 +2061,33 @@
            Ordinary linked pages are not copied, and any extra files
            fetched by your own \Javascript{} code must be uploaded
            separately.
+
+           \item[\ddash watch] \CrossIndex{command-line option}{watch}
+           Use with \BashCode|--preview| to rebuild after source changes.
+           The last successful preview stays available while a build runs,
+           including when the new source contains an error.
+
+           \item[\ddash local-assets] \CrossIndex{command-line option}{local-assets}
+           Use with \BashCode|--bundle| to include matching \WebQuiz scripts,
+           styles, MathJax and, when needed, mathjs:
+           \begin{bashcode}
+             > webquiz --bundle --local-assets quiz.tex
+           \end{bashcode}
+           The first run downloads verified, versioned mathematics libraries
+           and caches them for later bundles. No Python packages need to be
+           installed. Extract the ZIP on an HTTPS server, or a localhost
+           server for testing. Authored resources at remote web addresses
+           remain remote; use local files for a fully offline quiz. This
+           option uses the standard pinned mathematics libraries: remove a
+           custom MathJax or mathjs URL setting before using it.
+
+           \item[\ddash check-marking] \CrossIndex{command-line option}{check-marking}
+           Use \BashCode|webquiz --diagnostics --check-marking quiz.tex|
+           to check the private models against the bundled Python marker.
+           This finds unsupported model expressions before students submit
+           answers. It does not publish files or contact the marking API.
+           Ordinary \BashCode|--diagnostics quiz.tex| also checks that the
+           quiz's local browser resources are available.
          \end{description}
 
          \subsubsection*{\TeX{} options}
@@ -2584,7 +2647,8 @@
       the quiz and build. There is also a \BashCode|questions| array,
       in source order, giving each question's type and correct answer,
       together with its comparison method or number of choices where
-      these are applicable.
+      these are applicable. Input models may also have an optional
+      \BashCode|alternatives| list, supplied by \LaTeXCode|\accept|.
 
       \subsubsection{Acknowledgements, retries and assessment limits}
       Students can finish a quiz even if a problem with the marking
@@ -2938,6 +3002,14 @@
           the encryption key. A timed quiz also keeps its original
           deadline. Saving a draft does not check it or count as an
           attempt.
+
+          A practice quiz displays a warning and offers an answer download
+          if browser storage is unavailable. A quiz with a Start page, a
+          timer or a marking API checks storage before the attempt begins;
+          the student must enable storage and reload if that check fails.
+          If storage stops working during an attempt, keep the page open
+          and download the answers before closing it. The timer continues
+          on the open page.
 
           If a completed quiz cannot be saved at the marking service,
           the page offers a retry and a download of the student's own

@@ -87,6 +87,12 @@ webquiz = "webquiz.webquiz_console:main"
         cdn = patch.object(build, 'check_cdn', return_value='Published assets and browser passed')
         self.cdn_check = cdn.start()
         self.addCleanup(cdn.stop)
+        themes = patch.object(build.docs, 'validate_themes', return_value='1 theme matches')
+        themes.start()
+        self.addCleanup(themes.stop)
+        browsers = patch.object(build, 'check_browsers', return_value='Browser checks passed')
+        browsers.start()
+        self.addCleanup(browsers.stop)
         # The fixture is not a Git checkout; test_release_tags covers tags.
         tag = patch.object(build, 'check_release_tag', return_value='HEAD is the latest release tag v1.2.3')
         self.tag_check = tag.start()
@@ -314,8 +320,8 @@ webquiz = "webquiz.webquiz_console:main"
                 path.write_bytes(contents)
 
     def test_stale_css_and_documentation_are_reported(self):
-        os.utime(self.root / 'css/webquiz.scss', ns=(self.newer + 1, self.newer + 1))
-        self.assert_failure('CSS themes')
+        with patch.object(build.docs, 'validate_themes', side_effect=ValueError('CSS differs from Sass')):
+            self.assert_failure('CSS themes')
         self.write('doc/README.md', 'stale generated README\n')
         self.assert_failure('Generated documentation')
 

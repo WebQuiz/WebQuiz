@@ -39,7 +39,7 @@ const ready = vm.runInNewContext(fs.readFileSync(0, 'utf8'), context);
 assert.deepEqual(events, [], 'index requested before asynchronous runtime was ready');
 context.WQ = {set quizIndex(value) {events.push('populated');}};
 const init = () => events.push('initialised');
-Object.assign(init, {encryptionVersion:1, revisionVersion:2, interfaceVersion:1});
+Object.assign(init, {encryptionVersion:1, revisionVersion:2, interfaceVersion:2});
 context.window.webQuizInit = context.webQuizInit = init;
 runtime.dataset.webquizLoad = 'loaded'; runtimeListeners.load();
 ready.then(() => {

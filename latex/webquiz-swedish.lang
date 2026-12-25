@@ -66,3 +66,6 @@ download answers     = Ladda ned mina svar
 submission failed    = Dina svar kunde inte sparas. Försök igen eller ladda ned en kopia.
 
 # WebQuizBodyEnd
+
+storage unavailable = Dina framsteg kan inte sparas i den här webbläsaren. Håll sidan öppen och ladda ner dina svar innan du stänger den.
+storage required = Det här testet behöver webbläsarlagring. Tillåt webbplatsen att spara data och ladda sedan om sidan innan du börjar.

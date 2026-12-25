@@ -21,6 +21,7 @@ NEW_MESSAGES = {
     'assessment_notice', 'assessment_submission_notice', 'leave_quiz',
     'responses_ready', 'responses_saved', 'loading', 'skip_question', 'progress',
     'answered', 'retry', 'download_answers', 'submission_failed',
+    'storage_required', 'storage_unavailable',
 }
 
 

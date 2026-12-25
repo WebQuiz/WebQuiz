@@ -32,6 +32,7 @@ from urllib.parse import parse_qsl, unquote, urlsplit, urlunsplit
 
 import webquiz_templates
 import webquiz_author
+import webquiz_resources
 import webquiz_util
 import webquiz_xml
 from webquiz_codec import decode_specifications, encode_specifications, KEY_META_NAME, obsolete_specifications
@@ -106,6 +107,7 @@ class MakeWebQuiz(object):
         self.webquiz_url = settings['webquiz_url'].rstrip('/')
 
         self.pending_outputs = {}
+        self.resource_dependencies = {}
         self.immutable_outputs = set()
         self.private_outputs = set()
         # TeX4ht emits <jobname>.html too. Keep it away from the published page,
@@ -143,7 +145,7 @@ class MakeWebQuiz(object):
         if extension == '.xml':
             css_file = Path(self.quiz_name + '.css')
             if css_file.is_file():
-                self.pending_outputs[Path(self.quiz_name) / (Path(self.quiz_name).name + '.css')] = css_file.read_bytes()
+                self.stage_stylesheet(css_file)
         # run htlatex only if quiz_file has a .tex extension
         if extension == '.tex':
             self.htlatex_quiz_file()
@@ -167,8 +169,16 @@ class MakeWebQuiz(object):
 
         # use kpsewhich to fine the webquiz language file
         try:
-            english_file = webquiz_util.kpsewhich('webquiz-english.lang')
-            language_file = webquiz_util.kpsewhich(f'webquiz-{self.quiz.language}.lang')
+            bundled = Path(__file__).resolve().parents[1] / 'latex'
+            def translation(name):
+                local = bundled / name
+                try:
+                    return webquiz_util.kpsewhich(name)
+                except (FileNotFoundError, subprocess.CalledProcessError):
+                    if local.is_file(): return str(local)
+                    raise
+            english_file = translation('webquiz-english.lang')
+            language_file = translation(f'webquiz-{self.quiz.language}.lang')
         except subprocess.CalledProcessError:
             self.webquiz_error(f'kpsewhich is unable to find the language file "{self.quiz.language}"')
         # Older translations may omit messages added by newer quiz runtimes.
@@ -196,12 +206,37 @@ class MakeWebQuiz(object):
         if self.quiz.marking_mode == 'grade':
             # Feedback may contain diagrams that disclose model answers. Only
             # resources referenced by the final browser page may be published.
+            live = {path for path in self.pending_outputs if
+                    escape(path.as_posix(), quote=True) in page}
+            pending = list(live)
+            while pending:
+                for dependency in self.resource_dependencies.get(pending.pop(), ()):
+                    if dependency not in live:
+                        live.add(dependency)
+                        pending.append(dependency)
             for path in list(self.pending_outputs):
                 if (path in self.immutable_outputs and path not in self.private_outputs
-                        and escape(path.as_posix(), quote=True) not in page):
+                        and path not in live):
                     self.pending_outputs.pop(path)
                     self.immutable_outputs.discard(path)
-        if not getattr(self.options, 'check_build', False):
+        if getattr(self.options, 'check_build', False):
+            self.html_path = (self.web_directory / (self.quiz_name + '.html')).resolve()
+            self.public_outputs = {(self.web_directory / path).resolve(): contents
+                for path, contents in self.pending_outputs.items() if path not in self.private_outputs}
+            self.public_outputs[self.html_path] = page.encode('utf-8')
+            self.public_outputs[(self.web_directory / self.specifications_path).resolve()] = self.quiz_specifications.encode('ascii')
+            try:
+                webquiz_author.public_files(self)
+            except (OSError, ValueError) as error:
+                self.webquiz_error('Local resource check failed: ' + str(error))
+            if getattr(self.options, 'check_marking', False):
+                from webquiz_grading import validate_marking_config
+                try:
+                    for path in self.private_outputs:
+                        validate_marking_config(json.loads(self.pending_outputs[path]), marking=True)
+                except ValueError as error:
+                    self.webquiz_error('Private marking check failed: ' + str(error))
+        else:
             self.publish_web_page(page)
 
     def configure_output_directories(self):
@@ -277,9 +312,13 @@ class MakeWebQuiz(object):
             for destination, contents in outputs.items():
                 if destination in private:
                     destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-                    if destination.parent.stat().st_mode & 0o077:
+                    if os.name == 'nt':
+                        webquiz_util.restrict_windows_path(destination.parent)
+                        if destination.exists():
+                            webquiz_util.restrict_windows_path(destination)
+                    elif destination.parent.stat().st_mode & 0o077:
                         raise OSError('API directory must be private (chmod 700): ' + str(destination.parent))
-                    if destination.exists() and destination.stat().st_mode & 0o077:
+                    if os.name != 'nt' and destination.exists() and destination.stat().st_mode & 0o077:
                         raise OSError('API configuration must be private (chmod 600): ' + str(destination))
                 else:
                     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -489,7 +528,7 @@ class MakeWebQuiz(object):
             # Stage the compiled stylesheet with the other quiz resources.
             css_file = build_directory / (compile_name + '.css')
             if css_file.is_file():
-                self.pending_outputs[Path(self.quiz_name) / (Path(self.quiz_name).name + '.css')] = css_file.read_bytes()
+                self.stage_stylesheet(css_file)
 
             # Stage any generated images and update their links. As htlatex
             # generates an html file, we rename this as an xml file at the same
@@ -512,6 +551,14 @@ class MakeWebQuiz(object):
         except Exception as err:
             self.webquiz_error(f'cannot convert {self.quiz_file}.tex with TeX4ht', err)
 
+    def stage_stylesheet(self, source):
+        target = webquiz_resources.relocate(source, Path(self.quiz_name),
+            self.pending_outputs, self.immutable_outputs, self.resource_dependencies)
+        stylesheet = Path(self.quiz_name) / (Path(self.quiz_name).name + '.css')
+        self.pending_outputs[stylesheet] = self.pending_outputs.pop(target)
+        self.immutable_outputs.discard(target)
+        self.resource_dependencies[stylesheet] = self.resource_dependencies.pop(target, set())
+
     def stage_image_references(self, text, directory):
         """Retain the image version associated with these questions/feedback."""
         fix_img = re.compile(
@@ -533,11 +580,10 @@ class MakeWebQuiz(object):
             original = next((path for path in candidates if path.is_file()), None)
             if original is None:
                 raise FileNotFoundError(image)
-            contents = original.read_bytes()
-            digest = hashlib.sha256(contents).hexdigest()
-            target = Path(self.quiz_name) / ('image-' + digest + image_path.suffix.lower())
-            self.pending_outputs[target] = contents
-            self.immutable_outputs.add(target)
+            if not hasattr(self, 'resource_dependencies'):
+                self.resource_dependencies = {}
+            target = webquiz_resources.relocate(original, Path(self.quiz_name),
+                self.pending_outputs, self.immutable_outputs, self.resource_dependencies)
             target_url = urlunsplit(('', '', target.as_posix(), url.query, url.fragment))
             quote = match['quote']
             return f'{match["attribute"]}={quote}{escape(target_url, quote=True)}{quote}'
@@ -578,10 +624,18 @@ class MakeWebQuiz(object):
             institution=self.quiz.institution, mathjax=urlunsplit(mathjax),
             quiz_name=self.quiz_name, theme=self.quiz.theme, version=self.metadata.version,
             webquiz_url=self.webquiz_url)
+        attributes['quiz_stylesheet'] = ''
+        stylesheet = Path(self.quiz_name) / (Path(self.quiz_name).name + '.css')
+        if stylesheet in getattr(self, 'pending_outputs', {}):
+            attributes['quiz_stylesheet'] = '<link href="' + escape(stylesheet.as_posix(), quote=True) + '" type="text/css" rel="stylesheet">'
+        escaped = {key: escape(str(value), quote=True) for key, value in attributes.items()}
+        escaped['quiz_stylesheet'] = attributes['quiz_stylesheet']
         self.header += webquiz_templates.html_meta.format(
-            **{key: escape(str(value), quote=True) for key, value in attributes.items()})
+            **escaped)
         if self.quiz.mathjs:
-            self.header += webquiz_templates.mathjs
+            from webquiz_config import DEFAULT_MATHJS_URL
+            url = self.settings['mathjs'] if 'mathjs' in self.settings.keys() else DEFAULT_MATHJS_URL
+            self.header += webquiz_templates.mathjs_template.format(url=escape(url, quote=True))
 
     def add_side_menu(self):
         """ construct the left hand quiz menu """
@@ -664,6 +718,8 @@ class MakeWebQuiz(object):
                 'timeLimit': self.quiz.time_limit,
                 'startPage': self.quiz.submit_button,
                 'words': {
+                    'storageUnavailable': self.language['storage_unavailable'],
+                    'storageRequired': self.language['storage_required'],
                     'noMore': self.language['no_more'],
                     'progress': self.language['progress'],
                     'question': self.language['question'],
@@ -695,7 +751,7 @@ class MakeWebQuiz(object):
                 # so editing a question while retaining its answer resets an
                 # old attempt too. No build paths or randomness enter this hash.
                 content = {
-                    'title': getattr(self.quiz, 'title', ''),
+                    'title': getattr(self.quiz, 'title_html', '') or getattr(self.quiz, 'title', ''),
                     'questions': [
                         {'text': getattr(question, 'text', ''),
                          'after_text': getattr(question, 'after_text', ''),
@@ -724,6 +780,9 @@ class MakeWebQuiz(object):
                                       if question.comparison == 'lowercase'
                                       else question.answer)
                     spec['comparison'] = question.comparison
+                    if getattr(question, 'alternatives', []):
+                        spec['alternatives'] = [answer.lower() if question.comparison == 'lowercase' else answer
+                                                for answer in question.alternatives]
                 else:
                     answers = [q for q, item in enumerate(question.items)
                                if item.correct == 'true']
@@ -740,10 +799,10 @@ class MakeWebQuiz(object):
                     # the receiver must never need its model answers.
                     key_questions.append({key: value for key, value in spec.items()
                                           if key != 'columns' and
-                                          (external or key not in ('answer', 'comparison'))})
+                                          (external or key not in ('answer', 'alternatives', 'comparison'))})
                 if external:
                     spec = {key: value for key, value in spec.items()
-                            if key not in ('answer', 'comparison')}
+                            if key not in ('answer', 'alternatives', 'comparison')}
                 else:
                     spec['feedback'] = self.question_feedback(question, i + 1)
                 wq['questions'].append(spec)
@@ -819,7 +878,7 @@ class MakeWebQuiz(object):
                     )
 
         self.quiz_header = webquiz_templates.quiz_header.format(
-            title=self.quiz.title,
+            title=getattr(self.quiz, 'title_html', '') or self.quiz.title,
             arrows=arrows,
             quiztimer = '' if self.quiz.time_limit == 0 and not self.quiz.submit_button else webquiz_templates.quiz_timer.format(
                 **self.language, timer_display='' if self.quiz.time_limit else 'display:none;',

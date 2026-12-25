@@ -194,8 +194,8 @@ and external marking for configuration and deployment.
   \item Multiple choice questions with \emph{zero or more} correct
   answers (students must select all correct answers, and no incorrect
   ones);
-  \item Questions that require the students to enter an answer. Five
-  different comparison methods are available.
+  \item Questions that require the students to enter an answer. Several
+  comparison methods are available.
   \end{itemize}
   With each of these types of questions you can (and should) provide
   feedback to the students depending on whether their answer is
@@ -487,6 +487,16 @@ and external marking for configuration and deployment.
       \whenWrong Draw a diagram and then use Pythagoras' theorem.
     \end{question}
 \end{latexcode}
+
+Use \verb|\accept| after an input answer to accept another word or spelling.
+Both models use the same comparison and feedback. For example:
+\begin{latexcode}
+\answer[lowercase]{colour}
+\accept{color}
+\end{latexcode}
+The alternatives are part of the private answer key when the server marks
+responses with \verb|markingmode=grade|.
+
 \end{discussion}
 \begin{discussion}[Index Files]
   \WebQuiz also provides a mechanism for creating a web page

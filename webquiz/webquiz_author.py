@@ -22,6 +22,7 @@ import shlex
 import subprocess
 import tempfile
 from urllib.parse import quote, unquote, urlsplit
+from html import escape
 import webbrowser
 import zipfile
 
@@ -79,7 +80,7 @@ class ResourceLinks(HTMLParser):
 CSS_LINKS = re.compile(r'''url\(\s*["']?([^\s"')]+)["']?\s*\)|@import\s+["']([^"']+)["']''', re.I)
 
 
-def public_files(build, *, preview_assets=False):
+def public_files(build, *, preview_assets=False, local_assets=False):
     """Collect this build and its local HTML/CSS dependencies, never a directory.
 
     Only known public extensions under the HTML's directory are allowed. Resolve
@@ -90,8 +91,10 @@ def public_files(build, *, preview_assets=False):
     files = {}
 
     def add(path, contents=None):
-        relative = Path(os.path.abspath(path)).relative_to(root)
+        path = Path(path)
         resolved = path.resolve()
+        logical = Path(os.path.abspath(path))
+        relative = logical.relative_to(root) if logical.is_relative_to(root) else resolved.relative_to(root)
         if (not resolved.is_relative_to(root) or any(part.startswith('.') for part in relative.parts)
                 or resolved.suffix.lower() not in PUBLIC_SUFFIXES):
             raise ValueError('Cannot include non-public resource ' + str(path))
@@ -104,13 +107,15 @@ def public_files(build, *, preview_assets=False):
         if path.suffix.lower() in PUBLIC_SUFFIXES:
             add(path, contents)
     add(build.html_path)
-    if preview_assets:
+    if preview_assets or local_assets:
         # Use the matching bundled runtime when available (a checkout or CTAN
         # installation). Rewrite only the in-memory preview, never exported HTML.
         here = Path(__file__).resolve().parent
         asset_root = next((candidate for candidate in (here.parent, here / 'www')
             if (candidate / 'javascript/webquiz.min.js').is_file()
             and (candidate / ('css/webquiz-' + build.quiz.theme + '.css')).is_file()), None)
+        if local_assets and asset_root is None:
+            raise ValueError('Matching local WebQuiz assets were not found; install the complete WebQuiz package')
         if asset_root:
             page = files[build.html_path.name].decode('utf-8')
             for folder in ('javascript', 'css'):
@@ -119,10 +124,33 @@ def public_files(build, *, preview_assets=False):
                 name = 'webquiz.min.js' if folder == 'javascript' else 'webquiz-' + build.quiz.theme + '.css'
                 files['__webquiz_assets__/' + folder + '/' + name] = (asset_root / folder / name).read_bytes()
             files[build.html_path.name] = page.encode('utf-8')
+    if local_assets:
+        import webquiz_offline
+        from webquiz_config import DEFAULT_MATHJAX_URL, DEFAULT_MATHJS_URL
+        page_name = build.html_path.name
+        page = files[page_name].decode('utf-8')
+        for name, default, local in (
+                ('mathjax', DEFAULT_MATHJAX_URL, '__webquiz_assets__/mathjax/MathJax.js'),
+                ('mathjs', DEFAULT_MATHJS_URL, '__webquiz_assets__/mathjs/math.min.js')):
+            script_id = 'webquiz-' + name
+            pattern = r'(<script\b[^>]*id="' + script_id + r'"[^>]*src=")([^"?]+)'
+            match = re.search(pattern, page)
+            if not match:
+                continue
+            if match[2] != escape(default, quote=True):
+                raise ValueError('--local-assets supports the pinned ' + name +
+                    ' distribution; remove its custom URL setting for this bundle')
+            files.update(webquiz_offline.library_files(name))
+            page = page[:match.start(2)] + local + page[match.end(2):]
+        # A remote favicon must not make an otherwise local bundle contact GitHub.
+        page = re.sub(r'<link\b[^>]*rel="icon"[^>]*>', '<link rel="icon" href="data:,">', page)
+        files[page_name] = page.encode('utf-8')
     inspected = set()
     while pending := set(files) - inspected:
         for name in sorted(pending):
             inspected.add(name)
+            if name.startswith(('__webquiz_assets__/mathjax/', '__webquiz_assets__/mathjs/')):
+                continue
             suffix = Path(name).suffix.lower()
             if suffix not in ('.html', '.htm', '.css', '.svg'):
                 continue
@@ -181,8 +209,13 @@ class PreviewServer(ThreadingHTTPServer):
 
     def __init__(self, files, page):
         self.files = dict(files)
+        self.revision = 0
         self.page = page
         super().__init__(('127.0.0.1', 0), PreviewHandler)
+
+    def replace_snapshot(self, files):
+        self.files = dict(files)
+        self.revision += 1
 
     @property
     def url(self):
@@ -202,10 +235,14 @@ class PreviewHandler(BaseHTTPRequestHandler):
             self.send_error(403)
             return
         path = unquote(urlsplit(self.path).path).lstrip('/') or self.server.page
-        if path not in self.server.files:
+        files = self.server.files
+        if path == '__webquiz_preview_version__':
+            contents = str(self.server.revision).encode('ascii')
+        elif path not in files:
             self.send_error(404)
             return
-        contents = self.server.files[path]
+        else:
+            contents = files[path]
         self.send_response(200)
         self.send_header('Content-Type', CONTENT_TYPES.get(Path(path).suffix.lower(), 'application/octet-stream'))
         self.send_header('Content-Length', str(len(contents)))
@@ -219,8 +256,134 @@ class PreviewHandler(BaseHTTPRequestHandler):
         pass
 
 
-def preview(build, files):
+def preview_files(build):
+    """Read the current complete publication after a successful watched build."""
+    from types import SimpleNamespace
+    page = build.html_path.read_bytes()
+    text = page.decode('utf-8')
+    version = re.search(r'<meta name="webquiz-data-version" content="([0-9a-f]{64})">', text)
+    if version is None:
+        raise ValueError('Rebuilt quiz has no data revision')
+    runtime = re.search(r'<script id="webquiz-runtime"[^>]*src="([^"]+)/javascript/webquiz.min.js"', text)
+    theme = re.search(r'href="[^"]*/css/webquiz-([^"/]+)\.css"', text)
+    current = SimpleNamespace(**vars(build))
+    current.quiz = SimpleNamespace(**vars(build.quiz))
+    if runtime:
+        from html import unescape
+        current.webquiz_url = unescape(runtime[1])
+    if theme:
+        current.quiz.theme = theme[1]
+    data = build.html_path.parent / build.quiz_name / ('wq-' + version[1] + '.js')
+    current.public_outputs = {build.html_path: page, data: data.read_bytes()}
+    return public_files(current, preview_assets=True)
+
+
+def watch_inputs(build, command):
+    """Conservatively watch author inputs, excluding published/build products."""
+    root = build.source_path.parent
+    paths = {build.source_path}
+    extensions = PUBLIC_SUFFIXES | {'.tex', '.xml', '.sty', '.cls', '.cfg', '.bib', '.rc'}
+    for path in root.rglob('*'):
+        relative = path.relative_to(root)
+        if (build.html_path.parent != root and path.resolve().is_relative_to(build.html_path.parent.resolve()) or
+                any(part.startswith('.') for part in relative.parts) or
+                relative.parts[0] in (build.quiz_name, '__webquiz_assets__', 'build') or
+                path.suffix.lower() not in extensions or
+                path == build.html_path or path.name.endswith(('-upload.zip', '-good.png', '-test.png', '-diff.png'))):
+            continue
+        if path.is_file():
+            paths.add(path)
+    # Follow literal includes outside the main folder as well.
+    pending = [path for path in paths if path.suffix.lower() == '.tex']
+    visited = set()
+    while pending:
+        path = pending.pop()
+        if path in visited: continue
+        visited.add(path)
+        try:
+            text = path.read_text(encoding='utf-8', errors='replace')
+        except FileNotFoundError:
+            continue
+        for kind, value in re.findall(r'\\(input|include|bibliography)\s*\{([^}]+)\}', text):
+            candidate = (path.parent / value).resolve()
+            if not candidate.suffix: candidate = candidate.with_suffix('.bib' if kind == 'bibliography' else '.tex')
+            if candidate.is_file() and candidate not in paths:
+                paths.add(candidate)
+                if candidate.suffix == '.tex': pending.append(candidate)
+    selected = getattr(getattr(build, 'settings', None), 'rcfile', None)
+    if selected and Path(selected).is_file(): paths.add(Path(selected))
+    # A selected settings or formatter file may be outside the source folder.
+    for index, value in enumerate(command):
+        flag, separator, argument = value.partition('=')
+        if flag in ('--rcfile', '-r', '--webquiz-layout') and (separator or index + 1 < len(command)):
+            path = Path(argument if separator else command[index + 1]).expanduser().absolute()
+            if path.is_file(): paths.add(path)
+    stamps = {}
+    for path in paths:
+        try:
+            info = path.stat()
+        except FileNotFoundError:
+            continue
+        stamps[str(path)] = (info.st_mtime_ns, info.st_size)
+    return stamps
+
+
+def run_watcher(server, build, command):
+    import time
+    import signal
+    previous = watch_inputs(build, command)
+    print('Watching quiz sources; successful saves update this preview.', flush=True)
+    while True:
+        time.sleep(0.5)
+        current = watch_inputs(build, command)
+        if current == previous:
+            continue
+        time.sleep(0.3)  # Coalesce the rename/write sequence used by editors.
+        previous = watch_inputs(build, command)
+        print('Rebuilding ' + build.source_path.name + '…', flush=True)
+        process = subprocess.Popen(command, cwd=build.invocation_directory,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+            encoding='utf-8', errors='replace', start_new_session=os.name != 'nt')
+        try:
+            output, _ = process.communicate(timeout=180)
+        except BaseException as error:
+            if os.name == 'nt':
+                subprocess.run(['taskkill', '/PID', str(process.pid), '/T', '/F'],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            else:
+                os.killpg(process.pid, signal.SIGKILL)
+            output, _ = process.communicate()
+            if isinstance(error, subprocess.TimeoutExpired):
+                output += '\nThe watched build exceeded its 180-second limit.'
+            else:
+                raise
+        if process.returncode:
+            print('Rebuild failed; the previous preview is still available.\n' + output.strip(), flush=True)
+            continue
+        try:
+            files = build.preview_snapshot(build)
+        except (OSError, ValueError) as error:
+            print('Preview update failed; retaining the previous preview: ' + str(error), flush=True)
+            continue
+        server.replace_snapshot(files)
+        print('Preview updated.', flush=True)
+
+
+def preview(build, files, *, watch_command=None):
     """Run until interrupted; the exported HTML keeps its original asset URLs."""
+    if watch_command:
+        files = dict(files)
+        # This script belongs only to the localhost preview, never exported HTML.
+        poll = b"<script>let previewRevision='0';setInterval(async()=>{try{const r=await fetch('__webquiz_preview_version__',{cache:'no-store'}),v=await r.text();if(v!==previewRevision)location.reload();previewRevision=v;}catch(e){}},1000);</script>"
+        files[build.html_path.name] = files[build.html_path.name].replace(b'</body>', poll + b'</body>')
+        # The replacement snapshots need the same preview-only poller.
+        original_preview_files = preview_files
+        def watched_files(current):
+            result = original_preview_files(current)
+            current_poll = poll.replace(b"previewRevision='0'", ("previewRevision='" + str(server.revision + 1) + "'").encode())
+            result[current.html_path.name] = result[current.html_path.name].replace(b'</body>', current_poll + b'</body>')
+            return result
+        build.preview_snapshot = watched_files
     with PreviewServer(files, build.html_path.name) as server:
         print('Preview: ' + server.url, flush=True)
         print('Keep this command running; press Ctrl+C to stop the preview.', flush=True)
@@ -230,7 +393,17 @@ def preview(build, files):
         except webbrowser.Error:
             print('Open the preview URL in your browser.', flush=True)
         try:
-            server.serve_forever(poll_interval=0.2)
+            if watch_command:
+                import threading
+                worker = threading.Thread(target=server.serve_forever, kwargs={'poll_interval': 0.2}, daemon=True)
+                worker.start()
+                try:
+                    run_watcher(server, build, watch_command)
+                finally:
+                    server.shutdown()
+                    worker.join(timeout=3)
+            else:
+                server.serve_forever(poll_interval=0.2)
         except KeyboardInterrupt:
             pass
     print('Preview stopped.')

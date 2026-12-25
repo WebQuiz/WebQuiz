@@ -42,7 +42,7 @@ const vm=require('node:vm'),fs=require('node:fs'),input=JSON.parse(fs.readFileSy
 const calls=[],warnings=[];
 const initialise=(...args)=>calls.push(args);
 initialise.encryptionVersion=input.version;
-initialise.interfaceVersion=1;
+initialise.interfaceVersion=2;
 initialise.revisionVersion=input.revision;
 const page={window:{webQuizInit:initialise},webQuizInit:initialise,document:{
  querySelector:selector=>selector.startsWith('meta[')?({content:input.key}):null,createElement:()=>({setAttribute(){}}),

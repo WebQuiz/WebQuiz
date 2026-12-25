@@ -31,10 +31,12 @@ DEFAULT_MATHJS_URL = 'https://cdnjs.cloudflare.com/ajax/libs/mathjs/5.4.0/math.m
 def find_user_rcfile():
     """Return the personal rc-file path using WebQuiz's standard discovery."""
     home = Path(os.path.expanduser('~'))
-    for directory in (home / '.dotfiles' / 'config', home / '.config'):
-        if directory.is_dir():
-            return directory / 'webquizrc'
-    return home / '.webquizrc'
+    candidates = (home / '.dotfiles/config/webquizrc', home / '.config/webquizrc', home / '.webquizrc')
+    for path in candidates:
+        if path.is_file():
+            return path
+    # Choose a creation location only after looking for every existing file.
+    return next((p for p in candidates if p.parent.is_dir()), candidates[-1])
 
 
 def user_rcfile():

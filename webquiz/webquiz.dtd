@@ -94,13 +94,14 @@
 
 <!-- Text after a choice can be unwrapped character data or TeX4ht markup.
      The reader checks that each question has exactly one answer or choice. -->
-<!ELEMENT question (#PCDATA|text|choice|answer|when|%inline;)*>
+<!ELEMENT question (#PCDATA|text|choice|answer|alternative|when|%inline;)*>
 <!ELEMENT choice (a*,(item,feedback?,a*)+)>
 <!ATTLIST choice type (single|multiple) #REQUIRED columns CDATA #REQUIRED>
 <!ELEMENT item (symbol?,text)>
 <!ATTLIST item correct (true|false) #REQUIRED symbol CDATA #IMPLIED>
 <!ELEMENT symbol (#PCDATA)>
 <!ELEMENT feedback (text)>
+<!ELEMENT alternative (text)>
 <!ELEMENT answer (text)>
 <!ATTLIST answer prompt (true|false) #REQUIRED comparison CDATA #REQUIRED>
 <!ELEMENT when (text)>

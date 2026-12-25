@@ -19,6 +19,8 @@ from latex_support import LatexTestCase, ROOT
 
 LANGUAGES = tuple(sorted((ROOT / 'latex').glob('webquiz-*.lang')))
 WORDS = {
+    'storageRequired': 'storage required',
+    'storageUnavailable': 'storage unavailable',
     'noMore': 'no more',
     'progress': 'progress',
     'question': 'question',

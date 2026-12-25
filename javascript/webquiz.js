@@ -166,6 +166,8 @@ let WQ = (function() {
 // ----------------------------------------------------------------------
 // Translations
 const Words = {
+    storageUnavailable: 'Progress cannot be saved in this browser. Keep this page open and download your answers before closing it.',
+    storageRequired: 'This quiz needs browser storage. Allow this site to save data, then reload before starting.',
     progress: 'Answered {answered}/{total}',
     question: 'Question', answered: 'answered', firstTry: 'right first attempt',
     right: 'right', wrong: 'wrong', retry: 'Retry', downloadAnswers: 'Download my answers',
@@ -190,6 +192,7 @@ const Words = {
 // a server or browser leaves either promise unsettled.
 const REQUEST_TIMEOUT_MS = 30000;
 class GradingUnavailable extends Error {}
+class StorageUnavailable extends Error {}
 
 async function withRequestDeadline(operation, cancel = () => {}) {
     let timer;
@@ -344,11 +347,6 @@ function showSideMenu() {
         WQ.sideOpen.style.display = "none";
         WQ.sideClosed.style.display = "block";
     }
-}
-
-function drawerMenu() {
-    return WQ.menuStyle === 'drawer' || (WQ.menuStyle === 'auto' &&
-        !!window.matchMedia?.('(max-width: 700px)').matches);
 }
 
 // toggle the display of the side menu and its many associated labels
@@ -715,12 +713,13 @@ function gradeQuestion(qnum, savedAnswer = false) {
         if (!comparisonAvailable(question.comparison)) throw new GradingUnavailable(Words.mathLoadFailed);
         let correct = false;
         if (answer !== '') {
-            try { correct = !!compare[question.comparison](answer, question.answer); }
+            const models = [question.answer, ...(question.alternatives || [])];
+            try { correct = models.some(model => !!compare[question.comparison](answer, model)); }
             catch (error) {
                 // Student syntax errors are incorrect answers. If the model
                 // answer now fails too, the grading service itself is broken.
                 try {
-                    if (!compare[question.comparison](question.answer, question.answer)) throw error;
+                    if (models.some(model => !compare[question.comparison](model, model))) throw error;
                 } catch (modelError) { throw new GradingUnavailable(Words.mathLoadFailed); }
                 correct = false;
             }
@@ -842,7 +841,8 @@ function downloadAnswers() {
     const payload = {format: 'webquiz-responses-v1', quiz: WQ.quizName,
         quiz_version: WQ.quizVersion || null, mode: WQ.markingMode,
         student: WQ.studentID || '', attempt_id: WQ.attemptID,
-        answers: Array.from({length: WQ.qTotal}, (_,q) => WQ.student[q+1] ?? null)};
+        answers: Array.from({length: WQ.qTotal}, (_,q) =>
+            (WQ.completed ? WQ.student[q+1] : WQ.drafts[q+1] ?? WQ.student[q+1]) ?? null)};
     const url = URL.createObjectURL(new Blob([JSON.stringify(payload,null,2)], {type:'application/json;charset=utf-8'}));
     const link = document.createElement('a'); link.href=url; link.download=WQ.quizName+'-answers.json';
     document.body.appendChild(link); link.click(); link.remove();
@@ -1070,12 +1070,16 @@ function setQuizStatus(status) {
 
 function showQuizLoadError(error) {
     WQ.loaded = false;
+    for (const control of document.getElementById('starting-page')?.querySelectorAll('[data-webquiz-pending]') || []) {
+        control.disabled = true;
+    }
     setAttemptControlsEnabled(false);
     setQuizStatus('webquiz_failed');
     const warning = document.createElement('p');
     warning.className = 'warning';
     warning.setAttribute('role', 'alert');
     warning.textContent = error instanceof QuizCryptoUnavailable ? Words.cryptoUnavailable :
+        error instanceof StorageUnavailable ? Words.storageRequired :
         error instanceof GradingUnavailable ? Words.mathLoadFailed : Words.quizLoadFailed;
     warning.style.clear = 'both';
     (document.querySelector('.quiz-header') || document.body).appendChild(warning);
@@ -1235,8 +1239,39 @@ function sessionStorageOperation(operation, value) {
         if (!WQ.storageWarning) {
             console.warn('WebQuiz progress cannot be saved in this browser:', error);
             WQ.storageWarning = true;
+            showStorageWarning();
         }
         return null;
+    }
+}
+
+function showStorageWarning() {
+    if (!WQ.started && (WQ.startPage || WQ.timeLimit > 0 || WQ.markingApi)) return;
+    let warning = document.getElementById('quiz-storage-warning');
+    if (!warning) {
+        warning = document.createElement('div'); warning.id = 'quiz-storage-warning';
+        warning.className = 'warning'; warning.setAttribute('role', 'alert');
+        const text = document.createElement('p'); text.textContent = Words.storageUnavailable;
+        warning.appendChild(text);
+        const download = document.createElement('button'); download.type = 'button';
+        download.className = 'input-button'; download.textContent = Words.downloadAnswers;
+        download.onclick = downloadAnswers; warning.appendChild(download);
+        (document.querySelector('.quiz-header') || document.body).appendChild(warning);
+    }
+}
+
+function testStorage() {
+    const key = WQ.storageKey + ':storage-check:' + newAttemptID();
+    try {
+        const storage = window[WQ.store];
+        storage.setItem(key, key);
+        if (storage.getItem(key) !== key) throw new Error('Storage did not retain the probe');
+        storage.removeItem(key);
+        return true;
+    } catch (error) {
+        if (!WQ.storageWarning) console.warn('WebQuiz storage is unavailable:', error);
+        WQ.storageWarning = true;
+        return false;
     }
 }
 
@@ -1288,6 +1323,10 @@ function validateSession(session) {
 
 function initSession(timeLimit) {
     WQ.timeLimit = timeLimit;
+    if (!testStorage()) {
+        if (WQ.startPage || timeLimit > 0 || WQ.markingApi) throw new StorageUnavailable(Words.storageRequired);
+        showStorageWarning();
+    }
     WQ.quizTimer = document.getElementById('quiz-timer');
     const saved = sessionStorageOperation('getItem');
     let restored = false;
@@ -1374,6 +1413,7 @@ function buttonNumber(qnum) {
 // the language of the quiz
 function startQuiz(msg) {
     if (!WQ.loaded || WQ.started || WQ.completed) return false;
+    if (!testStorage()) { showNotice(Words.storageRequired); return false; }
     const startingPage = document.forms[0];
     WQ.studentID = startingPage.elements[0].value.trim();
     if (!WQ.studentID) { showNotice(msg); return false; }
@@ -1568,7 +1608,8 @@ function submitQuiz(msg='') {
         for (const question of WQ.externalMarking ? [] : WQ.questions.slice(1)) {
             if (question.type === 'input' && ['number', 'complex', 'significant'].includes(question.comparison)) {
                 try {
-                    if (!compare[question.comparison](question.answer, question.answer)) throw new Error('Invalid model answer');
+                    if ([question.answer, ...(question.alternatives || [])].some(model =>
+                        !compare[question.comparison](model, model))) throw new Error('Invalid model answer');
                 } catch (error) { throw new GradingUnavailable(Words.mathLoadFailed); }
             }
         }
@@ -1585,7 +1626,7 @@ function submitQuiz(msg='') {
     webQuizInit.startPageVersion = 1;
     webQuizInit.encryptionVersion = 1;
     webQuizInit.revisionVersion = 2;
-    webQuizInit.interfaceVersion = 1;
+    webQuizInit.interfaceVersion = 2;
 
     // Existing HTML uses these handlers by name. None returns quiz state.
     Object.assign(window, {

@@ -86,8 +86,8 @@ saved progress against the minified runtime.
 ## Browser dependencies
 
 The default MathJax and mathjs URLs are pinned in
-`webquiz/webquiz_config.py`. MathJax can also be overridden through the
-`mathjax` rc setting. The runtime uses MathJax 2's `Hub.Queue` interface;
+`webquiz/webquiz_config.py`. Their URLs can be overridden through the
+`mathjax` and `mathjs` rc settings. The runtime uses MathJax 2's `Hub.Queue` interface;
 updating the URL to MathJax 3 or 4 requires an API migration.
 
 When updating either dependency, run `python3 -m unittest discover -s tests`,
@@ -120,3 +120,27 @@ it for a large assessment. If journal processing becomes a bottleneck, an
 institutional receiver can use a database with unique attempt identifiers and
 export CSV. Such a service should retain the receiver's retry and duplicate
 submission guarantees.
+
+## Automated platform and browser checks
+
+`./check_release --browsers` runs the real Chrome interface, start-page,
+revision-reload, external-marking dependency and author-workflow checks. Full release checks
+run this group automatically; `--tests` retains the ordinary regression suite.
+Detailed browser reports are retained in `tests/.check-test-logs/browsers/`.
+The additional author check verifies local bundles with external requests
+blocked and watched previews through successful and failed edits.
+
+`.github/workflows/checks.yml` runs compact CLI and Chrome checks on Windows,
+macOS and Linux for pushes and pull requests. XML fixtures use the checkout's
+translations without requiring TeX on the portable runners. A separate cached
+TeX Live job checks native LaTeX conversion on macOS and Linux. These workflows
+start once the changes are pushed; a local run cannot verify the hosted Windows
+runner. The sample result receiver remains a Unix CGI service using `fcntl`.
+
+Release theme verification recompiles Sass into a temporary directory and
+compares the shipped CSS bytes. Timestamps no longer certify matching output.
+
+Windows quiz generation applies a private inherited NTFS ACL to the selected
+API directory using the built-in PowerShell, since Windows chmod cannot
+enforce POSIX privacy bits. This needs no extra Python package. The sample
+receiver itself remains Unix-only.

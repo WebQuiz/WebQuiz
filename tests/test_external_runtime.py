@@ -96,7 +96,7 @@ process.stdout.write(JSON.stringify({called,warnings}));
 const vm=require('node:vm'),fs=require('node:fs'),input=JSON.parse(fs.readFileSync(0,'utf8'));
 let called=false;const warnings=[];
 const init=()=>{called=true;};Object.assign(init,{encryptionVersion:1,revisionVersion:2,
-  interfaceVersion:1,startPageVersion:1,externalMarkingVersion:1,markingModeVersion:input.version});
+  interfaceVersion:2,startPageVersion:1,externalMarkingVersion:1,markingModeVersion:input.version});
 const context={window:{webQuizInit:init},webQuizInit:init,document:{querySelector:()=>null,
   createElement:()=>({setAttribute(){}}),documentElement:{dataset:{}},
   head:{appendChild(){}},body:{appendChild:n=>warnings.push(n.textContent)}}};

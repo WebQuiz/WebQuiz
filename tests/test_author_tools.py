@@ -208,7 +208,8 @@ class AuthorToolsTests(unittest.TestCase):
 
     def test_author_helpers_import_only_standard_library_modules(self):
         import ast
-        tree = ast.parse((ROOT/'webquiz/webquiz_author.py').read_text())
+        modules = ['webquiz_author', 'webquiz_offline', 'webquiz_resources', 'webquiz_config']
+        tree = ast.parse('\n'.join((ROOT/'webquiz'/(name+'.py')).read_text() for name in modules))
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 names = [item.name.split('.')[0] for item in node.names]
@@ -217,7 +218,7 @@ class AuthorToolsTests(unittest.TestCase):
             else:
                 continue
             for name in names:
-                self.assertIn(name, sys.stdlib_module_names)
+                self.assertIn(name, sys.stdlib_module_names | set(modules))
 
     def test_unknown_setting_suggests_spelling_and_help(self):
         settings = cli.WebQuizSettings(load_personal=False)

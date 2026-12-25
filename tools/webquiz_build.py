@@ -427,6 +427,28 @@ def sass_executable():
     return None
 
 
+def validate_themes(root=ROOT):
+    """Compile in a temporary directory and compare the actual shipped bytes."""
+    root = Path(root).resolve()
+    compiler = sass_executable()
+    if compiler is None:
+        raise RuntimeError('Dart Sass is required to verify release themes')
+    sources = sorted((root / 'css').glob('webquiz-*.scss'))
+    if not sources or not (root / 'css/webquiz.scss').is_file():
+        raise ValueError('Theme sources are missing')
+    stale = []
+    with tempfile.TemporaryDirectory(prefix='webquiz-theme-verify-') as directory:
+        for source in sources:
+            output = Path(directory) / source.with_suffix('.css').name
+            run([compiler, '--style', 'compressed', '--no-source-map', source, output], root)
+            target = source.with_suffix('.css')
+            if not target.is_file() or target.read_bytes() != output.read_bytes():
+                stale.append(target.name)
+    if stale:
+        raise ValueError('CSS differs from its Sass source: ' + ', '.join(stale) + '; run ./check_release --themes')
+    return str(len(sources)) + ' themes match their Sass sources'
+
+
 def build_themes(root=ROOT):
     root = Path(root)
     compiler = sass_executable()

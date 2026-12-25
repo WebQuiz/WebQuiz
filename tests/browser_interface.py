@@ -77,6 +77,7 @@ def run(output):
     with tempfile.TemporaryDirectory(prefix='webquiz-interface-') as temporary:
         directory = Path(temporary);public=directory/'public';public.mkdir()
         build(directory,public,'button',INPUT+CHOICE)
+        build(directory,public,'alternatives',INPUT.replace('</question>','<alternative><text>geometry</text></alternative></question>'))
         build(directory,public,'review',INPUT*2)
         build(directory,public,'review-hidden',INPUT*2,show_progress='false')
         build(directory,public,'review-french',INPUT*2,language='french')
@@ -124,6 +125,21 @@ def run(output):
                 Handler.gates['/timeout-math.js'].set()
                 driver.execute_cdp_cmd('Page.removeScriptToEvaluateOnNewDocument',{'identifier':timer['identifier']})
                 reports.append('Slow scripts show a locked loading state; missing scripts and timeouts explain failure')
+                # A rejected storage probe must block assessed starts and warn practice users.
+                probe = driver.execute_cdp_cmd('Page.addScriptToEvaluateOnNewDocument', {'source':
+                    "for(const k of ['localStorage','sessionStorage'])Object.defineProperty(window,k,{get(){throw new Error('Storage blocked')}})"})
+                driver.get(base+'/submit.html');wait_status(driver,'webquiz_failed')
+                assert not driver.find_element('css selector','#starting-page input[type=submit]').is_enabled()
+                assert 'browser storage' in driver.find_element('css selector','.warning').text
+                load('button')
+                assert driver.find_element('id','quiz-storage-warning').is_displayed()
+                assert driver.find_element('css selector','#Q1Form input[type=text]').is_enabled()
+                driver.execute_cdp_cmd('Page.removeScriptToEvaluateOnNewDocument', {'identifier': probe['identifier']})
+                load('alternatives')
+                driver.find_element('css selector','#Q1Form input[type=text]').send_keys('geometry')
+                check()
+                assert 'star' in driver.find_element('id','button1').get_attribute('class')
+                reports.append('Storage failures block assessed starts and warn practice users; alternative models grade correctly')
                 load('button')
                 assert driver.execute_script("return getComputedStyle(document.querySelector('.skip-link')).clipPath")=='inset(50%)'
                 assert driver.execute_script("const link=document.querySelector('.skip-link');link.focus();return getComputedStyle(link).clipPath")=='none'

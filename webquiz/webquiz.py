@@ -39,7 +39,7 @@ from urllib.parse import urlsplit
 # imports of webquiz code
 import webquiz_makequiz
 import webquiz_author
-from webquiz_config import DEFAULT_MATHJAX_URL, find_user_rcfile, read_settings_file, validate_setting
+from webquiz_config import DEFAULT_MATHJS_URL, DEFAULT_MATHJAX_URL, find_user_rcfile, read_settings_file, validate_setting
 import webquiz_templates
 import webquiz_util
 
@@ -497,6 +497,11 @@ class WebQuizSettings:
             "advanced": True,
             "default": DEFAULT_MATHJAX_URL,
             "help": "URL for mathjax",
+        },
+        mathjs={
+            "advanced": True,
+            "default": DEFAULT_MATHJS_URL,
+            "help": "URL for the numerical grading library (mathjs)",
         },
         webquiz_layout={
             "advanced": True,
@@ -1041,6 +1046,9 @@ if __name__ == "__main__":
             help='Build one quiz and open a localhost preview (no web server setup)')
         parser.add_argument('--bundle', action='store_true',
             help='Create QUIZ-upload.zip containing the public quiz files')
+        parser.add_argument('--watch', action='store_true', help='Rebuild on source changes while --preview is running')
+        parser.add_argument('--local-assets', action='store_true', help='Include matching web and mathematics assets in --bundle (downloads once)')
+        parser.add_argument('--check-marking', action='store_true', help='With --diagnostics QUIZ, validate private models for the bundled marking API')
         parser.add_argument('--check-build', action='store_true', help=argparse.SUPPRESS)
 
         settings_parser = parser.add_mutually_exclusive_group()
@@ -1122,6 +1130,13 @@ if __name__ == "__main__":
         options = parser.parse_args()
         options.prog = parser.prog
         options.report_settings = False
+        invocation_directory = Path.cwd()
+        if options.watch and not options.preview:
+            parser.error('--watch requires --preview')
+        if options.local_assets and not options.bundle:
+            parser.error('--local-assets requires --bundle')
+        if options.check_marking and not (options.check_build or options.diagnostics and options.quiz_file):
+            parser.error('--check-marking requires --diagnostics QUIZ')
         if options.settings != '':
             if options.settings is None:
                 # No optional argument: positional files select per-quiz reports.
@@ -1207,7 +1222,7 @@ if __name__ == "__main__":
                         arguments.append(flag + '=' + str(value))
                 if options.engine is not None:
                     arguments.append({'latex': '--latex', 'lua': '--lua', 'xelatex': '--xelatex'}[options.engine])
-                for key in ('draft', 'shell_escape', 'debugging'):
+                for key in ('draft', 'shell_escape', 'debugging', 'check_marking'):
                     if getattr(options, key):
                         arguments.append('--' + key.replace('_', '-'))
                 sys.exit(0 if webquiz_author.diagnostic_build(
@@ -1337,13 +1352,14 @@ if __name__ == "__main__":
                     )
                     # The author-selected path survives pst2pdf's private wrapper.
                     build.source_path = source
+                    build.invocation_directory = invocation_directory
                     if options.check_build:
                         pass  # The diagnostic subprocess checks the full build without publishing.
                     elif options.report_settings:
                         webquiz_author.print_effective_settings(build)
                     else:
                         try:
-                            bundle = (webquiz_author.write_bundle(build, webquiz_author.public_files(build))
+                            bundle = (webquiz_author.write_bundle(build, webquiz_author.public_files(build, local_assets=options.local_assets))
                                       if options.bundle else None)
                         except (OSError, ValueError) as error:
                             webquiz_util.webquiz_error(options.debugging,
@@ -1386,7 +1402,9 @@ if __name__ == "__main__":
             try:
                 files = webquiz_author.public_files(build, preview_assets=True)
                 preview_running = True
-                webquiz_author.preview(build, files)
+                command = [sys.executable, str(Path(__file__).resolve()),
+                           *[arg for arg in sys.argv[1:] if arg not in ('--preview', '--watch')]] if options.watch else None
+                webquiz_author.preview(build, files, watch_command=command)
             except (OSError, ValueError) as error:
                 webquiz_util.webquiz_error(options.debugging,
                     'quiz built, but preview could not start: ' + str(error))

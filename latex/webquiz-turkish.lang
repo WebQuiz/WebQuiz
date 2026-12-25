@@ -66,3 +66,6 @@ download answers     = Yanıtlarımı indir
 submission failed    = Yanıtlarınız kaydedilemedi. Yeniden deneyin veya bir kopyasını indirin.
 
 # WebQuizBodyEnd
+
+storage unavailable = İlerlemeniz bu tarayıcıda kaydedilemiyor. Bu sayfayı açık tutun ve kapatmadan önce yanıtlarınızı indirin.
+storage required = Bu sınav tarayıcı depolamasını gerektirir. Bu sitenin veri kaydetmesine izin verin ve başlamadan önce sayfayı yenileyin.

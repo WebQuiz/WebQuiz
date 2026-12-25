@@ -66,3 +66,6 @@ download answers     = Descargar mis respuestas
 submission failed    = Sus respuestas no se pudieron guardar. Inténtelo de nuevo o descargue una copia.
 
 # WebQuizBodyEnd
+
+storage unavailable = No se puede guardar su progreso en este navegador. Mantenga esta página abierta y descargue sus respuestas antes de cerrarla.
+storage required = Este cuestionario necesita almacenamiento del navegador. Permita que este sitio guarde datos y recargue la página antes de comenzar.

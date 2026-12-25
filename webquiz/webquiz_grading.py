@@ -176,6 +176,10 @@ def compare_answer(response, question):
     """Compare one validated response; invalid student syntax scores zero."""
     if response is None:
         return False
+    if question.get('alternatives'):
+        primary = {k: v for k, v in question.items() if k != 'alternatives'}
+        return any(compare_answer(response, {**primary, 'answer': model})
+                   for model in [question['answer'], *question['alternatives']])
     kind, expected = question['type'], question['answer']
     if kind == 'single':
         return response == expected
@@ -237,6 +241,13 @@ def validate_answer_key(key, *, quiz=None, quiz_version=None, marking=True):
             if (comparison not in COMPARISONS or not isinstance(answer, str) or
                     len(answer) > MAX_TEXT):
                 raise ValueError('Invalid input answer key')
+            alternatives = question.get('alternatives', [])
+            if (not isinstance(alternatives, list) or len(alternatives) > 32 or
+                    any(not isinstance(a, str) or not a or len(a) > MAX_TEXT for a in alternatives)):
+                raise ValueError('Invalid alternative input models')
+            if alternatives:
+                for alternative in alternatives:
+                    validate_answer_key({**key, 'questions': [{**question, 'answer': alternative, 'alternatives': []}]}, marking=marking)
             if marking:
                 try:
                     if comparison == 'integer':

@@ -678,6 +678,15 @@
                   {\WQ@AnswerBox{\textit{Answer (#2 comparison):}\quad#3}}%
 }
 
+% Alternative models share the primary answer's comparison and feedback.
+\newcommand\WQ@AlternativeStart{%
+  \ifWQ@InAnswer\else\WQ@Error{\string\accept must follow \string\answer in a question}\fi%
+}
+\newcommand\accept[1]{%
+  \WQ@AlternativeStart%
+  \par\smallskip\textit{Also accept:}\quad\WQ@AnswerBox{#1}%
+}
+
 \def\WQ@WhenStart#1{%
   \WQ@Debugging{Starting when#1...}%
   \ifWQ@InAnswer\relax\else\WQ@Error{missing \noexpand\answer}\fi%

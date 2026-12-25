@@ -66,3 +66,6 @@ download answers     = Pobierz moje odpowiedzi
 submission failed    = Nie udało się zapisać odpowiedzi. Spróbuj ponownie lub pobierz kopię.
 
 # WebQuizBodyEnd
+
+storage unavailable = Nie można zapisać postępów w tej przeglądarce. Pozostaw tę stronę otwartą i pobierz odpowiedzi przed jej zamknięciem.
+storage required = Ten quiz wymaga pamięci przeglądarki. Zezwól tej witrynie na zapisywanie danych, a następnie odśwież stronę przed rozpoczęciem.

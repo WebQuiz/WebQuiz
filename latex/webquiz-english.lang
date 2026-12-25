@@ -69,3 +69,6 @@ download answers     = Download my answers
 submission failed    = Your answers could not be saved. Retry, or download a copy.
 
 # WebQuizBodyEnd
+
+storage unavailable = Progress cannot be saved in this browser. Keep this page open and download your answers before closing it.
+storage required = This quiz needs browser storage. Allow this site to save data, then reload before starting.

@@ -1,0 +1,69 @@
+# WebQuiz | Native platform and browser regression checks
+# Copyright (C) Andrew Mathas, University of Sydney.
+# Distributed under the GNU General Public License, version 3 or later.
+# This file is part of the WebQuiz system.
+name: Package checks
+on:
+  push:
+    branches: [develop, master, production]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  platform:
+    name: CLI and Chrome (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - uses: astral-sh/setup-uv@v7
+      - name: Check native paths, settings and upload bundles
+        run: python -B -m unittest discover -s tests -p test_platform_workflows.py -v
+      - name: Check the browser interface, start page and reloads
+        run: python -B tools/check_browsers.py --only interface --only start-page --only reload --only dependencies --output build/browser-checks
+      - name: Check watched builds and recovery
+        run: uv run --script tests/browser_author.py --watch-only --output build/browser-checks/watch
+      - name: Retain failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-${{ matrix.os }}
+          path: build/browser-checks
+          if-no-files-found: ignore
+  latex:
+    name: LaTeX conversion (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install TeX Live (cached)
+        uses: zauguin/install-texlive@fa045554710d6b4e26d4fe1bb398e2f8cf21ce95 # v4
+        with:
+          packages: >-
+            scheme-basic collection-latexrecommended collection-fontsrecommended
+            pgf pgfopts bbding tex4ht make4ht luaxml etoolbox xparse
+      - name: Check native author syntax and private diagnostics
+        run: python -B -m unittest discover -s tests -p test_latex_additions.py -v

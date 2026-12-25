@@ -135,6 +135,36 @@ def webquiz_error(debugging, msg, err=None):
 
 
 ###############################################################################
+def restrict_windows_path(path):
+    """Apply an owner/SYSTEM/Administrators-only inheritable NTFS ACL.
+
+    Windows chmod does not implement POSIX privacy bits. PowerShell is part of
+    Windows; passing the path as base64 stdin avoids command interpolation.
+    """
+    import base64
+    script = r"""
+$ErrorActionPreference = 'Stop'
+$path = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd()))
+$owner = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+$directory = [IO.Directory]::Exists($path)
+$acl = if ($directory) { New-Object System.Security.AccessControl.DirectorySecurity } else { New-Object System.Security.AccessControl.FileSecurity }
+$inherit = if ($directory) { 'ContainerInherit,ObjectInherit' } else { 'None' }
+$acl.SetOwner($owner)
+$acl.SetAccessRuleProtection($true, $false)
+foreach ($sid in @($owner.Value, 'S-1-5-18', 'S-1-5-32-544')) {
+    $identity = New-Object System.Security.Principal.SecurityIdentifier($sid)
+    $rule = New-Object System.Security.AccessControl.FileSystemAccessRule($identity, 'FullControl', $inherit, 'None', 'Allow')
+    $acl.AddAccessRule($rule)
+}
+Set-Acl -LiteralPath $path -AclObject $acl
+"""
+    result = subprocess.run(['powershell.exe', '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script],
+        input=base64.b64encode(str(Path(path).resolve()).encode('utf-8')).decode('ascii'),
+        capture_output=True, text=True, timeout=20)
+    if result.returncode:
+        raise OSError('Cannot make the API directory private: ' + result.stderr.strip())
+
+
 def copytree(src, dst, symlinks=False, ignore=None):
     r''' Recursively copy directory tree, fixing shutil.copytree
          from https://stackoverflow.com/questions/1868714

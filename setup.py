@@ -48,7 +48,7 @@ METADATA_KEYS = {'program', 'version', 'authors', 'author_email', 'description',
 RUNTIME_SCRIPTS = (
     'webquiz.py', 'webquiz_util.py', 'webquiz_xml.py', 'webquiz_makequiz.py',
     'webquiz_templates.py', 'webquiz_layout.py', 'webquiz_record.py', 'webquiz_grading.py',
-    'webquiz_config.py', 'webquiz_codec.py', 'webquiz_aes.py', 'webquiz_author.py',
+    'webquiz_config.py', 'webquiz_codec.py', 'webquiz_aes.py', 'webquiz_author.py', 'webquiz_resources.py', 'webquiz_offline.py',
 )
 STATIC_FILES = (
     ('doc/README.md', 'README.md'),
@@ -299,6 +299,15 @@ def check_local_assets(directory=ROOT):
     return detail + '; Chrome loading, grading and feedback passed'
 
 
+def check_browsers(directory=ROOT):
+    from tools.check_browsers import run
+    rows = run(directory)
+    failed = sum(not row['passed'] for row in rows)
+    if failed:
+        raise ValueError(f'{failed} browser check(s) failed; see details above')
+    return str(len(rows)) + ' browser checks passed'
+
+
 class CdnCheckError(ValueError):
     """Keep concise result rows alongside the full saved CDN diagnostics."""
     def __init__(self, message, results):
@@ -530,18 +539,7 @@ def check_release(directory=ROOT, skip_tests=False, skip_cdn=False, jobs=None):
     check('Python syntax', python_syntax)
     check('JavaScript syntax', lambda: run_checked(['node', '--check', 'javascript/webquiz.js'], directory))
 
-    def themes():
-        stale = []
-        base = directory / 'css/webquiz.scss'
-        sources = sorted((directory / 'css').glob('webquiz-*.scss'))
-        require(bool(sources) and base.is_file(), 'theme sources are missing')
-        for source in sources:
-            css = source.with_suffix('.css')
-            if not css.is_file() or css.stat().st_mtime_ns < max(source.stat().st_mtime_ns, base.stat().st_mtime_ns):
-                stale.append(css.name)
-        require(not stale, 'missing or stale CSS: ' + ', '.join(stale) + '; run doc/makedoc --themes')
-        return f'{len(sources)} themes'
-    check('CSS themes', themes)
+    check('CSS themes', lambda: docs.validate_themes(directory))
     check('Minified JavaScript and browser', lambda: check_local_assets(directory))
 
     def generated_sources():
@@ -552,6 +550,8 @@ def check_release(directory=ROOT, skip_tests=False, skip_cdn=False, jobs=None):
                 '); run ./check_release --generated')
         require(docs.badges(directory) in (directory / 'README.md').read_text(encoding='utf-8'),
                 'README.md badges are stale; run python3 setup.py docs --readme')
+    report('heading', 'Browser integration')
+    check('Browser suite', lambda: check_browsers(directory))
     report('heading','Documentation and screenshots')
     check('Generated documentation', generated_sources)
     def manual(name):
@@ -734,6 +734,7 @@ def main(argv=None):
                 parser.add_argument('-g', '--generated', action='store_true', help='regenerate README, man page, lists, usage and default settings')
                 parser.add_argument('-b', '--themes', action='store_true', help='rebuild CSS themes and example sources')
                 parser.add_argument('-i', '--images', action='store_true', help='rebuild and compare manual screenshots with check_images.py --force --diff')
+                parser.add_argument('--browsers', action='store_true', help='run the real-browser regression group')
                 parser.add_argument('-t', '--tests', action='store_true', help='run only the test suite (with --manual, rebuild first)')
                 parser.add_argument('-j', '--jobs', type=int, metavar='N',
                                     help='parallel LaTeX test workers (default: up to 4; 1 runs serially)')
@@ -752,18 +753,18 @@ def main(argv=None):
                     if options.jobs < 1:
                         parser.error('--jobs must be at least 1')
                     if options.skip_tests or options.check_cdn or (
-                            any((options.manual, options.pdf, options.generated, options.themes, options.images, options.minify))
+                            any((options.manual, options.pdf, options.generated, options.themes, options.images, options.browsers, options.minify))
                             and not options.tests):
                         parser.error('--jobs requires regression tests; use --tests or a full release check')
                 if options.minify and any((options.manual, options.pdf, options.generated, options.themes, options.images)):
-                    parser.error('--minify can be combined with --tests; run other maintenance builds separately')
+                    parser.error('--minify can be combined with --tests or --browsers; run other maintenance builds separately')
                 if options.cdn_url is not None and not options.check_cdn:
                     parser.error('--cdn-url requires --check-cdn')
                 if options.skip_cdn and not options.check_only:
                     parser.error('--skip-cdn requires --check-only; releases normally verify their published assets')
                 if options.check_cdn:
                     if any((options.manual, options.pdf, options.generated, options.themes, options.tests,
-                            options.images, options.check_only, options.force, options.skip_tests,
+                            options.images, options.browsers, options.check_only, options.force, options.skip_tests,
                             options.minify, options.skip_cdn)):
                         parser.error('--check-cdn cannot be combined with other release actions')
                     report('heading', 'Published web assets')
@@ -771,7 +772,7 @@ def main(argv=None):
                     report('heading', 'Test outcome')
                     report('failure' if error else 'success', 'CDN checks failed.' if error else 'All CDN checks passed.')
                     return 1 if error else 0
-                if (options.manual or options.pdf or options.generated or options.themes or options.tests or options.images or options.minify) and (options.check_only or options.force or options.skip_tests or options.skip_cdn):
+                if (options.manual or options.pdf or options.generated or options.themes or options.tests or options.images or options.browsers or options.minify) and (options.check_only or options.force or options.skip_tests or options.skip_cdn):
                     parser.error('maintenance builds cannot be combined with release-check or packaging options')
                 if options.minify:
                     report('success', 'JavaScript assets rebuilt', details=assets.build_assets(ROOT))
@@ -793,14 +794,17 @@ def main(argv=None):
                     if options.pdf:
                         docs.build_pdf(ROOT)
                         report('success', 'Main manual PDF rebuilt.')
+                if options.browsers:
+                    report('heading', 'Browser integration')
+                    check_browsers(ROOT)
                 if options.tests:
                     test_summary = run_tests(**test_options)
-                if not (options.manual or options.pdf or options.generated or options.themes or options.tests or options.images or options.minify):
+                if not (options.manual or options.pdf or options.generated or options.themes or options.tests or options.images or options.browsers or options.minify):
                     return 0 if release(check_only=options.check_only, force=options.force,
                                         skip_tests=options.skip_tests, minify=options.minify,
                                         skip_cdn=options.skip_cdn, **test_options) else 1
         except (ImportError, OSError, ValueError, RuntimeError, zipfile.BadZipFile, subprocess.SubprocessError) as error:
-            if command == 'release' and any((options.manual, options.pdf, options.generated, options.themes, options.tests, options.images, options.check_cdn, options.minify)):
+            if command == 'release' and any((options.manual, options.pdf, options.generated, options.themes, options.tests, options.images, options.browsers, options.check_cdn, options.minify)):
                 report('heading', 'Test outcome')
             report('failure', f'{command} failed: {error}')
             return 1

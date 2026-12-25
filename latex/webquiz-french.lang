@@ -66,3 +66,6 @@ download answers     = Télécharger mes réponses
 submission failed    = Vos réponses n’ont pas pu être enregistrées. Réessayez ou téléchargez une copie.
 
 # WebQuizBodyEnd
+
+storage unavailable = Votre progression ne peut pas être enregistrée dans ce navigateur. Gardez cette page ouverte et téléchargez vos réponses avant de la fermer.
+storage required = Ce quiz nécessite le stockage du navigateur. Autorisez ce site à enregistrer des données, puis rechargez la page avant de commencer.
