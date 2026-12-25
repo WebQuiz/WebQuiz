@@ -50,8 +50,14 @@ class PublicHeaderTests(unittest.TestCase):
                 else:
                     header = source.read_text(encoding='utf-8')[:2400]
                 self.assertRegex(header, r'(?i)webquiz')
-                self.assertIn('Copyright', header)
                 self.assertIn('GNU General Public License', header)
+                if source.name == 'webquiz.ini':
+                    # git bump rewrites this file without comments, but its
+                    # own settings record the copyright and licence.
+                    self.assertRegex(header, r'(?m)^copyright +=.*Andrew Mathas$')
+                    self.assertRegex(header, r'(?m)^program +=.*webquiz$')
+                    continue
+                self.assertIn('Copyright', header)
                 self.assertIn('This file is part of the WebQuiz system.', header)
 
     def test_authored_example_headers_have_one_complete_documentation_range(self):

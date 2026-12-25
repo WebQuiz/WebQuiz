@@ -207,7 +207,10 @@ def refresh_badges(root):
 
 def build_environment(root):
     root = Path(root).resolve()
+    # The build directory comes first. Otherwise a TEXINPUTS setting can make
+    # LaTeX read an old doc/webquiz.aux instead of the one it has just written.
     paths = [
+        ".",
         str(root / "latex"),
         str(root / "doc"),
         os.environ.get("TEXINPUTS", ""),
@@ -478,6 +481,19 @@ def build_themes(root=ROOT):
     generate_lists(root)
 
 
+def latex_diagnostics(log):
+    """Errors, unresolved references and requests for another LaTeX pass."""
+    return [
+        line
+        for line in Path(log).read_text(encoding="utf-8", errors="replace").splitlines()
+        if re.search(
+            r"^!|undefined (?:references|citations)|(?:Reference|Citation).*undefined|"
+            r"Rerun to get|Label\(s\) may have changed|multiply-defined labels",
+            line,
+        )
+    ]
+
+
 def build_pdf(root=ROOT, online=False):
     name = "webquiz-online-manual" if online else "webquiz"
     print(f"Building {name}.pdf\n    LaTeX may need several passes…", flush=True)
@@ -490,6 +506,8 @@ def build_pdf(root=ROOT, online=False):
     # keep every compiler output in the private build directory.
     with tempfile.TemporaryDirectory(prefix="." + name + "-pdf-", dir=doc) as directory:
         build = Path(directory)
+        # Hide any old references in doc/ from the first pass as well.
+        (build / (name + ".aux")).write_text("\\relax\n", encoding="utf-8")
         run([*command, doc / (name + ".tex")], root, build)
         outputs = [
             (build / (name + suffix), doc / (name + suffix))
@@ -498,6 +516,12 @@ def build_pdf(root=ROOT, online=False):
         for output, _ in outputs:
             if output.suffix != ".fls" and not output.is_file():
                 raise RuntimeError("Manual build did not produce " + output.name)
+        diagnostics = latex_diagnostics(build / (name + ".log"))
+        if diagnostics:
+            raise RuntimeError(
+                f"{name}.pdf was not replaced because of unresolved LaTeX diagnostics:\n"
+                + "\n".join(diagnostics[:10])
+            )
         for output, destination in outputs:
             if output.is_file():
                 output.replace(destination)

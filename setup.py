@@ -570,9 +570,7 @@ def check_release(directory=ROOT, skip_tests=False, skip_cdn=False, jobs=None):
         log = pdf.with_suffix('.log')
         require(log.stat().st_mtime_ns >= max(p.stat().st_mtime_ns for p in sources),
                 'LaTeX log is older than its inputs; rebuild the manual')
-        diagnostics = [line for line in log.read_text(encoding='utf-8', errors='replace').splitlines()
-                       if re.search(r'^!|undefined (?:references|citations)|(?:Reference|Citation).*undefined|'
-                                    r'Rerun to get|Label\(s\) may have changed|multiply-defined labels', line)]
+        diagnostics = docs.latex_diagnostics(log)
         require(not diagnostics, 'unresolved LaTeX diagnostics:\n' + '\n'.join(diagnostics[:10]))
         return fields.get('Pages', '').strip() + ' pages'
     for name in ('webquiz-online-manual', 'webquiz'):

@@ -166,6 +166,29 @@ if __name__ == '__main__':
                 with patch.object(docs, 'run', side_effect=run):
                     docs.build_pdf(self.root, online=online)
 
+    def test_pdf_build_ignores_old_references_and_the_users_tex_paths(self):
+        self.write('doc/webquiz.aux', 'old references')
+        def run(command, root, build):
+            with patch.dict(os.environ, {'TEXINPUTS': '.:..:/somewhere//:'}):
+                self.assertEqual(docs.build_environment(root)['TEXINPUTS'].split(os.pathsep)[0], '.')
+            self.assertEqual((Path(build) / 'webquiz.aux').read_text(), '\\relax\n')
+            for suffix in ('.pdf', '.log'):
+                (Path(build) / ('webquiz' + suffix)).write_text('compiled output')
+        with patch.object(docs, 'run', side_effect=run), redirect_stdout(io.StringIO()):
+            docs.build_pdf(self.root)
+        self.assertEqual((self.root / 'doc/webquiz.aux').read_text(), 'old references')
+
+    def test_unresolved_references_fail_the_build_and_keep_the_previous_pdf(self):
+        pdf = self.write('doc/webquiz.pdf', 'previous PDF')
+        def run(command, root, build):
+            (Path(build) / 'webquiz.pdf').write_text('incomplete PDF')
+            (Path(build) / 'webquiz.log').write_text(
+                "LaTeX Warning: Reference `SS:scorm' on page 46 undefined on input line 2154.\n")
+        with patch.object(docs, 'run', side_effect=run), redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(RuntimeError, 'SS:scorm'):
+                docs.build_pdf(self.root)
+        self.assertEqual(pdf.read_text(), 'previous PDF')
+
     def test_online_pdf_failure_preserves_previous_pdf_and_html_auxiliary_files(self):
         pdf = self.write('doc/webquiz-online-manual.pdf', 'previous PDF')
         log = self.write('doc/webquiz-online-manual.log', 'previous log')
