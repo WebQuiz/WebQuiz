@@ -203,6 +203,22 @@ def preprocess_with_pst2pdf(options, quiz_file):
 
     INPUT: quiz_file should be the name of the quiz file, WITHOUT the .tex extension
     """
+    # pst2pdf interpolates its basename and absolute working directory into
+    # shell strings internally. Check both before removing previous products.
+    try:
+        webquiz_makequiz.validate_quiz_filename(quiz_file)
+        directory = Path(quiz_file).absolute().parent
+        for part in directory.parts:
+            if part != directory.anchor:
+                webquiz_makequiz.validate_quiz_filename(part)
+    except ValueError as error:
+        webquiz_util.webquiz_error(options.debugging,
+            'pst2pdf requires a source filename and directory without shell-special characters; '
+            'rename or move the source, or use TeX4ht graphics conversion without pst2pdf', error)
+    if any(character.isspace() for character in str(directory)):
+        webquiz_util.webquiz_error(options.debugging,
+            'pst2pdf does not support spaces in the source directory; move the source '
+            'or use TeX4ht graphics conversion without the pst2pdf option')
     if any(character.isspace() for character in Path(quiz_file).name):
         webquiz_util.webquiz_error(options.debugging,
             'pst2pdf does not support spaces in the quiz filename; rename the source file '

@@ -5,6 +5,7 @@ import importlib.util
 import io
 import json
 import os
+import sqlite3
 from pathlib import Path
 import subprocess
 import sys
@@ -48,7 +49,11 @@ class SubmissionDedupTests(unittest.TestCase):
             return list(csv.reader(source))
 
     def journal(self,name='quiz'):
-        return json.loads((self.directory/(name+'.attempts.json')).read_text())
+        with sqlite3.connect(self.directory/(name+'.sqlite3')) as database:
+            attempts=dict(database.execute('SELECT attempt_id,digest FROM submissions WHERE attempt_id IS NOT NULL'))
+            pending=database.execute('''SELECT submissions.sequence FROM submissions JOIN streams USING(stream)
+                WHERE sequence > exported_sequence LIMIT 1''').fetchone()
+            return dict(attempts=attempts,pending=pending)
 
     def test_duplicate_acknowledgements_keep_one_unicode_csv_row(self):
         value=payload()
@@ -59,7 +64,8 @@ class SubmissionDedupTests(unittest.TestCase):
         state=self.journal()
         self.assertIsNone(state['pending'])
         self.assertEqual(len(state['attempts']),1)
-        self.assertEqual((self.directory/'quiz.attempts.json').stat().st_mode & 0o777,0o600)
+        self.assertEqual((self.directory/'quiz.sqlite3').stat().st_mode & 0o777,0o600)
+        self.assertFalse((self.directory/'quiz.attempts.json').exists())
         self.assertFalse(list(self.directory.glob('.webquiz-attempts-*')))
 
     def test_new_ids_are_separate_attempts_even_for_identical_student_and_scores(self):
@@ -88,11 +94,11 @@ class SubmissionDedupTests(unittest.TestCase):
                         source.unlink()
                     else:
                         source.write_bytes(b'')
-                    journal_path=self.directory/(name+'.attempts.json')
+                    journal_path=self.directory/(name+'.sqlite3')
                     before=journal_path.read_bytes()
                     with self.assertRaisesRegex(OSError,'CSV is missing'):
                         self.record(payload(attempt,name=name))
-                    self.assertEqual(source.read_bytes(),b'')
+                    self.assertFalse(source.exists()) if missing else self.assertEqual(source.read_bytes(),b'')
                     self.assertEqual(journal_path.read_bytes(),before)
 
     def test_a_csv_truncated_to_a_valid_header_is_not_silently_reused(self):
@@ -100,7 +106,7 @@ class SubmissionDedupTests(unittest.TestCase):
         source=self.directory/'quiz.csv'
         source.write_text('Student,Q1,Q2,Total\r\n',encoding='utf-8',newline='')
         before=source.read_bytes()
-        journal_path=self.directory/'quiz.attempts.json'
+        journal_path=self.directory/'quiz.sqlite3'
         journal_before=journal_path.read_bytes()
         for attempt in ('attempt-0001','attempt-0002'):
             with self.subTest(attempt=attempt),self.assertRaisesRegex(OSError,'truncated'):
@@ -109,12 +115,9 @@ class SubmissionDedupTests(unittest.TestCase):
         self.assertEqual(journal_path.read_bytes(),journal_before)
 
     def test_older_journal_without_a_size_still_rejects_a_missing_csv(self):
-        self.record(payload())
         path=self.directory/'quiz.attempts.json'
-        state=self.journal()
-        del state['committed_size']
+        state=dict(version=1,attempts={'attempt-0001':'a'*64},pending=None)
         path.write_text(json.dumps(state))
-        (self.directory/'quiz.csv').unlink()
         with self.assertRaisesRegex(OSError,'CSV is missing'):
             self.record(payload())
 
@@ -169,13 +172,10 @@ class SubmissionDedupTests(unittest.TestCase):
         self.assertFalse(self.record(value))
 
     def test_full_append_followed_by_journal_commit_failure_does_not_duplicate(self):
-        original=recorder._write_journal
-        def fail_commit(path,journal):
-            if journal['pending'] is None:
-                raise OSError('commit failed after CSV append')
-            return original(path,journal)
+        def fail_commit(*arguments):
+            raise OSError('commit failed after CSV append')
         value=payload()
-        with patch.object(recorder,'_write_journal',side_effect=fail_commit), \
+        with patch.object(recorder,'_finish_export',side_effect=fail_commit), \
              self.assertRaisesRegex(OSError,'commit failed'):
             self.record(value)
         self.assertEqual(len(self.rows()),2)
@@ -185,13 +185,12 @@ class SubmissionDedupTests(unittest.TestCase):
         self.assertIsNone(self.journal()['pending'])
 
     def test_lost_ack_after_durable_commit_also_does_not_duplicate(self):
-        original=recorder._sync_directory
-        def fail_after_commit(directory):
-            original(directory)
-            if self.journal()['pending'] is None:
-                raise OSError('response was lost after commit')
+        original=recorder._finish_export
+        def fail_after_commit(*arguments):
+            original(*arguments)
+            raise OSError('response was lost after commit')
         value=payload()
-        with patch.object(recorder,'_sync_directory',side_effect=fail_after_commit), \
+        with patch.object(recorder,'_finish_export',side_effect=fail_after_commit), \
              self.assertRaisesRegex(OSError,'response was lost'):
             self.record(value)
         self.assertIsNone(self.journal()['pending'])

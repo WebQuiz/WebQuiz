@@ -29,6 +29,34 @@ class Pst2pdfTests(unittest.TestCase):
         Path('quiz.tex').write_text('source')
         Path('quiz').mkdir()
 
+    def test_unsafe_filename_does_not_run_tools_or_delete_previous_products(self):
+        for name in ('quiz;draft', 'quiz(draft)', 'quiz*', 'quiz[1]', 'quiz!draft'):
+            with self.subTest(name=name):
+                generated = Path(name + '-pdf.tex')
+                generated.write_text('previous product')
+                with patch.object(cli.subprocess, 'run') as run, redirect_stdout(io.StringIO()), \
+                        self.assertRaises(SystemExit):
+                    cli.preprocess_with_pst2pdf(self.options, name)
+                run.assert_not_called()
+                self.assertEqual(generated.read_text(), 'previous product')
+
+    def test_unsafe_source_directory_does_not_run_tools_or_touch_outputs(self):
+        previous = Path.cwd()
+        for name in ('source;draft', 'source(draft)', 'source with spaces'):
+            directory = previous / name
+            directory.mkdir()
+            try:
+                os.chdir(directory)
+                Path('quiz-pdf.tex').write_text('previous product')
+                with patch.object(cli.subprocess, 'run') as run, redirect_stdout(io.StringIO()) as output, \
+                        self.assertRaises(SystemExit):
+                    cli.preprocess_with_pst2pdf(self.options, 'quiz')
+                run.assert_not_called()
+                self.assertIn('pst2pdf', output.getvalue())
+                self.assertEqual(Path('quiz-pdf.tex').read_text(), 'previous product')
+            finally:
+                os.chdir(previous)
+
     def test_nonzero_status_rejects_old_generated_tex_and_svg(self):
         Path('quiz-pdf.tex').write_text('stale')
         Path('quiz-pdf-fixed.tex').write_text('stale')

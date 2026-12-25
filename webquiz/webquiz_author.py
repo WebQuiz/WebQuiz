@@ -127,11 +127,11 @@ def public_files(build, *, preview_assets=False, local_assets=False):
             files[build.html_path.name] = page.encode('utf-8')
     if local_assets:
         import webquiz_offline
-        from webquiz_config import DEFAULT_MATHJAX_URL, DEFAULT_MATHJS_URL
+        from webquiz_config import DEFAULT_MATHJAX_URL, DEFAULT_MATHJAX_FONT_URL, DEFAULT_MATHJS_URL
         page_name = build.html_path.name
         page = files[page_name].decode('utf-8')
         for name, default, local in (
-                ('mathjax', DEFAULT_MATHJAX_URL, '__webquiz_assets__/mathjax/MathJax.js'),
+                ('mathjax', DEFAULT_MATHJAX_URL, '__webquiz_assets__/mathjax/mml-chtml.js'),
                 ('mathjs', DEFAULT_MATHJS_URL, '__webquiz_assets__/mathjs/math.min.js')):
             script_id = 'webquiz-' + name
             pattern = r'(<script\b[^>]*id="' + script_id + r'"[^>]*src=")([^"?]+)'
@@ -143,6 +143,8 @@ def public_files(build, *, preview_assets=False, local_assets=False):
                     ' distribution; remove its custom URL setting for this bundle')
             files.update(webquiz_offline.library_files(name))
             page = page[:match.start(2)] + local + page[match.end(2):]
+            if name == 'mathjax':
+                page = page.replace(DEFAULT_MATHJAX_FONT_URL, '__webquiz_assets__/mathjax-newcm-font')
         # A remote favicon must not make an otherwise local bundle contact GitHub.
         page = re.sub(r'<link\b[^>]*rel="icon"[^>]*>', '<link rel="icon" href="data:,">', page)
         files[page_name] = page.encode('utf-8')
@@ -150,7 +152,8 @@ def public_files(build, *, preview_assets=False, local_assets=False):
     while pending := set(files) - inspected:
         for name in sorted(pending):
             inspected.add(name)
-            if name.startswith(('__webquiz_assets__/mathjax/', '__webquiz_assets__/mathjs/')):
+            if name.startswith(('__webquiz_assets__/mathjax/', '__webquiz_assets__/mathjax-newcm-font/',
+                                '__webquiz_assets__/mathjs/')):
                 continue
             suffix = Path(name).suffix.lower()
             if suffix not in ('.html', '.htm', '.css', '.svg'):

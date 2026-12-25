@@ -22,8 +22,17 @@ from selenium.webdriver.support.ui import WebDriverWait
 
 
 def check_math(driver):
-    driver.execute_async_script('const done=arguments[0];MathJax.Hub.Queue(()=>done());')
+    error = driver.execute_async_script('''const done=arguments[0];
+      if (MathJax.startup?.promise) MathJax.startup.promise.then(() => MathJax.typesetPromise())
+        .then(() => done(null)).catch(error => done(String(error)));
+      else MathJax.Hub.Queue(() => done(null));''')
+    assert error is None, error
     result = driver.execute_script('''
+      if (MathJax.startup?.document) {
+        const jax=[...MathJax.startup.document.math];
+        return {equations:jax.length, failures:[...document.querySelectorAll('mjx-merror')]
+          .map(node => ({errors:[node.textContent]}))};
+      }
       const jax=MathJax.Hub.getAllJax();const failures=[];
       for(const item of jax) {
         const errors=[];

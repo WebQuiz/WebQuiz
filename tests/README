@@ -148,6 +148,14 @@ Numerical dependency checks:
 
     uv run --script tests/browser_dependencies.py
 
+Pinned MathJax rendering and offline-font checks:
+
+    uv run --script tests/browser_mathjax.py --output /tmp/webquiz-mathjax
+
+This downloads verified pinned archives if needed, then blocks external browser
+requests while checking MathML, dynamic fonts, feedback, worked solutions and
+repeated navigation. It also runs in `./check_release --browsers` and platform CI.
+
 This serves local fixtures with failed/stalled mathjs scripts. It verifies that
 numeric, complex and significant comparisons show an infrastructure warning
 without an incorrect grade, and integer quizzes still work without mathjs. The

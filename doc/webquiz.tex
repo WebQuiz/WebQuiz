@@ -2810,9 +2810,23 @@
       reach the browser, so the student retries a submission that has
       already been recorded. The example receiver recognises the
       \BashCode|attempt_id| and does not add a second CSV row. It also
-      keeps a private \BashCode|NAME.attempts.json| journal so that
-      interrupted writes can be recovered; back up, move or reset the
-      journal and its CSV file together. A custom receiver should also
+      uses a private SQLite database with indexed attempt identifiers
+      and recovers interrupted CSV exports. Each configuration version
+      has its own export stream, so changing the question count does
+      not block submissions from retained older pages. For a fresh
+      quiz the first export is \BashCode|NAME.csv|; later versions use
+      \BashCode|NAME.versions/VERSION.csv|.
+
+      Stop old receiver processes before upgrading. The first upgraded
+      request imports an existing CSV and
+      \BashCode|NAME.attempts.json| journal, retaining the originals.
+      Imported \BashCode|NAME.csv| files remain historical; configured
+      versions use the version folder. Back up, move or reset the
+      complete private results directory while the receiver is stopped,
+      including \BashCode|NAME.sqlite3|, its
+      \BashCode|NAME.sqlite3.state| recovery marker and the CSV exports.
+      Do not run old and new receiver code against the same directory.
+      A custom receiver should also
       recognise retries. For compatibility, older score submissions
       without an attempt identifier behave as before, with each request
       adding a row.
@@ -3219,13 +3233,18 @@
           \WebQuiz web pages use \href{https://www.mathjax.org/}{MathJax}
           to display mathematics. By default, MathJax is loaded from
           \begin{bashcode}
-             https://cdnjs.cloudflare.com/ajax/libs/mathjax/2.7.1/MathJax.js
+             https://cdn.jsdelivr.net/npm/mathjax@4.1.3/mml-chtml.js
           \end{bashcode}
           Fetching MathJax from an external site can slow down loading
           the quiz pages. Use this setting to change where MathJax is
           loaded from. For example, if you install MathJax on your web
           server (the computer that hosts your quiz pages), set this to
           the corresponding relative URL.
+          The default renderer and fonts use exact tested version pins.
+          Local bundles include matching fonts. Maintainers can run
+          \BashCode|./check_release --check-dependencies| to flag newer
+          stable upstream versions before reviewing and testing an upgrade;
+          published pages do not switch versions automatically.
           \CrossIndex{webquizrc}{mathjax}
 
         \item[web-directory]\CrossIndex{webquizrc}{web-directory}

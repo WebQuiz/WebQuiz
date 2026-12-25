@@ -154,6 +154,13 @@ local copies of MathJax and mathjs as needed (MathJax has a URL setting;
 mathjs currently uses a fixed CDN URL). The default CDN setup requires internet
 access and permits those third parties to serve scripts on the quiz page.
 
+MathJax and its fonts use exact tested version pins, currently 4.1.3. Upstream
+updates do not change published quizzes automatically. Run
+`./check_release --check-dependencies` to compare the pins with npm's latest
+stable releases; full online release checks include this check and require an
+upgrade review when a pin is stale. The offline bundle uses the same renderer
+and fonts.
+
 To follow source edits in a local preview, use `webquiz --preview --watch quiz.tex`.
 For a self-contained upload, use `webquiz --bundle --local-assets quiz.tex`;
 the mathematics assets are downloaded and verified once, then cached. Both
@@ -236,7 +243,9 @@ Normal `./check_release` and `./check_release --check-only` include the online
 check using the exact version from `latex/webquiz.ini`. A mismatch blocks normal
 packaging. `--skip-cdn` is limited to `--check-only`; `--force` remains the explicit
 escape hatch for packaging despite failed checks. Development conversions,
-`--tests`, documentation and image builds do not run the CDN check.
+`--tests`, documentation and image builds do not run the CDN or dependency
+freshness checks. `--check-only --skip-cdn` also skips the online dependency
+check, so those validation runs can stay offline.
 
 Checks cover the ini metadata, stable `X.Y.Z` release version, release date,
 copyright year, changelog, Python package metadata, clean Git tree, release tag, required
@@ -445,11 +454,15 @@ that saved snapshot and restores the displayed responses; edits arriving after
 the deadline do not count, even when a background tab delays the timer callback.
 
 Each attempt has a stable `attempt_id`, reused on retries and reloads. The sample
-CGI recorder deduplicates it under a file lock, with a private write-ahead journal
-that recovers partial writes. For browser-calculated scores, the CSV columns
-remain `Student`, `Q1`,
-..., `Total`. Keep `results/quiz.attempts.json` with `results/quiz.csv` when backing
-up, moving or resetting results. A custom receiver should also deduplicate
+CGI recorder stores attempts in a private SQLite database and recovers partial
+CSV exports. Each configured quiz version has its own export stream, so changing
+the question count does not block submissions from retained older pages. For
+browser-calculated scores, the CSV columns remain `Student`, `Q1`, ..., `Total`.
+Back up, move or reset the complete private results directory while the receiver
+is stopped. The first upgraded request imports an existing CSV and attempt
+journal without discarding them. Stop old receiver processes before upgrading;
+do not run old and new receivers against the same results directory.
+A custom receiver should also deduplicate
 `attempt_id`; older requests without it retain the legacy append behaviour.
 Attempt IDs distinguish retries from separate attempts, and do not authenticate
 students or enforce a single-attempt policy.

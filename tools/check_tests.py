@@ -28,12 +28,12 @@ sys.path.insert(0, str(ROOT))
 from setup import report
 
 GROUPS = [
-    ('Browser behaviour', r'minified_runtime|encoding|choice_review|content_signature|crypto_runtime|external_runtime|normalised_text|reload_runtime|start_page|ui|aes|quiz_codec'),
+    ('Browser behaviour', r'minified_runtime|encoding|choice_review|content_signature|crypto_runtime|external_runtime|normalised_text|reload_runtime|start_page|ui|aes|quiz_codec|mathjax'),
     ('LaTeX and TeX4ht', r'latex|tex_pipeline|pst2pdf|dtd|xml_headings'),
-    ('Settings and results', r'author_tools|cli_review|marking_options|recorder_options|external_recording|external_generation|submission_dedup|settings_recovery'),
+    ('Settings and results', r'author_tools|cli_review|marking_options|recorder_options|recorder_storage|external_recording|external_generation|submission_dedup|settings_recovery'),
     ('Conversion and publication', r'publication|cleanup|filename|generation|output_directories|url_emission|review'),
     ('Appearance and documentation', r'themes|languages|manual|build_docs|check_images|assets_review'),
-    ('Packaging and release', r'setup|cdn|public_headers|grouped_tests|javascript_assets|release_tags'),
+    ('Packaging and release', r'setup|cdn|dependency_versions|public_headers|grouped_tests|javascript_assets|release_tags'),
 ]
 
 

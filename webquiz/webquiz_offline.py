@@ -16,9 +16,10 @@ import tempfile
 from urllib.request import urlopen
 
 # Pinned upstream npm distributions, verified before opening their archives.
-# https://registry.npmjs.org/mathjax/2.7.1 and /mathjs/5.4.0
+# Versions and SHA-512 values are from the upstream npm registry metadata.
 PACKAGES = {
-    'mathjax': ('2.7.1', 'zHrO6dTaHXquznvmSKVQhla1A2iQl/jhzOf8hqV7cEhYXcvNHyHf0aFJNFeqwY1oVk3WQGziQOa2t4K/aZCNMQ=='),
+    'mathjax': ('4.1.3', 'BN/8Pkgn7G1pIDYJqd9md+JHsE/jydSYbyOZnSdSA0WziuVO8mRxdYiWFumkVVly/8U+hm9DpIIoWuvySverzw=='),
+    '@mathjax/mathjax-newcm-font': ('4.1.3', 'gzAB3dFHilHX1l5x2xUqRL+1jDQt3Fyza1DkEMVXWC4E8SvsGdlgEza47HYi2WhVcgfkvf4zgUGzuhbq3Pjlew=='),
     'mathjs': ('5.4.0', 'dhoFsi9SUR5IwUlDRq1KyP/2MhYo5yL8nROx7w0wlHF/yc7h5gAR4P7GRVt5mBBPliRYTLc63wsFVOigJ3YSEg=='),
 }
 MAX_DOWNLOAD = 128 * 1024 * 1024
@@ -32,14 +33,15 @@ def cache_directory():
 def package_bytes(name, cache=None):
     version, checksum = PACKAGES[name]
     cache = Path(cache) if cache is not None else cache_directory()
-    destination = cache / (name + '-' + version + '.tgz')
+    basename = name.rsplit('/', 1)[-1]
+    destination = cache / (basename + '-' + version + '.tgz')
     def verified(data):
         return len(data) <= MAX_DOWNLOAD and base64.b64encode(hashlib.sha512(data).digest()).decode() == checksum
     if destination.is_file():
         data = destination.read_bytes()
         if verified(data):
             return data
-    url = f'https://registry.npmjs.org/{name}/-/{name}-{version}.tgz'
+    url = f'https://registry.npmjs.org/{name}/-/{basename}-{version}.tgz'
     with urlopen(url, timeout=30) as response:
         data = response.read(MAX_DOWNLOAD + 1)
     if not verified(data):
@@ -68,13 +70,18 @@ def library_files(name, cache=None):
             if not member.isfile():
                 continue
             relative = PurePosixPath(*path.parts[1:])
+            license_file = relative.name.lower().startswith(('license', 'licence'))
             if name == 'mathjax':
-                include = (str(relative) == 'MathJax.js' or relative.parts[0] in
-                    ('config', 'extensions', 'jax', 'fonts', 'localization') or
-                    relative.name.lower().startswith(('license', 'licence')))
+                # Components include dynamically loaded MathML entities,
+                # accessibility workers and their local speech-rule maps.
+                include = relative.suffix in ('.js', '.json') or license_file
                 target = '__webquiz_assets__/mathjax/' + relative.as_posix()
+            elif name == '@mathjax/mathjax-newcm-font':
+                include = (str(relative) == 'chtml.js' or relative.parts[0] == 'chtml'
+                           or license_file)
+                target = '__webquiz_assets__/mathjax-newcm-font/' + relative.as_posix()
             else:
-                include = str(relative) == 'dist/math.min.js' or relative.name.lower().startswith(('license', 'licence'))
+                include = str(relative) == 'dist/math.min.js' or license_file
                 target = '__webquiz_assets__/mathjs/' + relative.name
             if not include:
                 continue
@@ -85,7 +92,13 @@ def library_files(name, cache=None):
             if source is None:
                 raise ValueError('Missing library archive member')
             result[target] = source.read()
-    required = '__webquiz_assets__/' + name + ('/MathJax.js' if name == 'mathjax' else '/math.min.js')
+    required = {
+        'mathjax': '__webquiz_assets__/mathjax/mml-chtml.js',
+        '@mathjax/mathjax-newcm-font': '__webquiz_assets__/mathjax-newcm-font/chtml.js',
+        'mathjs': '__webquiz_assets__/mathjs/math.min.js',
+    }[name]
     if required not in result:
         raise ValueError('Library archive lacks ' + required)
+    if name == 'mathjax':
+        result.update(library_files('@mathjax/mathjax-newcm-font', cache))
     return result

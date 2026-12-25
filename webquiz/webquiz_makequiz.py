@@ -45,7 +45,7 @@ def validate_quiz_filename(filename):
     internally, and generated resource URLs use the public quiz basename, so
     quoting only our subprocess argument list cannot make every name safe.
     """
-    unsupported = set("\"'`$\\{}?#%<>|:&")
+    unsupported = set("\"'`$\\{}?#%<>|:&;()[]*!^~")
     invalid = sorted({character for character in Path(filename).name
                       if character in unsupported or ord(character) < 32
                       or 127 <= ord(character) <= 159})
@@ -667,10 +667,11 @@ class MakeWebQuiz(object):
 
     def add_meta_data(self):
         """ add the meta data for the web page to self.header """
-        # Add the default MathJax configuration before the fragment, preserving
-        # an explicitly supplied config and any other query parameters.
+        # Legacy custom MathJax 2 URLs still need their configuration query.
+        # Modern components select their input/output in the component name.
         mathjax = urlsplit(self.settings['mathjax'])
-        if not any(key == 'config' for key, value in parse_qsl(mathjax.query, keep_blank_values=True)):
+        if Path(mathjax.path).name.lower() == 'mathjax.js' and not any(
+                key == 'config' for key, value in parse_qsl(mathjax.query, keep_blank_values=True)):
             query = mathjax.query + ('&' if mathjax.query else '') + 'config=MML_CHTML'
             mathjax = mathjax._replace(query=query)
         attributes = dict(
@@ -687,6 +688,10 @@ class MakeWebQuiz(object):
         escaped['quiz_stylesheet'] = attributes['quiz_stylesheet']
         escaped['theme_script'] = (webquiz_templates.theme_script
                                    if getattr(self.quiz, 'theme_menu', True) else '')
+        from webquiz_config import DEFAULT_MATHJAX_URL, DEFAULT_MATHJAX_FONT_URL
+        escaped['mathjax_config'] = (webquiz_templates.mathjax_config.format(
+            font_url=webquiz_util.script_json(DEFAULT_MATHJAX_FONT_URL))
+            if self.settings['mathjax'] == DEFAULT_MATHJAX_URL else '')
         self.header += webquiz_templates.html_meta.format(
             **escaped)
         if self.quiz.mathjs:

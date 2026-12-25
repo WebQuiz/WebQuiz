@@ -87,8 +87,17 @@ saved progress against the minified runtime.
 
 The default MathJax and mathjs URLs are pinned in
 `webquiz/webquiz_config.py`. Their URLs can be overridden through the
-`mathjax` and `mathjs` rc settings. The runtime uses MathJax 2's `Hub.Queue` interface;
-updating the URL to MathJax 3 or 4 requires an API migration.
+`mathjax` and `mathjs` rc settings. MathJax 4.1.3 and its matching New Computer
+Modern fonts are pinned online and in local bundles. The runtime waits for modern
+MathJax startup and queues promise-based typesetting; custom MathJax 2 URLs retain
+their legacy interface support.
+
+Run `./check_release --check-dependencies` to compare the exact renderer/font pins
+with npm's latest stable tags. Full online release checks include this gate;
+`--check-only --skip-cdn` skips it. A newer release is a prompt to review and test
+an upgrade, and does not change runtime URLs. Registry failures are reported
+separately from stale pins. Existing `--force` can override failed packaging checks.
+Keep configuration URLs, offline versions and verified checksums in step.
 
 When updating either dependency, run `python3 -m unittest discover -s tests`,
 then the real Chrome checks using the checkout:
@@ -98,6 +107,7 @@ uv run --script tests/browser_interface.py --output /tmp/webquiz-interface
 uv run --script tests/browser_encryption.py --output /tmp/webquiz-encryption
 uv run --script tests/browser_reload.py --output /tmp/webquiz-reload
 uv run --script tests/browser_dependencies.py --output /tmp/webquiz-dependencies
+uv run --script tests/browser_mathjax.py --output /tmp/webquiz-mathjax
 uv run --script tests/browser_start_page.py --output /tmp/webquiz-start-page
 uv run --script tests/browser_external.py --output /tmp/webquiz-external
 ./check_release --images
@@ -114,17 +124,23 @@ upstream library by themselves. Review screenshots before replacing references.
 
 ## Recording larger cohorts
 
-The sample CGI receiver uses Unix `fcntl` locks and a simple attempt journal
-alongside CSV results. Benchmark it with the expected class size before using
-it for a large assessment. If journal processing becomes a bottleneck, an
-institutional receiver can use a database with unique attempt identifiers and
-export CSV. Such a service should retain the receiver's retry and duplicate
-submission guarantees.
+The sample CGI receiver uses SQLite transactions and indexed attempt identifiers,
+with Unix `fcntl` locks coordinating recoverable CSV exports. Submissions no longer
+read or rewrite the entire attempt history. Each configured version has its own
+export stream, so retained versions may have different question counts.
+
+Stop old receiver processes before upgrading. The first upgraded request imports
+the historical CSV and JSON attempt journal, retains the original files, and
+keeps old attempt IDs reserved. Back up, move or reset the entire private results
+directory while the receiver is stopped; the database, recovery marker and CSV
+exports belong together. Benchmark the deployment at the expected class size,
+and provide institutional authentication, request quotas and attempt/deadline
+policies as needed.
 
 ## Automated platform and browser checks
 
 `./check_release --browsers` runs the real Chrome interface, start-page,
-revision-reload, external-marking dependency and author-workflow checks. Full release checks
+revision-reload, external-marking dependency, offline MathJax and author-workflow checks. Full release checks
 run this group automatically; `--tests` retains the ordinary regression suite.
 Detailed browser reports are retained in `tests/.check-test-logs/browsers/`.
 The additional author check verifies local bundles with external requests

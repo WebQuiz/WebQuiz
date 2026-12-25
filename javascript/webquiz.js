@@ -535,6 +535,25 @@ function setAttemptControlsEnabled(enabled) {
 }
 
 // Code to hide/show questions
+// Version 4 tracks MathItems separately from the DOM. Release those items
+// before replacing a fragment, and use its asynchronous font-aware renderer.
+function clearMath(node) {
+    if (typeof window.MathJax?.typesetClear === 'function') window.MathJax.typesetClear([node]);
+    else if (window.MathJax?.Hub?.getAllJax) {
+        for (const item of window.MathJax.Hub.getAllJax(node)) item.Remove();
+    }
+}
+
+function typesetMath(node) {
+    const maths = window.MathJax;
+    if (typeof maths?.typesetPromise === 'function') {
+        Promise.resolve(maths.startup?.promise).then(() => maths.typesetPromise([node]))
+            .catch(error => console.warn('MathJax typesetting failed:', error));
+    } else if (maths?.Hub?.Queue) {
+        maths.Hub.Queue(['Typeset', maths.Hub, node]);
+    }
+}
+
 function showQuestion(newB, newQ) { // newQ is an integer which is always in the WQ.correct range
     const previous = document.getElementById('button' + (WQ.currentQ > 0 ? buttonNumber(WQ.currentQ) : WQ.currentQ));
     if (previous) previous.setAttribute('aria-current', 'false');
@@ -553,6 +572,7 @@ function showQuestion(newB, newQ) { // newQ is an integer which is always in the
       document.getElementById("question" + newQ).style.display = 'block';
 
       // update the question/discussion header and select question button
+      clearMath(document.getElementById('question-number'));
       if (newQ > 0) {
           document.getElementById("question-label").style.display = 'contents';
           document.getElementById("question-number").innerHTML = String(newB);
@@ -561,9 +581,7 @@ function showQuestion(newB, newQ) { // newQ is an integer which is always in the
           const heading = document.getElementById("question-number");
           heading.innerHTML = WQ.discussions[-newQ];
           // Navigation inserts fresh MathML after the page's initial typesetting.
-          if (/<math(?:\s|>)/i.test(heading.innerHTML) && window.MathJax && window.MathJax.Hub) {
-              window.MathJax.Hub.Queue(['Typeset', window.MathJax.Hub, heading]);
-          }
+          if (/<math(?:\s|>)/i.test(heading.innerHTML)) typesetMath(heading);
       }
       // set WQ.currentB = the current button and "select" the current button
       WQ.currentB = document.getElementById("button" + newB);
@@ -583,6 +601,7 @@ function showQuestion(newB, newQ) { // newQ is an integer which is always in the
 
 function hideFeedback() {
     if (WQ.currentFeedback) {
+        clearMath(WQ.currentFeedback);
         WQ.currentFeedback.innerHTML = '';
         WQ.currentFeedback.style.display = 'none';
         WQ.currentFeedback = null;
@@ -621,9 +640,7 @@ function showFeedback(tag) {
     WQ.currentFeedbackTag = tag;
 
     // Feedback can contain mathematics that was absent at initial typesetting.
-    if (window.MathJax && window.MathJax.Hub) {
-        window.MathJax.Hub.Queue(['Typeset', window.MathJax.Hub, container]);
-    }
+    typesetMath(container);
 }
 
 // Once a quiz is complete its answers are locked, so each question can carry
@@ -661,9 +678,9 @@ function updateSolutions() {
         // Mathematics can only be measured when it is visible.
         let typeset = false;
         node.ontoggle = () => {
-            if (typeset || !node.open || !window.MathJax?.Hub) return;
+            if (typeset || !node.open || !(window.MathJax?.typesetPromise || window.MathJax?.Hub?.Queue)) return;
             typeset = true;
-            window.MathJax.Hub.Queue(['Typeset', window.MathJax.Hub, text]);
+            typesetMath(text);
         };
     }
 }

@@ -66,7 +66,8 @@ def run(output, cache=None, watch_only=False):
                     bundle=author.write_bundle(build,files)
                 with zipfile.ZipFile(bundle) as archive:
                     assert 'local.html' in archive.namelist()
-                    assert any('jax/output/CommonHTML' in name for name in archive.namelist())
+                    assert '__webquiz_assets__/mathjax/mml-chtml.js' in archive.namelist()
+                    assert any('mathjax-newcm-font/chtml/woff2/' in name for name in archive.namelist())
                 with author.PreviewServer(files,'local.html') as server:
                     worker=threading.Thread(target=server.serve_forever,daemon=True);worker.start()
                     try:
@@ -77,7 +78,7 @@ def run(output, cache=None, watch_only=False):
                         driver.find_element(By.CSS_SELECTOR,'#Q1Form input[name=answer]').click()
                         assert 'star' in driver.find_element(By.ID,'button1').get_attribute('class')
                         WebDriverWait(driver,15).until(lambda d:d.execute_script(
-                            "return !!document.querySelector('.MathJax_CHTML,.MathJax')"))
+                            "return !!document.querySelector('mjx-container[jax=CHTML],.MathJax_CHTML,.MathJax')"))
                         remote=driver.execute_script("return performance.getEntriesByType('resource').filter(r=>r.name.startsWith('https:')).map(r=>r.name)")
                         assert remote==[],remote
                         driver.save_screenshot(str(output/'local-assets.png'))

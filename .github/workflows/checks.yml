@@ -36,7 +36,7 @@ jobs:
       - name: Check native paths, settings and upload bundles
         run: python -B -m unittest discover -s tests -p test_platform_workflows.py -v
       - name: Check the browser interface, start page and reloads
-        run: python -B tools/check_browsers.py --only interface --only start-page --only reload --only dependencies --output build/browser-checks
+        run: python -B tools/check_browsers.py --only interface --only start-page --only reload --only dependencies --only mathjax --output build/browser-checks
       - name: Check watched builds and recovery
         run: uv run --script tests/browser_author.py --watch-only --output build/browser-checks/watch
       - name: Retain failure diagnostics

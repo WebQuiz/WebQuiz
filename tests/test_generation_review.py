@@ -77,11 +77,28 @@ class GenerationReviewTests(unittest.TestCase):
             ('https://example.org/MathJax.js', 'https://example.org/MathJax.js?config=MML_CHTML'),
             ('https://example.org/MathJax.js?v=2#fragment', 'https://example.org/MathJax.js?v=2&config=MML_CHTML#fragment'),
             ('https://example.org/MathJax.js?config=custom&v=2', 'https://example.org/MathJax.js?config=custom&v=2'),
+            ('https://example.org/mml-chtml.js?v=4#fragment', 'https://example.org/mml-chtml.js?v=4#fragment'),
         ]:
             maker.header = ''
             maker.settings['mathjax'] = url
             maker.add_meta_data()
             self.assertIn('src="' + expected + '"', unescape(maker.header))
+
+    def test_default_mathjax_pins_its_separate_font_distribution(self):
+        from webquiz_config import DEFAULT_MATHJAX_URL, DEFAULT_MATHJAX_FONT_URL
+        maker = webquiz_makequiz.MakeWebQuiz.__new__(webquiz_makequiz.MakeWebQuiz)
+        maker.header = ''
+        maker.quiz_name = 'quiz'
+        maker.quiz = SimpleNamespace(department='', institution='', theme='default', mathjs=False)
+        maker.metadata = webquiz_util.MetaData(ROOT / 'latex/webquiz.ini')
+        maker.settings = settings()
+        maker.settings['mathjax'] = DEFAULT_MATHJAX_URL
+        maker.webquiz_url = '/assets'
+        maker.add_meta_data()
+        self.assertIn('src="' + DEFAULT_MATHJAX_URL + '"', maker.header)
+        self.assertIn(DEFAULT_MATHJAX_FONT_URL, maker.header)
+        self.assertLess(maker.header.index('webquiz-mathjax-config'), maker.header.index('id="webquiz-mathjax"'))
+        self.assertNotIn('config=MML_CHTML', maker.header)
 
     def test_bad_custom_layout_does_not_truncate_existing_page(self):
         with tempfile.TemporaryDirectory() as temporary, chdir(temporary):

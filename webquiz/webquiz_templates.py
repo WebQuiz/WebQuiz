@@ -34,8 +34,15 @@ html_meta = r'''<meta http-equiv="Content-Type" content="text/html; charset=utf-
   <link href="{webquiz_url}/css/webquiz-{theme}.css" type="text/css" rel="stylesheet">
   {quiz_stylesheet}
   <script id="webquiz-runtime" async src="{webquiz_url}/javascript/webquiz.min.js" onload="this.dataset.webquizLoad='loaded'" onerror="this.dataset.webquizLoad='failed'"></script>
+  {mathjax_config}
   <script id="webquiz-mathjax" async src="{mathjax}" onload="this.dataset.webquizLoad='loaded'" onerror="this.dataset.webquizLoad='failed'"></script>
 '''
+
+# Version 4 loads font data and web fonts separately from its main component.
+# Pin their root too, so CDN pages and offline bundles use matching assets.
+mathjax_config = '''<script id="webquiz-mathjax-config">
+    window.MathJax = {{output: {{font: 'mathjax-newcm', fontPath: {font_url}}}}};
+  </script>'''
 
 # Apply a saved theme before the stylesheets load, so that the page is never
 # drawn in the wrong colours first. webquiz.js looks after the menu itself.
@@ -72,6 +79,13 @@ webquiz_init = r'''<script type="module">
     if (typeof window.webQuizInit !== 'function') await ready('webquiz-runtime');
     const maths = document.getElementById?.('webquiz-mathjax');
     if (maths && maths.dataset.webquizLoad !== 'loaded') await ready('webquiz-mathjax');
+    if (window.MathJax?.startup?.promise) {{
+      let timer;
+      try {{
+        await Promise.race([window.MathJax.startup.promise,
+          new Promise((resolve, reject) => {{ timer = setTimeout(() => reject(new Error('MathJax startup timed out')), 30000); }})]);
+      }} finally {{ clearTimeout(timer); }}
+    }}
   }} catch (error) {{ /* The capability check below shows a translated failure. */
     window.webQuizInit = undefined;
   }}

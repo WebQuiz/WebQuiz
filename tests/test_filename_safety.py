@@ -26,6 +26,7 @@ class FilenameSafetyTests(unittest.TestCase):
             before = {path: path.read_bytes() for path in Path('.').rglob('*') if path.is_file()}
             for extension in ('.tex', '.xml'):
                 for character in ('"', "'", '`', '$', '\\', '{', '}', '?', '#', '%', '<', '>', '|', ':', '&',
+                                  ';', '(', ')', '[', ']', '*', '!', '^', '~',
                                   '\n', '\t', '\x00', '\x1f', '\x7f', '\x85'):
                     with self.subTest(extension=extension, character=repr(character)), \
                          patch.object(webquiz_makequiz.MakeWebQuiz, 'build_workspace') as workspace, \
@@ -47,7 +48,7 @@ class FilenameSafetyTests(unittest.TestCase):
 
     def test_cli_rejection_preserves_existing_published_quiz_and_author_sidecars(self):
         for extension in ('.tex', '.xml'):
-            for character in ('$', '#', '?', '%', "'", ':', '&'):
+            for character in ('$', '#', '?', '%', "'", ':', '&', ';', '(', ')', '[', ']', '*', '!', '^', '~'):
                 with self.subTest(extension=extension, character=character), \
                      tempfile.TemporaryDirectory(prefix='webquiz-filename-guard-') as temporary:
                     directory = Path(temporary)

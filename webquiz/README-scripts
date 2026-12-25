@@ -97,13 +97,25 @@ choose this destination.
 
 Store CSV contains Student, Q1, ... and Total. Grade CSV contains responses, marks
 and a total, plus attempt/version metadata. Response cells contain JSON values.
-Use separate result directories when changing mode: their CSV columns differ.
+Each configured version has its own CSV stream, so retained versions can have
+different question counts or marking modes. For a fresh quiz the first export is
+NAME.csv; later versions use NAME.versions/VERSION.csv. Imported historical
+NAME.csv files remain historical, and configured versions use the version folder.
 Acknowledgements contain no answers or marks. The marker uses a restricted
 arithmetic parser rather than eval or the full mathjs language; see the manual.
 
-Keep results/NAME.csv and results/NAME.attempts.json together when moving,
-backing up or resetting results. The journal prevents duplicate retry rows and
-recovers interrupted appends. Neither this receiver nor browser storage
+The receiver requires Python's standard sqlite3 module. It stores attempts in
+NAME.sqlite3, with a NAME.sqlite3.state recovery marker and a NAME.lock file.
+SQLite transactions and recoverable CSV exports prevent duplicate retry rows
+without rewriting the complete attempt history for each submission.
+
+Stop old receiver processes before upgrading; do not mix old and new receivers
+on one results directory. The first upgraded request imports existing CSV data
+and NAME.attempts.json, retaining the originals and their reserved attempt IDs.
+Stop the receiver when moving, backing up or resetting the complete results
+directory. Preserve the database, marker, version exports and retained historical
+files together; deleting only part of that state is rejected to protect records.
+Neither this receiver nor browser storage
 authenticates students or enforces one attempt per person. Institutional server
 controls are needed for those policies and authoritative assessment deadlines.
 

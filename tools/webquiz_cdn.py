@@ -217,10 +217,18 @@ def browser_probe(root, url, timeout=45):
                 wait.until(ready)
                 if not driver.execute_script('return document.forms.Q1Form.elements.response.value === "café" && document.getElementById("Q4option0").checked && document.getElementById("Q4option2").checked && document.getElementById("button4").classList.contains("star")'):
                     raise RuntimeError('Published runtime failed to restore saved progress')
-                mathjax_ready = driver.execute_async_script('const done=arguments[arguments.length-1]; if(!window.MathJax || !MathJax.Hub) {done(false);} else {MathJax.Hub.Queue(function(){done(true);});}')
+                mathjax_ready = driver.execute_async_script('''
+                    const done=arguments[arguments.length-1], maths=window.MathJax;
+                    if (typeof maths?.typesetPromise === 'function') {
+                        Promise.resolve(maths.startup?.promise).then(()=>maths.typesetPromise())
+                            .then(()=>done(true),()=>done(false));
+                    } else if (maths?.Hub?.Queue) {
+                        maths.Hub.Queue(()=>done(true));
+                    } else { done(false); }
+                ''')
                 if not mathjax_ready:
                     raise RuntimeError('MathJax did not load')
-                if not driver.execute_script('return !!document.querySelector(".MathJax_CHTML")'):
+                if not driver.execute_script('return !!document.querySelector(\'mjx-container[jax="CHTML"], .MathJax_CHTML\')'):
                     raise RuntimeError('The probe mathematics did not render')
                 errors = [entry['message'] for entry in driver.get_log('browser')
                           if entry['level'] == 'SEVERE' and entry.get('source') == 'javascript']

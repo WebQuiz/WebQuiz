@@ -87,6 +87,9 @@ webquiz = "webquiz.webquiz_console:main"
         cdn = patch.object(build, 'check_cdn', return_value='Published assets and browser passed')
         self.cdn_check = cdn.start()
         self.addCleanup(cdn.stop)
+        dependencies = patch.object(build, 'check_dependency_versions', return_value='Pinned dependencies are current')
+        self.dependency_check = dependencies.start()
+        self.addCleanup(dependencies.stop)
         themes = patch.object(build.docs, 'validate_themes', return_value='1 theme matches')
         themes.start()
         self.addCleanup(themes.stop)
@@ -174,6 +177,15 @@ webquiz = "webquiz.webquiz_console:main"
         with patch.object(build, 'build_ctan_package') as package, redirect_stdout(io.StringIO()):
             self.assertFalse(build.release(self.root, skip_tests=True))
         package.assert_not_called()
+
+    def test_dependency_versions_gate_online_releases_and_skip_with_offline_checks(self):
+        self.dependency_check.side_effect = ValueError('newer stable release available')
+        self.assertEqual(self.checks(skip_tests=True),
+                         ['Pinned MathJax and fonts: newer stable release available'])
+        self.dependency_check.assert_called_once_with(self.root.resolve())
+        self.dependency_check.reset_mock()
+        self.assertEqual(self.checks(skip_tests=True, skip_cdn=True), [])
+        self.dependency_check.assert_not_called()
 
     def test_check_only_is_read_only_and_preserves_previous_archive(self):
         self.write('webquiz-1.2.3.zip', 'previous archive')

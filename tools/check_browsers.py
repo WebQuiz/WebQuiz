@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CHECKS = {'interface': 'browser_interface.py', 'start-page': 'browser_start_page.py',
           'reload': 'browser_reload.py', 'external-marking': 'browser_external.py',
           'dependencies': 'browser_dependencies.py', 'author-workflows': 'browser_author.py',
-          'scorm': 'browser_scorm.py'}
+          'scorm': 'browser_scorm.py', 'mathjax': 'browser_mathjax.py'}
 
 
 def run(root=ROOT, output=None, names=None, asset_cache=None):
@@ -32,7 +32,7 @@ def run(root=ROOT, output=None, names=None, asset_cache=None):
         destination = output / name
         destination.mkdir(exist_ok=True)
         command = ['uv', 'run', '--script', str(root/'tests'/CHECKS[name]), '--output', str(destination)]
-        if name == 'author-workflows' and asset_cache is not None:
+        if name in ('author-workflows', 'mathjax') and asset_cache is not None:
             command += ['--asset-cache', str(asset_cache)]
         try:
             result = subprocess.run(command, cwd=root, text=True, capture_output=True,
@@ -53,7 +53,7 @@ def main(argv=None):
     sys.path.insert(0, str(ROOT))
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path)
-    parser.add_argument('--asset-cache', type=Path, help='cached mathematics archives for the author-workflow check')
+    parser.add_argument('--asset-cache', type=Path, help='cached mathematics archives for author-workflow and MathJax checks')
     parser.add_argument('--only', choices=CHECKS, action='append')
     args = parser.parse_args(argv)
     results = run(output=args.output, names=args.only, asset_cache=args.asset_cache)

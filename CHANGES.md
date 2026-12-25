@@ -16,6 +16,12 @@ This file is part of the WebQuiz system.
 
 ## Version 6.0.0:
 
+- rejects compiler-unsafe filename characters and unsafe pst2pdf source paths
+- records attempts in SQLite with recoverable per-version CSV exports and imports
+  existing results, avoiding whole-history journal rewrites and version conflicts
+- updates the pinned MathJax renderer and offline fonts to 4.1.3 and checks for
+  newer stable releases during release validation
+
 - adds Portuguese, Dutch, Polish and Turkish translations, plus Arabic with a right-to-left layout
 - adds Start pages with student identifiers and quiz submission
 - adds `\WebQuizSetup` for setting quiz options in the LaTeX preamble

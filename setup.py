@@ -382,6 +382,12 @@ def run_cdn_checks(directory=ROOT, url=None):
     return None
 
 
+def check_dependency_versions(directory=ROOT):
+    """Flag newer stable mathematics assets while keeping runtime pins exact."""
+    from tools.webquiz_dependencies import check_versions
+    return check_versions(directory)
+
+
 def manual_inputs(directory, name):
     """Local sources shown or read by a manual, including recorder dependencies.
 
@@ -583,6 +589,12 @@ def check_release(directory=ROOT, skip_tests=False, skip_cdn=False, jobs=None):
         if error := run_cdn_checks(directory):
             failures.append('Published CDN assets and browser: ' + error)
 
+    report('heading', 'Dependency versions')
+    if skip_cdn:
+        report('skip', 'Online dependency version check skipped (--skip-cdn)')
+    else:
+        check('Pinned MathJax and fonts', lambda: check_dependency_versions(directory))
+
 
     if skip_tests:
         report('skip', 'Test suite skipped (--skip-tests)')
@@ -723,6 +735,7 @@ def main(argv=None):
                 parser.add_argument('-f', '--force', action='store_true', help='package despite failed checks')
                 parser.add_argument('-s', '--skip-tests', action='store_true')
                 parser.add_argument('--check-cdn', action='store_true', help='only verify published assets and run a Chrome quiz check; do not package')
+                parser.add_argument('--check-dependencies', action='store_true', help='only check exact MathJax/font pins against the latest stable upstream releases')
                 parser.add_argument('--cdn-url', metavar='URL', help='preview assets from this URL (requires --check-cdn; accepts a commit URL)')
                 parser.add_argument('--skip-cdn', action='store_true', help='skip online checks for an offline --check-only run')
                 parser.add_argument('-m', '--manual', action='store_true',
@@ -750,7 +763,7 @@ def main(argv=None):
                 if options.jobs is not None:
                     if options.jobs < 1:
                         parser.error('--jobs must be at least 1')
-                    if options.skip_tests or options.check_cdn or (
+                    if options.skip_tests or options.check_cdn or options.check_dependencies or (
                             any((options.manual, options.pdf, options.generated, options.themes, options.images, options.browsers, options.minify))
                             and not options.tests):
                         parser.error('--jobs requires regression tests; use --tests or a full release check')
@@ -763,13 +776,21 @@ def main(argv=None):
                 if options.check_cdn:
                     if any((options.manual, options.pdf, options.generated, options.themes, options.tests,
                             options.images, options.browsers, options.check_only, options.force, options.skip_tests,
-                            options.minify, options.skip_cdn)):
+                            options.minify, options.skip_cdn, options.check_dependencies)):
                         parser.error('--check-cdn cannot be combined with other release actions')
                     report('heading', 'Published web assets')
                     error = run_cdn_checks(ROOT, options.cdn_url)
                     report('heading', 'Test outcome')
                     report('failure' if error else 'success', 'CDN checks failed.' if error else 'All CDN checks passed.')
                     return 1 if error else 0
+                if options.check_dependencies:
+                    if any((options.manual, options.pdf, options.generated, options.themes, options.tests,
+                            options.images, options.browsers, options.check_only, options.force, options.skip_tests,
+                            options.minify, options.skip_cdn)):
+                        parser.error('--check-dependencies cannot be combined with other release actions')
+                    report('heading', 'Dependency versions')
+                    report('success', 'Pinned MathJax and fonts', details=check_dependency_versions(ROOT))
+                    return 0
                 if (options.manual or options.pdf or options.generated or options.themes or options.tests or options.images or options.browsers or options.minify) and (options.check_only or options.force or options.skip_tests or options.skip_cdn):
                     parser.error('maintenance builds cannot be combined with release-check or packaging options')
                 if options.minify:
@@ -802,7 +823,7 @@ def main(argv=None):
                                         skip_tests=options.skip_tests, minify=options.minify,
                                         skip_cdn=options.skip_cdn, **test_options) else 1
         except (ImportError, OSError, ValueError, RuntimeError, zipfile.BadZipFile, subprocess.SubprocessError) as error:
-            if command == 'release' and any((options.manual, options.pdf, options.generated, options.themes, options.tests, options.images, options.browsers, options.check_cdn, options.minify)):
+            if command == 'release' and any((options.manual, options.pdf, options.generated, options.themes, options.tests, options.images, options.browsers, options.check_cdn, options.check_dependencies, options.minify)):
                 report('heading', 'Test outcome')
             report('failure', f'{command} failed: {error}')
             return 1

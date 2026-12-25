@@ -236,16 +236,16 @@ def wait_for(driver, script, timeout, stage='page readiness'):
         if time.monotonic() >= deadline:
             details = driver.execute_script("""return JSON.stringify({url: location.href,
                 ready: document.readyState, quiz: document.documentElement.dataset.webquizStatus || window.status,
-                runtime: typeof webQuizInit, mathjax: !!(window.MathJax && MathJax.Hub),
+                runtime: typeof webQuizInit, mathjax: !!(window.MathJax?.startup || window.MathJax?.Hub),
                 warnings: Array.from(document.querySelectorAll('.warning'), n => n.textContent)});""")
             raise TimeoutError(f'Timed out waiting for {stage} after {timeout:g} seconds: {details}')
         time.sleep(0.05)
 
 
 def wait_for_rendering(driver, timeout):
-    """Wait for MathJax's queue, fonts, images, and the next browser paint."""
-    wait_for(driver, """return !document.querySelector('script[src*="MathJax"]') ||
-        !!(window.MathJax && MathJax.Hub && MathJax.Hub.Queue);""", timeout, "MathJax to load")
+    """Wait for MathJax rendering, fonts, images, and the next browser paint."""
+    wait_for(driver, """return !document.getElementById('webquiz-mathjax') ||
+        !!(window.MathJax?.startup?.promise || window.MathJax?.Hub?.Queue);""", timeout, "MathJax to load")
     wait_for(driver, """return Array.from(document.querySelectorAll('object[type="image/svg+xml"]'))
         .every(node => node.contentDocument && node.contentDocument.documentElement.localName === 'svg');""",
         timeout, 'SVG objects to load')
@@ -270,7 +270,10 @@ def wait_for_rendering(driver, timeout):
                 .then(() => requestAnimationFrame(() => requestAnimationFrame(() => done(null))))
                 .catch(error => done(String(error)));
         };
-        if (window.MathJax && MathJax.Hub) MathJax.Hub.Queue(finish);
+        if (window.MathJax?.startup?.promise) {
+            MathJax.startup.promise.then(() => MathJax.typesetPromise()).then(finish)
+                .catch(error => done(String(error)));
+        } else if (window.MathJax?.Hub) MathJax.Hub.Queue(finish);
         else finish();
     """)
     if result:
