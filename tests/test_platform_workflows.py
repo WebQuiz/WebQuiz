@@ -5,12 +5,32 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 
 ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'webquiz'))
+import webquiz_util
 
 
 class PlatformWorkflowsTests(unittest.TestCase):
+    def test_windows_acl_child_rebuilds_module_paths_without_changing_parent(self):
+        process = subprocess.CompletedProcess([], 0, '', '')
+        with patch.dict(os.environ, {'PSModulePath': 'incompatible-core-modules',
+                                    'WEBQUIZ_TEST_ENV': 'keep'}), \
+                patch.object(webquiz_util.subprocess, 'run', return_value=process) as run:
+            webquiz_util.restrict_windows_path(ROOT / 'private-test-path')
+            arguments = run.call_args.kwargs
+            self.assertFalse(any(key.upper() == 'PSMODULEPATH' for key in arguments['env']))
+            self.assertEqual(arguments['env'].get('WEBQUIZ_TEST_ENV'), 'keep')
+            self.assertEqual(os.environ.get('PSModulePath'), 'incompatible-core-modules')
+
+    def test_windows_acl_failure_still_rejects_private_publication(self):
+        process = subprocess.CompletedProcess([], 1, '', 'ACL test failure')
+        with patch.object(webquiz_util.subprocess, 'run', return_value=process), \
+                self.assertRaisesRegex(OSError, 'Cannot make the API directory private'):
+            webquiz_util.restrict_windows_path(ROOT / 'private-test-path')
+
     def test_unicode_paths_missing_optional_css_and_relative_output_bundle(self):
         with tempfile.TemporaryDirectory(prefix='webquiz platform ') as temporary:
             root=Path(temporary)

@@ -64,6 +64,6 @@ jobs:
         with:
           packages: >-
             scheme-basic collection-latexrecommended collection-fontsrecommended
-            pgf pgfopts bbding tex4ht make4ht luaxml etoolbox xparse
+            pgf pgfopts bbding tex4ht make4ht luaxml etoolbox l3packages
       - name: Check native author syntax and private diagnostics
         run: python -B -m unittest discover -s tests -p test_latex_additions.py -v

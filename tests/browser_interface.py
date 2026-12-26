@@ -98,10 +98,12 @@ def run(output):
         build(directory,public,'submit',INPUT,submit_button='true',marking_api='/mark')
         html=(public/'button.html').read_text()
         for name,old,new in (('slow','/_assets/javascript/webquiz.min.js','/delayed-runtime.js'),
-                             ('mathslow','/noop.js?config=MML_CHTML','/delayed-math.js'),
+                             ('mathslow','/noop.js','/delayed-math.js'),
                              ('broken','/_assets/javascript/webquiz.min.js','/missing-runtime.js'),
-                             ('timeout','/noop.js?config=MML_CHTML','/timeout-math.js')):
-            (public/(name+'.html')).write_text(html.replace('src="'+old+'"','src="'+new+'"'))
+                             ('timeout','/noop.js','/timeout-math.js')):
+            marker = 'src="' + old + '"'
+            assert html.count(marker) == 1, f'{name}: missing or ambiguous script fixture {old}'
+            (public/(name+'.html')).write_text(html.replace(marker, 'src="' + new + '"', 1))
         Handler.gates={path:threading.Event() for path in ('/delayed-runtime.js','/delayed-math.js','/timeout-math.js')}
         with fixture_server(public,ROOT,handler=Handler) as server:
             base=f'http://127.0.0.1:{server.server_port}'

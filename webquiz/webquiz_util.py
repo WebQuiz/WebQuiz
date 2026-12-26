@@ -163,9 +163,13 @@ foreach ($sid in @($owner.Value, 'S-1-5-18', 'S-1-5-32-544')) {
 }
 Set-Acl -LiteralPath $path -AclObject $acl
 """
+    # A Python child of PowerShell 7 can inherit its incompatible module paths.
+    # Let Windows PowerShell rebuild its own standard module search path.
+    child_environment = {key: value for key, value in os.environ.items()
+                         if key.upper() != 'PSMODULEPATH'}
     result = subprocess.run(['powershell.exe', '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script],
         input=base64.b64encode(str(Path(path).resolve()).encode('utf-8')).decode('ascii'),
-        capture_output=True, text=True, timeout=20)
+        capture_output=True, text=True, timeout=20, env=child_environment)
     if result.returncode:
         raise OSError('Cannot make the API directory private: ' + result.stderr.strip())
 
