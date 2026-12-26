@@ -14,16 +14,18 @@
  * ----------------------------------------------------------------------
  */
 
-// Bright apricot and tangerine with warm coral controls.
+// Exact Radix Orange sRGB scale steps; universal white action labels where required.
+// Source: https://raw.githubusercontent.com/radix-ui/colors/main/src/light.ts
 @use "sass:color";
-$theme-Text:             #4d2923;
-$theme-BackGround:       #fff9f3;
-$theme-Heading:          #a53424;
-$theme-Surface:          #ffe1cc;
-$theme-Highlight:        #f47a44;
-$theme-ButtonBackground: $theme-Heading;
-$theme-ButtonText:       $theme-BackGround;
-$theme-ButtonHover:      color.mix($theme-Text, $theme-Heading, 15%);
+$theme-Text:             #582d1d;
+$theme-BackGround:       #fefcfb;
+$theme-Heading:          #582d1d;
+$theme-Surface:          #ffdfb5;
+$theme-Highlight:        #f5ae73;
+$theme-ButtonBackground: #cc4e00;
+$theme-ButtonText:       #ffffff;
+$theme-ButtonHover:      #582d1d;
+$theme-ButtonBorder:     #582d1d;
 
 @use "webquiz" as * with (
     $Text: $theme-Text,
@@ -33,5 +35,6 @@ $theme-ButtonHover:      color.mix($theme-Text, $theme-Heading, 15%);
     $Highlight: $theme-Highlight,
     $ButtonBackground: $theme-ButtonBackground,
     $ButtonText: $theme-ButtonText,
-    $ButtonHover: $theme-ButtonHover
+    $ButtonHover: $theme-ButtonHover,
+    $ButtonBorder: $theme-ButtonBorder
 );

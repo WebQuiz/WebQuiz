@@ -1,6 +1,7 @@
-# <!--
-
+<!--
+============================================================================
 # WebQuiz | Package change history
+============================================================================
 
 Copyright (C) Andrew Mathas, University of Sydney
 
@@ -14,20 +15,26 @@ This file is part of the WebQuiz system.
 
 # WebQuiz Changes
 
-## Version 6.0.0:
+## Version 6.0.0-r7:
 
 - rejects compiler-unsafe filename characters and unsafe pst2pdf source paths
 - records attempts in SQLite with recoverable per-version CSV exports and imports
   existing results, avoiding whole-history journal rewrites and version conflicts
 - updates the pinned MathJax renderer and offline fonts to 4.1.3 and checks for
   newer stable releases during release validation
-
 - adds Portuguese, Dutch, Polish and Turkish translations, plus Arabic with a right-to-left layout
 - adds Start pages with student identifiers and quiz submission
 - adds `\WebQuizSetup` for setting quiz options in the LaTeX preamble
 - adds controls for feedback, automatic answer checking and page layout
-- adds a browser menu for light, dark, high contrast and automatic colours, which
-  `thememenu=false` removes, and the `contrast` and `darkcontrast` themes
+- adds compact reader settings for colours, text size, line spacing and spacious
+  layouts, remembered across quizzes; `thememenu=false` hides only the colour control
+- adds the `contrast` and `darkcontrast` themes
+- refines six colour themes using published Radix palettes, retaining distinct
+  hue families and readable action controls
+- provides direct image comparison and update commands, opens labelled visual
+  diffs, and reuses fresh captures instead of rebuilding every example
+- shares a configurable worker limit across image and regression checks
+- fixes Windows MathJax test setup and reports interrupted image checks clearly
 - accepts alternative model answers with `\accept`
 - rebuilds local previews after source edits and bundles local mathematics assets
 - shows feedback when a timed or submitted quiz is complete

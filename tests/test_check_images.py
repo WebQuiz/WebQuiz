@@ -6,10 +6,12 @@ import importlib.util
 import io
 import json
 import math
+import multiprocessing
 import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -29,6 +31,7 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location('check_images', ROOT / 'doc/examples/check_images.py')
 check_images = importlib.util.module_from_spec(SPEC)
+sys.modules[SPEC.name] = check_images
 SPEC.loader.exec_module(check_images)
 
 
@@ -91,6 +94,11 @@ def parallel_capture_fixture(directory, name):
         return check_images.run_group([page], options)
 
 
+def parallel_result_fixture(path):
+    """Return fresh-diff metadata through a real spawn process boundary."""
+    return check_images.ImageResult('quiz', False, 'dimensions changed', path)
+
+
 class CheckImagesTests(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
@@ -109,6 +117,16 @@ class CheckImagesTests(unittest.TestCase):
 
     def render(self, output, options, driver):
         self.image(output, 'blue')
+
+    def cached_comparison(self, same=False, reference=True):
+        self.image('quiz.png', 'blue')
+        if reference:
+            self.image('quiz-good.png', 'blue' if same else 'red')
+        self.options.check_only = True
+        self.options.diff = True
+        page = check_images.Convert('quiz')
+        page.record_capture(self.options, page.capture_fingerprint(self.options))
+        return page
 
     def test_mathjax_processing_errors_cannot_be_recorded_as_a_successful_capture(self):
         driver = FakeDriver()
@@ -234,13 +252,125 @@ class CheckImagesTests(unittest.TestCase):
             image.paste('black', (10, 10, 60, 50)); image.save(a)
         with Image.open(b) as image:
             image.paste('black', (10, 10, 30, 50)); image.save(b)
-        output = Path('three panel diff.png')
-        check_images.make_image_diff(a, b, output)
-        with Image.open(output) as image:
-            self.assertGreater(image.width, 3 * 120)
-            pixels = numpy.asarray(image.convert('RGB'))
-            self.assertTrue(numpy.any((pixels[:, :, 0] > 200) &
-                                      (pixels[:, :, 1] < 50) & (pixels[:, :, 2] < 50)))
+        originals = a.read_bytes(), b.read_bytes()
+        for fonts in (check_images.LABEL_FONTS, ()):
+            with self.subTest(bundled_font=not fonts), patch.object(check_images, 'LABEL_FONTS', fonts):
+                output = Path('three panel diff.png')
+                check_images.make_image_diff(a, b, output)
+                with Image.open(output) as image:
+                    self.assertEqual(image.size, (590, 210))
+                    pixels = numpy.asarray(image.convert('RGB'))
+                    self.assertTrue(numpy.any((pixels[:, :, 0] > 200) &
+                                              (pixels[:, :, 1] < 50) & (pixels[:, :, 2] < 50)))
+                    blue = (pixels[:, :, 2] > 150) & (pixels[:, :, 0] < 100) & (pixels[:, :, 1] < 100)
+                    self.assertFalse(numpy.any(blue[15:55, 15:175]))
+                    self.assertFalse(numpy.any(blue[15:55, 215:375]))
+                    self.assertTrue(numpy.any(blue[15:55, 415:575]))
+        self.assertEqual((a.read_bytes(), b.read_bytes()), originals)
+
+    def test_failed_comparison_generation_preserves_previous_diff(self):
+        current = self.image('current.png', 'blue')
+        good = self.image('reference.png', 'red')
+        original = self.image('comparison.png', 'yellow').read_bytes()
+        with patch.object(check_images, 'run_command', side_effect=RuntimeError('comparison failed')):
+            with self.assertRaisesRegex(RuntimeError, 'comparison failed'):
+                check_images.make_image_diff(current, good, Path('comparison.png'))
+        self.assertEqual(Path('comparison.png').read_bytes(), original)
+        self.assertFalse(list(Path().glob('.comparison-*.png')))
+
+    def test_native_image_opener_uses_platform_arguments_without_a_shell(self):
+        image = self.image("comparison with spaces ; $name.png").resolve()
+        for platform, command in [('darwin', 'open'), ('linux', 'xdg-open'), ('win32', None)]:
+            with self.subTest(platform=platform), patch.object(check_images.sys, 'platform', platform), \
+                 patch.object(check_images.subprocess, 'run') as run, \
+                 patch.object(check_images.os, 'startfile', create=True) as startfile:
+                check_images.open_image_diff(image)
+                if command:
+                    run.assert_called_once_with([command, str(image)], check=True,
+                                                capture_output=True, text=True, timeout=5)
+                    startfile.assert_not_called()
+                else:
+                    startfile.assert_called_once_with(str(image))
+                    run.assert_not_called()
+
+    def test_fresh_diff_metadata_survives_real_spawn_and_retains_three_tuple_contract(self):
+        path = str(Path('quiz-diff.png').resolve())
+        with ProcessPoolExecutor(max_workers=1, mp_context=multiprocessing.get_context('spawn')) as pool:
+            result = pool.submit(parallel_result_fixture, path).result(timeout=15)
+        self.assertEqual(result, ('quiz', False, 'dimensions changed'))
+        self.assertEqual(len(result), 3)
+        self.assertEqual(result.diff_path, path)
+
+    def test_image_preferences_keep_eight_workers_and_diff_flags_out_of_capture_fingerprint(self):
+        self.assertEqual(check_images.make_parser().parse_args([]).workers, 8)
+        page = check_images.Convert('quiz')
+        before = page.capture_fingerprint(self.options)
+        self.options.diff = True
+        self.options.no_open = True
+        self.assertEqual(page.capture_fingerprint(self.options), before)
+
+    def test_fresh_comparisons_open_in_coordinator_unless_saving_only(self):
+        page = self.cached_comparison()
+        path = str(Path('quiz-diff.png').resolve())
+        def comparison(current, reference, output):
+            self.image(output, 'yellow')
+        with patch.object(check_images, 'make_image_diff', side_effect=comparison), \
+             patch.object(check_images, 'open_image_diff') as opener:
+            results = check_images.run_group([page], self.options)
+        self.assertEqual(results[0].diff_path, path)
+        opener.assert_not_called()  # Workers only return metadata.
+        for extra in ([], ['--no-open']):
+            with self.subTest(extra=extra), patch.object(check_images, 'expand_pages', return_value=[page]), \
+                 patch.object(check_images, 'make_image_diff', side_effect=comparison), \
+                 patch.object(check_images, 'open_image_diff') as opener, redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(check_images.main(['--examples-dir', '.', '--check-only', '--workers', '1',
+                    '--diff', '--quiet', '--summary', *extra]), 1)
+            self.assertIn(''.join(path.split()), ''.join(output.getvalue().split()))
+            self.assertIn('comparison saved:', output.getvalue())
+            if extra:
+                opener.assert_not_called()
+            else:
+                opener.assert_called_once_with(path)
+
+    def test_stale_comparison_never_opens_after_build_failure_or_without_a_new_diff(self):
+        for case in ('unchanged', 'missing-reference', 'build-failure'):
+            with self.subTest(case=case):
+                Path('quiz-good.png').unlink(missing_ok=True)
+                page = self.cached_comparison(same=case == 'unchanged', reference=case != 'missing-reference')
+                old_diff = self.image('quiz-diff.png', 'yellow').read_bytes()
+                page.diff_path = str(Path('quiz-diff.png').resolve())
+                with patch.object(check_images, 'expand_pages', return_value=[page]), \
+                     patch.object(check_images, 'open_image_diff') as opener, \
+                     patch.object(check_images, 'make_image_diff') as build_diff, \
+                     redirect_stdout(io.StringIO()):
+                    if case == 'build-failure':
+                        with patch.object(check_images.Convert, 'write_image', side_effect=RuntimeError('build failed')):
+                            self.assertEqual(check_images.main(['--examples-dir', '.', '--check-only', '--workers', '1', '--diff']), 1)
+                    else:
+                        self.assertEqual(check_images.main(['--examples-dir', '.', '--check-only', '--workers', '1', '--diff']),
+                                         int(case != 'unchanged'))
+                opener.assert_not_called()
+                build_diff.assert_not_called()
+                self.assertEqual(Path('quiz-diff.png').read_bytes(), old_diff)
+
+    def test_viewer_failure_warns_with_path_and_keeps_remaining_results(self):
+        first, second = self.image('first diff.png').resolve(), self.image('second diff.png').resolve()
+        jobs = [check_images.Convert('answer'), check_images.Convert('choice-single')]
+        results = [check_images.ImageResult(jobs[0].page_out, False, 'pixels changed', first),
+                   check_images.ImageResult(jobs[1].page_out, False, 'dimensions changed', second)]
+        def completed(groups, options, show):
+            show(results)
+            show(results)  # A duplicate completion must not launch extra viewers.
+        with patch.object(check_images, 'expand_pages', return_value=jobs), \
+             patch.object(check_images, 'collect_groups', side_effect=completed), \
+             patch.object(check_images, 'open_image_diff', side_effect=[OSError('no desktop viewer'), None]) as opener, \
+             redirect_stdout(io.StringIO()) as output, redirect_stderr(io.StringIO()) as errors:
+            self.assertEqual(check_images.main(['--examples-dir', '.', '--check-only', '--diff', '--quiet', '--summary']), 1)
+        self.assertEqual(opener.call_count, 2)
+        self.assertIn(str(first), errors.getvalue())
+        self.assertIn('no desktop viewer', errors.getvalue())
+        self.assertIn('2 of 2 failed', output.getvalue())
+        self.assertIn(''.join(str(second).split()), ''.join(output.getvalue().split()))
 
     def test_build_failure_retains_previous_image_and_never_starts_browser(self):
         original = self.image('quiz.png').read_bytes()
@@ -711,6 +841,178 @@ vm.runInNewContext(source, {document: {activeElement: null}});
                 code = check_images.main(['--examples-dir', '.', '--check-only', '--workers', '1', '--summary'])
             self.assertEqual(code, int(failed))
             self.assertEqual(output.getvalue(), ('✗' if failed else '✓') + ' Manual images: ' + expected + '\n')
+
+    def test_explicit_quiet_with_summary_reports_failures_and_total(self):
+        jobs = [check_images.Convert('answer'), check_images.Convert('choice-single')]
+        with patch.object(check_images, 'expand_pages', return_value=jobs), \
+             patch.object(check_images, 'run_group', side_effect=lambda group, options: [
+                 (p.page_out, p.page_out != 'answer', 'dimensions changed') for p in group]), \
+             redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(check_images.main(['--examples-dir', '.', '--check-only', '--workers', '1',
+                                               '--quiet', '--summary']), 1)
+        self.assertEqual(output.getvalue(),
+            '✗ answer: dimensions changed\n✗ Manual images: 1 of 2 failed\n')
+
+    def test_serial_interruption_reports_completed_and_unfinished_not_total_failures(self):
+        jobs = [check_images.Convert(name) for name in ('answer', 'choice-single', 'french')]
+        with patch.object(check_images, 'expand_pages', return_value=jobs), \
+             patch.object(check_images, 'run_group', side_effect=[
+                 [('answer', True, '')], [('choice-single', False, 'pixels changed')], KeyboardInterrupt()]), \
+             redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(check_images.main(['--examples-dir', '.', '--check-only', '--workers', '1',
+                                               '--quiet', '--summary']), 130)
+        text = output.getvalue()
+        self.assertIn('choice-single: pixels changed', text)
+        self.assertIn('interrupted: 2 completed (1 failed); 1 unfinished', text)
+        self.assertNotIn('of 3 failed', text)
+        self.assertNotIn('all 3 passed', text)
+
+    def test_interrupted_source_group_preserves_completed_alias_and_cleans_up(self):
+        jobs = [check_images.Convert('quiz', page_out=name) for name in ('first', 'second')]
+        previous, environment = Path.cwd(), os.environ.copy()
+        with patch.object(check_images, 'expand_pages', return_value=jobs), \
+             patch.object(check_images.Convert, 'write_image', side_effect=[True, KeyboardInterrupt()]), \
+             redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(check_images.main(['--examples-dir', '.', '--check-only', '--workers', '1',
+                                               '--quiet', '--summary']), 130)
+        self.assertIn('interrupted: 1 completed (0 failed); 1 unfinished', output.getvalue())
+        self.assertEqual(Path.cwd(), previous)
+        self.assertEqual(dict(os.environ), environment)
+
+    def test_parallel_interruption_cancels_queued_jobs_without_waiting_for_them(self):
+        jobs = [check_images.Convert(name) for name in ('answer', 'choice-single', 'french')]
+        futures = [Mock() for _ in jobs]
+        futures[0].result.return_value = [('answer', True, '')]
+        pool = Mock()
+        pool.submit.side_effect = futures
+        def interrupted(future_map):
+            yield futures[0]
+            raise KeyboardInterrupt()
+        with patch.object(check_images, 'expand_pages', return_value=jobs), \
+             patch.object(check_images, 'ProcessPoolExecutor', return_value=pool), \
+             patch.object(check_images, 'as_completed', side_effect=interrupted), \
+             redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(check_images.main(['--examples-dir', '.', '--check-only', '--workers', '2',
+                                               '--quiet', '--summary']), 130)
+        self.assertIn('interrupted: 1 completed (0 failed); 2 unfinished', output.getvalue())
+        for future in futures:
+            future.cancel.assert_called_once_with()
+        futures[1].result.assert_not_called()
+        futures[2].result.assert_not_called()
+        pool.terminate_workers.assert_called_once_with()
+        pool.shutdown.assert_not_called()
+
+    def test_parallel_interruption_uses_public_shutdown_on_older_python(self):
+        jobs = [check_images.Convert(name) for name in ('answer', 'choice-single')]
+        futures = [Mock(), Mock()]
+        pool = SimpleNamespace(submit=Mock(side_effect=futures), shutdown=Mock())
+        with patch.object(check_images, 'expand_pages', return_value=jobs), \
+             patch.object(check_images, 'ProcessPoolExecutor', return_value=pool), \
+             patch.object(check_images, 'as_completed', side_effect=KeyboardInterrupt()), \
+             redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(check_images.main(['--examples-dir', '.', '--check-only', '--workers', '2']), 130)
+        self.assertIn('0 completed (0 failed); 2 unfinished', output.getvalue())
+        pool.shutdown.assert_called_once_with(wait=False, cancel_futures=True)
+        for future in futures:
+            future.cancel.assert_called_once_with()
+
+    @unittest.skipUnless(os.name == 'posix', 'POSIX SIGINT delivery is required')
+    def test_real_cli_sigint_returns_130_without_a_traceback_or_false_image_total(self):
+        ready = Path('interrupt-ready').resolve()
+        script = '''import importlib.util,pathlib,sys,time
+spec=importlib.util.spec_from_file_location('interrupt_images',sys.argv[1])
+module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
+module.expand_pages=lambda *args:[module.Convert('answer'),module.Convert('choice-single')]
+def blocked(group,options):
+    pathlib.Path(sys.argv[2]).touch()
+    time.sleep(60)
+module.run_group=blocked
+sys.exit(module.main(['--examples-dir','.', '--check-only','--workers','1','--quiet','--summary']))
+'''
+        process = subprocess.Popen([sys.executable, '-B', '-c', script,
+            str(ROOT / 'doc/examples/check_images.py'), str(ready)], stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, text=True, env={**os.environ, 'PYTHONDONTWRITEBYTECODE': '1'})
+        try:
+            deadline = time.monotonic() + 10
+            while not ready.exists() and process.poll() is None and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.assertTrue(ready.exists(), 'controlled image CLI did not become ready')
+            process.send_signal(signal.SIGINT)
+            output, error = process.communicate(timeout=10)
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.communicate(timeout=5)
+        self.assertEqual(process.returncode, 130, error)
+        self.assertIn('interrupted: 0 completed (0 failed); 2 unfinished', output)
+        self.assertNotIn('Traceback', error)
+        self.assertNotIn('of 2 failed', output)
+
+    @unittest.skipUnless(os.name == 'posix' and hasattr(ProcessPoolExecutor, 'terminate_workers'),
+                         'POSIX signals and Python 3.14 public worker termination are required')
+    def test_real_parallel_cli_sigint_stops_workers_waiting_in_as_completed(self):
+        ready = Path('parallel-interrupt-ready').resolve()
+        ready.mkdir()
+        helper = Path('parallel_interrupt_helper.py').resolve()
+        # Definitions are at module scope so spawn/forkserver workers can
+        # unpickle both the submitted function and the Convert instances.
+        helper.write_text('''import importlib.util,os,pathlib,sys,time
+root=pathlib.Path(sys.argv[1])
+ready=pathlib.Path(sys.argv[2])
+spec=importlib.util.spec_from_file_location('parallel_interrupt_images',root/'doc/examples/check_images.py')
+images=importlib.util.module_from_spec(spec)
+sys.modules[spec.name]=images
+spec.loader.exec_module(images)
+def blocked(group,options):
+    (ready/('worker-'+str(os.getpid())+'.ready')).write_text(str(os.getpid()))
+    time.sleep(60)
+    return [(page.page_out,True,'') for page in group]
+if __name__=='__main__':
+    images.run_group=blocked
+    images.expand_pages=lambda *args:[images.Convert('answer'),images.Convert('choice-single')]
+    sys.exit(images.main(['--examples-dir','.', '--check-only','--workers','2','--quiet','--summary']))
+''', encoding='utf-8')
+        process = subprocess.Popen([sys.executable, '-B', str(helper), str(ROOT), str(ready)],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True,
+            env={**os.environ, 'PYTHONDONTWRITEBYTECODE': '1'})
+        worker_pids = []
+        def alive(pid):
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                return False
+            return True
+        try:
+            deadline = time.monotonic() + 10
+            while len(list(ready.glob('worker-*.ready'))) < 2 and process.poll() is None and time.monotonic() < deadline:
+                time.sleep(0.01)
+            markers = list(ready.glob('worker-*.ready'))
+            self.assertEqual(len(markers), 2, 'both controlled pool workers must become ready')
+            worker_pids = [int(marker.read_text()) for marker in markers]
+            self.assertEqual(len(set(worker_pids)), 2)
+            # Signal only the coordinator. Its public cancellation path must
+            # stop the workers without help from terminal process-group signals.
+            process.send_signal(signal.SIGINT)
+            output, error = process.communicate(timeout=10)
+            self.assertEqual(process.returncode, 130, error)
+            self.assertIn('interrupted: 0 completed (0 failed); 2 unfinished', output)
+            self.assertNotIn('Traceback', error)
+            self.assertNotIn('of 2 failed', output)
+            deadline = time.monotonic() + 3
+            while any(alive(pid) for pid in worker_pids) and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.assertFalse([pid for pid in worker_pids if alive(pid)], 'cancelled workers remained alive')
+        finally:
+            remaining = [int(marker.read_text()) for marker in ready.glob('worker-*.ready')]
+            if process.poll() is None or any(alive(pid) for pid in remaining):
+                # This test owns its new session; never signal the caller's
+                # process group or any pre-existing Chrome/TeX process.
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            if process.poll() is None:
+                process.communicate(timeout=5)
 
     def test_source_aliases_share_a_group_but_not_other_sources(self):
         jobs = [check_images.Convert('simple', page_out='simple-html'),

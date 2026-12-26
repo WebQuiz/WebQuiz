@@ -14,16 +14,18 @@
  * ----------------------------------------------------------------------
  */
 
-// Cool seafoam and clean mint with teal controls.
+// Exact Radix Teal sRGB scale steps; universal white action labels where required.
+// Source: https://raw.githubusercontent.com/radix-ui/colors/main/src/light.ts
 @use "sass:color";
-$theme-Text:             #173e3d;
-$theme-BackGround:       #f7fffd;
-$theme-Heading:          #006b61;
-$theme-Surface:          #d6f1e8;
-$theme-Highlight:        #31bfa0;
-$theme-ButtonBackground: $theme-Heading;
-$theme-ButtonText:       $theme-BackGround;
-$theme-ButtonHover:      color.mix($theme-Text, $theme-Heading, 15%);
+$theme-Text:             #0d3d38;
+$theme-BackGround:       #fafefd;
+$theme-Heading:          #0d3d38;
+$theme-Surface:          #e0f8f3;
+$theme-Highlight:        #83cdc1;
+$theme-ButtonBackground: #008573;
+$theme-ButtonText:       #ffffff;
+$theme-ButtonHover:      #0d3d38;
+$theme-ButtonBorder:     #0d3d38;
 
 @use "webquiz" as * with (
     $Text: $theme-Text,
@@ -33,5 +35,6 @@ $theme-ButtonHover:      color.mix($theme-Text, $theme-Heading, 15%);
     $Highlight: $theme-Highlight,
     $ButtonBackground: $theme-ButtonBackground,
     $ButtonText: $theme-ButtonText,
-    $ButtonHover: $theme-ButtonHover
+    $ButtonHover: $theme-ButtonHover,
+    $ButtonBorder: $theme-ButtonBorder
 );

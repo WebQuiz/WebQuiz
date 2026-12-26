@@ -14,8 +14,6 @@
 
 # WebQuiz development ideas
 
-Completed version 6 work is recorded in CHANGES.md. Possible future additions:
-
 - parameterised questions with a clear authoring syntax
 - optional question weights and partial credit
 - institution-provided authentication, when there is a concrete user requirement

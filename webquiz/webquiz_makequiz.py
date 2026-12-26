@@ -688,6 +688,7 @@ class MakeWebQuiz(object):
         escaped['quiz_stylesheet'] = attributes['quiz_stylesheet']
         escaped['theme_script'] = (webquiz_templates.theme_script
                                    if getattr(self.quiz, 'theme_menu', True) else '')
+        escaped['reader_script'] = webquiz_templates.reader_script
         from webquiz_config import DEFAULT_MATHJAX_URL, DEFAULT_MATHJAX_FONT_URL
         escaped['mathjax_config'] = (webquiz_templates.mathjax_config.format(
             font_url=webquiz_util.script_json(DEFAULT_MATHJAX_FONT_URL))
@@ -729,6 +730,11 @@ class MakeWebQuiz(object):
             if self.quiz.time_limit == 0 and self.quiz.feedback:
                 question_buttons += webquiz_templates.marking_key.format( ** self.language )
 
+        # The author can hide the colour control without removing reading aids.
+        theme_control = (webquiz_templates.theme_menu.format(**self.language)
+                         if getattr(self.quiz, 'theme_menu', True) else '')
+        reader_settings = webquiz_templates.reader_settings.format(
+            **{**self.language, 'theme_control': theme_control})
         # the full side menu
         self.side_menu = webquiz_templates.side_menu.format(
             discussion_list=discussion_list,
@@ -739,9 +745,7 @@ class MakeWebQuiz(object):
             question_buttons=question_buttons,
             question_columns=question_grid_columns(self.number_questions),
             copyright_years=self.metadata.copyright.split()[0],
-            **{**self.language,
-               'theme_menu': webquiz_templates.theme_menu.format(**self.language)
-                             if getattr(self.quiz, 'theme_menu', True) else ''})
+            **{**self.language, 'reader_settings': reader_settings})
 
     def add_question_javascript(self):
         """

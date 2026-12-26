@@ -26,8 +26,9 @@ new renderings. Ordinary runs never overwrite references. Legacy *-test.png
 references are also supported. Cached captures carry input/settings fingerprints
 in .check-images-cache; --check-only fails when these are missing or stale.
 Regenerate with --force after checkout changes; reference images remain untouched.
---diff writes the aTableau-style comparison:
-current rendering, red differences over the reference, reference rendering.
+--diff writes and opens the aTableau-style comparison: current rendering,
+red differences over the reference, reference labelled "good". --no-open saves
+comparisons without launching the platform image viewer.
 
 Copyright (C) Andrew Mathas, University of Sydney. Distributed under the GPL.
 """
@@ -55,14 +56,14 @@ import time
 from urllib.parse import quote, unquote, urljoin, urlsplit
 
 import numpy
-from PIL import Image, ImageChops
+from PIL import Image, ImageChops, ImageDraw, ImageFont
 
 EXAMPLES_DIR = Path(__file__).resolve().parent
 ROOT = EXAMPLES_DIR.parents[1]
 sys.path.insert(0, str(ROOT / 'webquiz'))
 EXAMPLES_URL = "http://localhost/WebQuiz/doc/examples"
 PIXEL_TOLERANCE = 8
-DEFAULT_WORKERS = min(4, os.cpu_count() or 1)
+DEFAULT_WORKERS = 8
 
 
 @contextmanager
@@ -137,9 +138,32 @@ COMPARE_IMAGES = [
     "-transparent", "black", ")",
     "(", "-clone", "3", "-clone", "4", "-compose", "over", "-composite", ")",
     "-delete", "0,1,4", "-swap", "1,2", "-background", "white",
+    "-gravity", "north", "-splice", "0x40", "+gravity",
     "-bordercolor", "white", "-border", "10", "-bordercolor", "blue",
     "-border", "5", "+smush", "+10", "{image_diff}",
 ]
+
+# Avoid ImageMagick's platform-dependent default font. Pillow has a bundled
+# fallback, so the label remains available on minimal and headless machines.
+LABEL_FONTS = (
+    '/System/Library/Fonts/Helvetica.ttc',
+    '/System/Library/Fonts/Supplemental/Arial.ttf',
+    '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',
+    '/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf',
+    '/usr/share/fonts/TTF/DejaVuSans.ttf',
+    'C:/Windows/Fonts/arial.ttf',
+)
+
+
+class ImageResult(tuple):
+    """A compatible three-item result with optional fresh-comparison metadata."""
+    def __new__(cls, name, passed, issue, diff_path=None):
+        result = super().__new__(cls, (name, passed, issue))
+        result.diff_path = str(diff_path) if diff_path is not None else None
+        return result
+
+    def __reduce__(self):
+        return type(self), (*self, self.diff_path)
 
 
 def run_command(command):
@@ -212,10 +236,57 @@ def image_difference(image, good):
 
 
 def make_image_diff(image, good, output):
+    output = Path(output)
     with Image.open(image) as current, Image.open(good) as reference:
-        size = f'{max(current.width, reference.width) + 40}x{max(current.height, reference.height) + 40}'
-    values = dict(image=str(image), good=str(good), size=size, image_diff=str(output))
-    run_command([argument.format(**values) for argument in COMPARE_IMAGES])
+        width = max(current.width, reference.width)
+        size = f'{width + 40}x{max(current.height, reference.height) + 40}'
+    font = None
+    for candidate in LABEL_FONTS:
+        try:
+            font = ImageFont.truetype(candidate, 30)
+            break
+        except OSError:
+            continue
+    if font is None:
+        try:
+            font = ImageFont.load_default(size=30)
+        except TypeError:
+            font = ImageFont.load_default()
+    with tempfile.NamedTemporaryFile(dir=output.parent, prefix='.' + output.stem + '-',
+                                     suffix='.png', delete=False) as file:
+        temporary = Path(file.name)
+    try:
+        values = dict(image=str(Path(image).resolve()), good=str(Path(good).resolve()),
+                      size=size, image_diff=str(temporary))
+        run_command([argument.format(**values) for argument in COMPARE_IMAGES])
+        with Image.open(temporary) as generated:
+            comparison = generated.convert('RGB')
+        try:
+            # The common canvas includes 40px padding and two borders (30px).
+            # Each panel has a 40px header outside the screenshot's pixels.
+            panel_width = width + 70
+            x = 2 * (panel_width + 10) + panel_width / 2
+            ImageDraw.Draw(comparison).text((x, 35), 'good', font=font, fill='blue', anchor='mm')
+            comparison.save(temporary)
+        finally:
+            comparison.close()
+        temporary.chmod((output.stat().st_mode & 0o777) if output.exists() else 0o644)
+        os.replace(temporary, output)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def open_image_diff(path):
+    """Ask the native viewer to open one completed comparison, without a shell."""
+    path = Path(path).resolve(strict=True)
+    if not path.is_file():
+        raise OSError('Comparison is not a regular file')
+    if sys.platform == 'win32':
+        os.startfile(str(path))
+    else:
+        command = 'open' if sys.platform == 'darwin' else 'xdg-open'
+        subprocess.run([command, str(path)], check=True, capture_output=True,
+                       text=True, timeout=5)
 
 
 def atomic_copy(source, destination):
@@ -517,6 +588,7 @@ class Convert:
 
     def write_image(self, options, get_driver):
         self.issue = ''
+        self.diff_path = None
         self.output_dir = Path(options.examples_dir).expanduser().resolve()
         self.capture_scale = options.scale
         source = self.output_dir / (self.page + '.tex')
@@ -601,6 +673,7 @@ class Convert:
             if options.diff:
                 diff = self.output_dir / (self.page_out + '-diff.png')
                 make_image_diff(image, reference, diff)
+                self.diff_path = str(diff.resolve())
         else:
             if not options.check_only:
                 (self.output_dir / (self.page_out + '-diff.png')).unlink(missing_ok=True)
@@ -635,7 +708,8 @@ pages = [
     Convert("onepage",          Question="1:3"),
     Convert("pst2pdf",          width=800),
     Convert("pstricks-ex",      delay=3000, width=1100),  # show both wide formula columns
-    Convert("quiz-page",        question="1:4|1:5|3:3|2:3"),
+    # The manual's opening overview needs room for its title beside progress.
+    Convert("quiz-page",        width=900, question="1:4|1:5|3:3|2:3"),
     Convert("random",           js="WQ.setQuestionOrder([4,3,2,1]);", Question='1:1:', js_end="gotoQuestion(4);checkAnswer(1);"),
     Convert("shuffle-all"),
     Convert("shuffle-questions"),
@@ -717,14 +791,15 @@ def make_parser():
     parser.add_argument('-f', '--force', action='store_true', help='regenerate even when PNGs are current')
     parser.add_argument('-l', '--list', action='store_true', help='list selected output names')
     parser.add_argument('--summary', action='store_true', help='print only total image pass/failure counts')
-    parser.add_argument('-q', '--quiet', action='store_true', help='only report discrepancies and errors')
+    parser.add_argument('-q', '--quiet', action='store_true', help='only report discrepancies and errors; with --summary also print totals')
     action = parser.add_mutually_exclusive_group()
     action.add_argument('-i', '--initialise', action='store_true', help='create missing good images; retain existing references')
     action.add_argument('-u', '--update', action='store_true', help='accept new renderings as the selected good images')
-    parser.add_argument('--diff', action='store_true', help='write current/difference/reference PNGs for changed images')
+    parser.add_argument('--diff', action='store_true', help='write and open current/difference/good PNGs for changed images')
+    parser.add_argument('--no-open', action='store_true', help='save comparison PNGs without opening a viewer (requires --diff)')
     parser.add_argument('-t', '--threshold', type=float, default=0.05,
                         help='percentage of pixels allowed to change (default: 0.05)')
-    parser.add_argument('-w', '--workers', type=int, default=DEFAULT_WORKERS, help='parallel source groups (default: up to 4)')
+    parser.add_argument('-w', '--workers', type=int, default=DEFAULT_WORKERS, help='parallel source groups (default: 8)')
     parser.add_argument('--scale', type=float, default=2, help='fixed output pixels per CSS pixel (default: 2)')
     parser.add_argument('--timeout', type=float, default=30, help='page and rendering timeout in seconds')
     parser.add_argument('--examples-dir', type=Path, default=EXAMPLES_DIR)
@@ -952,13 +1027,19 @@ def run_group(pages, options):
                               TEXMFVAR=str(build_directory / 'texmf-var'), TEXMFCONFIG=str(build_directory / 'texmf-config'),
                               VARTEXFONTS=str(build_directory / 'fonts'))
         for page in pages:
+            page.diff_path = None
             try:
                 ok = page.write_image(options, get_driver)
                 if directory is not None and not options.fast:
                     publish_quiz(page, directory, options.examples_dir)
-                results.append((page.page_out, ok, getattr(page, "issue", "")))
+                results.append(ImageResult(page.page_out, ok, getattr(page, "issue", ""), page.diff_path))
             except Exception as error:
                 results.append((page.page_out, False, failure_issue(page, error, options)))
+    except KeyboardInterrupt as error:
+        # Preserve results already checked within a multi-image source group.
+        # KeyboardInterrupt remains cancellation, rather than an image failure.
+        error.webquiz_image_results = results
+        raise
     except Exception as error:
         results = [(page.page_out, False, failure_issue(page, error, options)) for page in pages]
     finally:
@@ -984,9 +1065,49 @@ def run_group(pages, options):
     return results
 
 
+def collect_groups(groups, options, show):
+    """Run source groups and cancel queued work promptly on interruption.
+
+    Python 3.14 can terminate running workers through its public API. Older
+    supported Pythons cancel queued work but may wait at interpreter exit for
+    an in-flight task to finish; never inspect private executor internals.
+    """
+    pool = None
+    pending = {}
+    interrupted = False
+    try:
+        if options.workers == 1 or len(groups) == 1:
+            for group in groups:
+                show(run_group(group, options))
+        else:
+            pool = ProcessPoolExecutor(max_workers=min(options.workers, len(groups)))
+            for group in groups:
+                pending[pool.submit(run_group, group, options)] = group
+            for future in as_completed(pending):
+                try:
+                    show(future.result())
+                except Exception as error:
+                    show([(page.page_out, False, str(error)) for page in pending[future]])
+    except KeyboardInterrupt:
+        interrupted = True
+        for future in pending:
+            future.cancel()
+        if pool is not None:
+            terminate = getattr(pool, 'terminate_workers', None)
+            if callable(terminate):
+                terminate()
+            else:
+                pool.shutdown(wait=False, cancel_futures=True)
+        raise
+    finally:
+        if pool is not None and not interrupted:
+            pool.shutdown(wait=True)
+
+
 def main(argv=None):
     parser = make_parser()
     options = parser.parse_args(argv)
+    explicit_quiet = options.quiet
     if options.summary:
         options.quiet = True
     options.examples_dir = options.examples_dir.expanduser().resolve()
@@ -994,6 +1115,8 @@ def main(argv=None):
         parser.error('threshold must be 0..100; timeout, scale and workers must be positive')
     if options.check_only and (options.initialise or options.update or options.force):
         parser.error('--check-only cannot be combined with --initialise, --update or --force')
+    if options.no_open and not options.diff:
+        parser.error('--no-open requires --diff')
     if options.debugging:
         options.cleaning = False
     try:
@@ -1006,37 +1129,45 @@ def main(argv=None):
         for page in jobs:
             print(page.page_out)
         return 0
-    groups = group_pages(jobs)
-    if any(page.src == "html" and needs_render(page, options) for page in jobs):
-        try:
-            options.driver_paths = resolve_driver()
-        except Exception as error:
-            if options.summary:
-                report_image('Manual images', False, f'{len(jobs)} failures (Chrome driver setup failed)')
-            else:
-                for page in jobs:
-                    report_image(page.page_out, False, f"Chrome driver setup failed: {error}")
-            return 1
     failed = False
     failures = 0
+    completed = set()
     def show(results):
         nonlocal failed, failures
-        for name, ok, issue in results:
-            if not options.summary:
+        for result in results:
+            name, ok, issue = result
+            if name in completed:
+                continue
+            completed.add(name)
+            diff_path = getattr(result, 'diff_path', None)
+            if diff_path:
+                issue += '; comparison saved: ' + diff_path
+            if not options.summary or explicit_quiet:
                 report_image(name, ok, issue, options.quiet)
             failures += not ok
             failed |= not ok
-    if options.workers == 1 or len(groups) == 1:
-        for group in groups:
-            show(run_group(group, options))
-    else:
-        with ProcessPoolExecutor(max_workers=min(options.workers, len(groups))) as pool:
-            pending = {pool.submit(run_group, group, options): group for group in groups}
-            for future in as_completed(pending):
+            if options.diff and not options.no_open and not ok and diff_path:
                 try:
-                    show(future.result())
+                    open_image_diff(diff_path)
                 except Exception as error:
-                    show([(page.page_out, False, str(error)) for page in pending[future]])
+                    print(f'Warning: could not open comparison {diff_path}: {error}; open this PNG manually.',
+                          file=sys.stderr, flush=True)
+    try:
+        if any(page.src == "html" and needs_render(page, options) for page in jobs):
+            try:
+                options.driver_paths = resolve_driver()
+            except Exception as error:
+                show([(page.page_out, False, f'Chrome driver setup failed: {error}') for page in jobs])
+                if options.summary:
+                    report_image('Manual images', False, f'{len(jobs)} failures (Chrome driver setup failed)')
+                return 1
+        collect_groups(group_pages(jobs), options, show)
+    except KeyboardInterrupt as error:
+        show(getattr(error, 'webquiz_image_results', ()))
+        unfinished = len(jobs) - len(completed)
+        report_image('Manual images', False,
+            f'interrupted: {len(completed)} completed ({failures} failed); {unfinished} unfinished')
+        return 130
     if options.summary:
         report_image('Manual images', not failed, f'{failures} of {len(jobs)} failed' if failed else f'all {len(jobs)} passed')
     return 1 if failed else 0

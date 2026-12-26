@@ -76,4 +76,60 @@ class Probe(unittest.TestCase):
                                     'deliberate parallel failure'):
                         self.assertIn(message, log)
 
+    def test_eight_default_and_requested_workers_apply_to_every_regression_group(self):
+        source = '''import os,time,unittest
+from pathlib import Path
+ROOT=Path(__file__).resolve().parents[1]
+class Probe(unittest.TestCase):
+ def probe(self):
+  (ROOT/('GROUP-worker-'+str(os.getpid()))).touch()
+  deadline=time.monotonic()+10
+  while len(list(ROOT.glob('GROUP-worker-*')))<EXPECTED and time.monotonic()<deadline:
+   time.sleep(0.01)
+  self.assertEqual(len(list(ROOT.glob('GROUP-worker-*'))),EXPECTED)
+for index in range(9):
+ setattr(Probe,'test_'+str(index),lambda self:self.probe())
+'''
+        for flags, workers in (([], 8), (['--jobs', '3'], 3)):
+            with self.subTest(flags=flags), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                (root / 'tests').mkdir()
+                for module, group in (('latex', 'tex'), ('settings_recovery', 'settings')):
+                    (root / 'tests' / ('test_' + module + '_worker_probe.py')).write_text(
+                        source.replace('GROUP', group).replace('EXPECTED', str(workers)))
+                report = root / 'result.json'
+                result = subprocess.run([sys.executable, '-B', str(ROOT / 'tools/check_tests.py'),
+                    '--root', str(root), '--report', str(report), *flags],
+                    text=True, capture_output=True, timeout=30)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                data = json.loads(report.read_text())
+                self.assertEqual((data['tests'], data['groups'], data['failures']), (18, 2, 0))
+                self.assertEqual({row['workers'] for row in data['timings']}, {workers})
+                for group in ('tex', 'settings'):
+                    self.assertEqual(len(list(root.glob(group + '-worker-*'))), workers)
+
+    def test_non_tex_class_fixture_is_not_repeated_in_every_worker(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / 'tests').mkdir()
+            (root / 'tests/test_themes_fixture_probe.py').write_text('''import unittest
+from pathlib import Path
+ROOT=Path(__file__).resolve().parents[1]
+class Probe(unittest.TestCase):
+ @classmethod
+ def setUpClass(cls):
+  with (ROOT/'fixture-calls').open('a') as stream: stream.write('setup\\n')
+ def test_first(self): pass
+ def test_second(self): pass
+ def test_third(self): pass
+ def test_fourth(self): pass
+''')
+            report = root / 'result.json'
+            result = subprocess.run([sys.executable, '-B', str(ROOT / 'tools/check_tests.py'),
+                '--root', str(root), '--report', str(report), '--jobs', '8'],
+                text=True, capture_output=True, timeout=20)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual((root / 'fixture-calls').read_text().splitlines(), ['setup'])
+            self.assertEqual(json.loads(report.read_text())['timings'][0]['workers'], 1)
+
 if __name__=='__main__':unittest.main()

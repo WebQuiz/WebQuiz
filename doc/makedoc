@@ -13,14 +13,14 @@ r"""
     <Andrew.Mathas@sydney.edu.au>
 ------------------------------------------------------------------------------
 
-Compatibility entry point for the shared Python documentation builder.
+Compatibility entry point for the setup.py documentation command.
 """
 from pathlib import Path
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from tools.webquiz_build import main
+from setup import main
 
 if __name__ == '__main__':
-    sys.exit(main(root=ROOT))
+    sys.exit(main(['docs', *sys.argv[1:]]))

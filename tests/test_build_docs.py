@@ -3,10 +3,14 @@ from contextlib import redirect_stderr, redirect_stdout
 import io
 import os
 from pathlib import Path
+import runpy
 import shutil
+import subprocess
+import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from tools import webquiz_build as docs
 
@@ -146,7 +150,7 @@ if __name__ == '__main__':
                  patch.object(docs, 'build_images', return_value=0) as images, \
                  patch.object(docs, 'build_pdf') as pdf, redirect_stdout(io.StringIO()):
                 self.assertEqual(docs.main(args, root=self.root), 0)
-            images.assert_called_once_with(self.root, ['--diff'])
+            images.assert_called_once_with(self.root, ['--diff', '--no-open'])
             pdf.assert_called_once_with(self.root)
 
     def test_pdf_build_announces_work_and_uses_pdflatex_for_both_manuals(self):
@@ -250,6 +254,78 @@ parser.parse_args()
         with redirect_stdout(io.StringIO()) as output:
             self.assertEqual(docs.check_examples(self.root), 1)
         self.assertIn('Missing images: quiz', output.getvalue())
+
+
+class DocumentationEntryPointTests(unittest.TestCase):
+    root = Path(__file__).resolve().parents[1]
+
+    def test_explicit_manual_diff_can_open_images_with_selected_workers(self):
+        with patch.object(docs, 'build_images', return_value=0) as images:
+            self.assertEqual(docs.main(['--images', '--quiet'], root=self.root,
+                                      show_diffs=True, image_workers=8), 0)
+        images.assert_called_once_with(self.root, ['--force', '--diff', '--quiet', '--workers', '8'])
+
+    def test_interrupted_image_subprocess_returns_cancellation_status(self):
+        with patch.object(docs.subprocess, 'run', side_effect=KeyboardInterrupt), \
+             redirect_stderr(io.StringIO()) as output:
+            self.assertEqual(docs.build_images(self.root, ['--diff']), 130)
+        self.assertIn('Image check interrupted.', output.getvalue())
+
+    def test_image_child_sigint_uses_the_same_cancellation_status(self):
+        result = subprocess.CompletedProcess([], -2)
+        with patch.object(docs.subprocess, 'run', return_value=result):
+            self.assertEqual(docs.build_images(self.root), 130)
+
+    def test_interrupted_images_prevent_later_documentation_builds(self):
+        with patch.object(docs, 'build_images', return_value=130), \
+             patch.object(docs, 'build_pdf') as pdf:
+            self.assertEqual(docs.main(['--images', '--pdf', '--online-manual'], root=self.root), 130)
+        pdf.assert_not_called()
+
+    def test_makedoc_forwards_arguments_to_setup_docs(self):
+        main = Mock(return_value=0)
+        with patch.dict(sys.modules, {'setup': SimpleNamespace(main=main)}), \
+             patch.object(sys, 'argv', ['makedoc', '--online-manual', '--quiet']), \
+             patch.object(sys, 'path', list(sys.path)):
+            with self.assertRaises(SystemExit) as result:
+                runpy.run_path(str(self.root / 'doc/makedoc'), run_name='__main__')
+        self.assertEqual(result.exception.code, 0)
+        main.assert_called_once_with(['docs', '--online-manual', '--quiet'])
+
+    def test_makedoc_help_works_outside_the_repository(self):
+        with tempfile.TemporaryDirectory(prefix='webquiz-entry-test-') as directory:
+            result = subprocess.run([sys.executable, str(self.root / 'doc/makedoc'), '--help'],
+                                    cwd=directory, text=True, capture_output=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('--online-manual', result.stdout)
+        self.assertIn('--images', result.stdout)
+
+    @unittest.skipIf(os.name == 'nt', 'check_release is a POSIX shell entry point')
+    def test_check_release_routes_commands_and_preserves_arguments(self):
+        with tempfile.TemporaryDirectory(prefix='webquiz-entry-test-') as directory:
+            temporary = Path(directory)
+            python = temporary / 'python3'
+            python.write_text('#!/bin/sh\nprintf \'%s\\n\' "$@" > "$WEBQUIZ_TEST_ARGV"\n')
+            python.chmod(0o755)
+            output = temporary / 'arguments'
+            environment = dict(os.environ, PATH=str(temporary) + os.pathsep + os.defpath,
+                               WEBQUIZ_TEST_ARGV=str(output))
+            for arguments, forwarded in (
+                ([], ['release']),
+                (['--diff-images', 'answer-integer'],
+                 ['release', '--diff-images', 'answer-integer']),
+                (['--upd', 'theme-*'], ['release', '--upd', 'theme-*']),
+                (['images', '--update', 'theme-*', 'name with spaces'],
+                 ['images', '--update', 'theme-*', 'name with spaces']),
+                (['docs', '--online-manual'], ['docs', '--online-manual']),
+            ):
+                with self.subTest(arguments=arguments):
+                    result = subprocess.run([str(self.root / 'check_release'), *arguments],
+                                            cwd=directory, env=environment, text=True,
+                                            capture_output=True, timeout=30)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(output.read_text().splitlines(),
+                                     [str(self.root / 'setup.py'), *forwarded])
 
 
 class SassCompilerTests(unittest.TestCase):

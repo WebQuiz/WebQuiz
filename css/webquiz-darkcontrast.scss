@@ -14,7 +14,8 @@
  * ----------------------------------------------------------------------
  */
 
-// High contrast on black, with white borders.
+// High contrast on black, with Radix Gold Dark11/12 controls and white borders.
+// Source: https://raw.githubusercontent.com/radix-ui/colors/main/src/dark.ts
 // The browser's "High contrast" choice uses these colours too: see $darkcontrast in
 // webquiz.scss, which tests/test_themes.py compares with this file.
 @use "webquiz" as * with (
@@ -25,9 +26,10 @@
     $Muted: #ffffff,
     $Rule: #ffffff,
     $ControlBorder: #ffffff,
-    $ButtonBackground: #ffe14d,
+    $ButtonBackground: #cbb99f,
     $ButtonText: #000000,
-    $ButtonHover: #ffffff,
+    $ButtonHover: #e8e2d9,
+    $ButtonBorder: #e8e2d9,
     $Success: #7dffa0,
     $Error: #ffb0a8,
     $FirstTry: #ffc870

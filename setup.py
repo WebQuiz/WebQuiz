@@ -38,6 +38,7 @@ from contextlib import chdir
 
 # PEP 517 executes setup.py without necessarily adding its directory to sys.path.
 ROOT = Path(__file__).resolve().parent
+DEFAULT_WORKERS = 8
 sys.path.insert(0, str(ROOT))
 from tools import webquiz_build as docs
 from tools import webquiz_assets as assets
@@ -232,14 +233,14 @@ def distribution_files(directory=ROOT):
 
 def run_tests(directory=ROOT, jobs=None):
     directory = Path(directory)
+    jobs = DEFAULT_WORKERS if jobs is None else jobs
     if not any((directory / 'tests').glob('test_*.py')):
         raise ValueError('no tests found')
     with tempfile.TemporaryDirectory(prefix='webquiz-test-report-') as temporary:
         report_path = Path(temporary)/'result.json'
         command = [sys.executable, str(ROOT/'tools/check_tests.py'),
                    '--root', str(directory), '--report', str(report_path)]
-        if jobs is not None:
-            command += ['--jobs', str(jobs)]
+        command += ['--jobs', str(jobs)]
         result = subprocess.run(command, cwd=directory,
                                 env={**os.environ, 'PYTHONDONTWRITEBYTECODE':'1'})
         if not report_path.is_file():
@@ -260,8 +261,9 @@ def run_checked(command, directory=ROOT):
     return result.stdout
 
 
-def check_manual_images(directory=ROOT):
-    result = subprocess.run([sys.executable, 'doc/examples/check_images.py', '--check-only', '--summary'],
+def check_manual_images(directory=ROOT, jobs=None):
+    jobs = DEFAULT_WORKERS if jobs is None else jobs
+    result = subprocess.run([sys.executable, 'doc/examples/check_images.py', '--check-only', '--summary', '--workers', str(jobs)],
                             cwd=directory, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     output = (result.stdout or '').strip()
     summary = re.search(r'(all \d+ passed|\d+ of \d+ failed)', output)
@@ -299,9 +301,10 @@ def check_local_assets(directory=ROOT):
     return detail + '; Chrome loading, grading and feedback passed'
 
 
-def check_browsers(directory=ROOT):
+def check_browsers(directory=ROOT, jobs=None):
     from tools.check_browsers import run
-    rows = run(directory)
+    jobs = DEFAULT_WORKERS if jobs is None else jobs
+    rows = run(directory, jobs=jobs)
     failed = sum(not row['passed'] for row in rows)
     if failed:
         raise ValueError(f'{failed} browser check(s) failed; see details above')
@@ -446,6 +449,7 @@ def check_release_tag(directory, version, online=True):
 def check_release(directory=ROOT, skip_tests=False, skip_cdn=False, jobs=None):
     """Report failures without changing release files; CDN checks use temporary files."""
     directory = Path(directory).resolve()
+    jobs = DEFAULT_WORKERS if jobs is None else jobs
     failures = []
     report('heading', 'Running prerelease checks for WebQuiz')
 
@@ -557,7 +561,7 @@ def check_release(directory=ROOT, skip_tests=False, skip_cdn=False, jobs=None):
         require(docs.badges(directory) in (directory / 'README.md').read_text(encoding='utf-8'),
                 'README.md badges are stale; run python3 setup.py docs --readme')
     report('heading', 'Browser integration')
-    check('Browser suite', lambda: check_browsers(directory))
+    check('Browser suite', lambda: check_browsers(directory, jobs=jobs))
     report('heading','Documentation and screenshots')
     check('Generated documentation', generated_sources)
     def manual(name):
@@ -581,7 +585,7 @@ def check_release(directory=ROOT, skip_tests=False, skip_cdn=False, jobs=None):
         return fields.get('Pages', '').strip() + ' pages'
     for name in ('webquiz-online-manual', 'webquiz'):
         check('Manual ' + name, lambda name=name: manual(name))
-    check('Manual images', lambda: check_manual_images(directory))
+    check('Manual images', lambda: check_manual_images(directory, jobs=jobs))
     report('heading','Published web assets')
     if skip_cdn:
         report('skip', 'CDN check skipped (--skip-cdn)')
@@ -712,7 +716,8 @@ def develop(directory=ROOT, texmf=None, bindir=None, web_dir=None):
         install_link(directory, web_dir)
     run_checked(['mktexlsr', str(texmf)], directory)
     print('For local assets, set webquiz-url with webquiz --edit-settings.\n'
-          'Build themes with doc/makedoc --themes and documentation with doc/makedoc --all.')
+          'Build themes with ./check_release --themes and manuals with ./check_release --manual.\n'
+          'Use ./check_release docs --help for individual documentation builds.')
 
 
 def main(argv=None):
@@ -723,7 +728,8 @@ def main(argv=None):
     if command == 'images':
         return docs.build_images(ROOT, argv[1:])
     if command in ('release', 'ctan', 'develop'):
-        parser = argparse.ArgumentParser(prog=f'{Path(__file__).name} {command}', description=__doc__)
+        parser = argparse.ArgumentParser(prog='check_release' if command == 'release' else f'{Path(__file__).name} {command}',
+                                         description=__doc__, allow_abbrev=True)
         if command == 'develop':
             parser.add_argument('--texmf', type=Path, help='TeX tree (default: TEXMFHOME)')
             parser.add_argument('--bindir', type=Path, help='directory for the executable link')
@@ -743,12 +749,25 @@ def main(argv=None):
                 parser.add_argument('-p', '--pdf', action='store_true',
                                     help='build only the main PDF with existing supporting files')
                 parser.add_argument('-g', '--generated', action='store_true', help='regenerate README, man page, lists, usage and default settings')
-                parser.add_argument('-b', '--themes', action='store_true', help='rebuild CSS themes and example sources')
-                parser.add_argument('-i', '--images', action='store_true', help='rebuild and compare manual screenshots with check_images.py --force --diff')
+                parser.add_argument('-t', '--themes', action='store_true', help='rebuild CSS themes and example sources')
+                parser.add_argument('-b', dest='themes', action='store_true', help=argparse.SUPPRESS)
+                image_modes = parser.add_mutually_exclusive_group()
+                image_modes.add_argument('-i', '--images', action='store_true', help='rebuild and compare selected manual screenshots (default: all; includes differences)')
+                image_modes.add_argument('--check-images', action='store_true', help='compare cached screenshots without rebuilding or capturing')
+                image_modes.add_argument('--list-images', action='store_true', help='list selected screenshot names without rebuilding or comparing')
+                image_updates = parser.add_mutually_exclusive_group()
+                image_updates.add_argument('-u', '--update-images', dest='update', action='store_true', help='accept selected renderings as reference images (implies --images)')
+                image_updates.add_argument('--initialise-images', dest='initialise', action='store_true', help='create missing reference images, retaining existing ones (implies --images)')
+                parser.add_argument('-d', '--diff-images', dest='diff', action='store_true', help='check images and open changed comparisons; reuse fresh captures (implies --images)')
+                parser.add_argument('--no-open', action='store_true', help='save comparison PNGs without opening a viewer')
+                parser.add_argument('--image-workers', type=int, metavar='N',
+                                    help='override the shared worker count for images (requires an image action or --manual)')
+                parser.add_argument('image_patterns', nargs='*', metavar='IMAGE', help='image output names or patterns for the selected image mode')
                 parser.add_argument('--browsers', action='store_true', help='run the real-browser regression group')
-                parser.add_argument('-t', '--tests', action='store_true', help='run only the test suite (with --manual, rebuild first)')
-                parser.add_argument('-j', '--jobs', type=int, metavar='N',
-                                    help='parallel LaTeX test workers (default: up to 4; 1 runs serially)')
+                parser.add_argument('--tests', action='store_true', help='run the test suite (with --manual, rebuild first)')
+                parser.add_argument('-w', '--workers', dest='jobs', type=int, default=DEFAULT_WORKERS, metavar='N',
+                                    help='parallel workers for images and all regression and real-browser checks (default: 8; 1 runs serially)')
+                parser.add_argument('-j', '--jobs', dest='jobs', type=int, metavar='N', default=argparse.SUPPRESS, help=argparse.SUPPRESS)
         options = parser.parse_args(argv[1:])
         maintenance_failed = False
         test_summary = None
@@ -759,15 +778,34 @@ def main(argv=None):
                 assets.build_assets(ROOT)
                 build_ctan_package()
             else:
-                test_options = {'jobs': options.jobs} if options.jobs is not None else {}
-                if options.jobs is not None:
-                    if options.jobs < 1:
-                        parser.error('--jobs must be at least 1')
-                    if options.skip_tests or options.check_cdn or options.check_dependencies or (
-                            any((options.manual, options.pdf, options.generated, options.themes, options.images, options.browsers, options.minify))
-                            and not options.tests):
-                        parser.error('--jobs requires regression tests; use --tests or a full release check')
-                if options.minify and any((options.manual, options.pdf, options.generated, options.themes, options.images)):
+                if (options.update or options.initialise) and (options.check_images or options.list_images):
+                    parser.error('--update-images and --initialise-images cannot be combined with --check-images or --list-images')
+                if options.update or options.initialise:
+                    options.images = True
+                if options.diff and not (options.check_images or options.list_images):
+                    options.images = True
+                image_mode = options.images or options.check_images or options.list_images
+                maintenance = any((options.manual, options.pdf, options.generated, options.themes,
+                                   options.tests, image_mode, options.browsers, options.minify))
+                if options.image_patterns and not image_mode:
+                    parser.error('image names or patterns require --images, --check-images or --list-images')
+                if options.diff and options.list_images:
+                    parser.error('--diff-images cannot be combined with --list-images')
+                if options.no_open and not (options.manual or options.images or options.check_images):
+                    parser.error('--no-open requires an image action or --manual')
+                if options.image_workers is not None:
+                    if options.image_workers < 1:
+                        parser.error('--image-workers must be at least 1')
+                    if not (options.manual or options.images or options.check_images):
+                        parser.error('--image-workers requires an image action or --manual')
+                image_workers = options.image_workers if options.image_workers is not None else options.jobs
+                if options.manual and (options.image_patterns or options.update or options.initialise or
+                                       options.check_images or options.list_images):
+                    parser.error('filtered, updated, cached or listed images cannot be combined with --manual; run the image action separately')
+                test_options = {'jobs': options.jobs}
+                if options.jobs < 1:
+                    parser.error('--workers must be at least 1')
+                if options.minify and any((options.manual, options.pdf, options.generated, options.themes, image_mode)):
                     parser.error('--minify can be combined with --tests or --browsers; run other maintenance builds separately')
                 if options.cdn_url is not None and not options.check_cdn:
                     parser.error('--cdn-url requires --check-cdn')
@@ -775,7 +813,7 @@ def main(argv=None):
                     parser.error('--skip-cdn requires --check-only; releases normally verify their published assets')
                 if options.check_cdn:
                     if any((options.manual, options.pdf, options.generated, options.themes, options.tests,
-                            options.images, options.browsers, options.check_only, options.force, options.skip_tests,
+                            image_mode, options.browsers, options.check_only, options.force, options.skip_tests,
                             options.minify, options.skip_cdn, options.check_dependencies)):
                         parser.error('--check-cdn cannot be combined with other release actions')
                     report('heading', 'Published web assets')
@@ -785,18 +823,25 @@ def main(argv=None):
                     return 1 if error else 0
                 if options.check_dependencies:
                     if any((options.manual, options.pdf, options.generated, options.themes, options.tests,
-                            options.images, options.browsers, options.check_only, options.force, options.skip_tests,
+                            image_mode, options.browsers, options.check_only, options.force, options.skip_tests,
                             options.minify, options.skip_cdn)):
                         parser.error('--check-dependencies cannot be combined with other release actions')
                     report('heading', 'Dependency versions')
                     report('success', 'Pinned MathJax and fonts', details=check_dependency_versions(ROOT))
                     return 0
-                if (options.manual or options.pdf or options.generated or options.themes or options.tests or options.images or options.browsers or options.minify) and (options.check_only or options.force or options.skip_tests or options.skip_cdn):
+                if maintenance and (options.check_only or options.force or options.skip_tests or options.skip_cdn):
                     parser.error('maintenance builds cannot be combined with release-check or packaging options')
                 if options.minify:
                     report('success', 'JavaScript assets rebuilt', details=assets.build_assets(ROOT))
                 if options.manual:
-                    maintenance_failed = bool(docs.main(['--all', '--quiet'], root=ROOT))
+                    image_options = {}
+                    if options.diff and not options.no_open:
+                        image_options['show_diffs'] = True
+                    image_options['image_workers'] = image_workers
+                    manual_status = docs.main(['--all', '--quiet'], root=ROOT, **image_options)
+                    if manual_status in (130, -2):
+                        return 130
+                    maintenance_failed = bool(manual_status)
                     report('failure' if maintenance_failed else 'success',
                            'Documentation build failed.' if maintenance_failed else 'Documentation rebuilt.')
                 else:
@@ -806,24 +851,53 @@ def main(argv=None):
                     if options.themes:
                         docs.build_themes(ROOT)
                         report('success', 'Themes rebuilt.')
-                    if options.images:
-                        report('progress', 'Rebuilding manual images\nTeX builds and parallel browser captures may take a few minutes…')
-                        result = docs.build_images(ROOT, ['--force', '--diff', '--summary'])
+                    if image_mode:
+                        if options.images:
+                            if options.diff:
+                                report('progress', 'Checking manual images\nFresh captures are reused; stale examples will be rebuilt.')
+                                image_arguments = ['--diff', '--quiet', '--summary']
+                            else:
+                                report('progress', 'Rebuilding manual images\nTeX builds and parallel browser captures may take a few minutes…')
+                                image_arguments = ['--force', '--diff', '--quiet', '--summary']
+                            if not options.diff or options.no_open:
+                                image_arguments.append('--no-open')
+                            if options.update:
+                                image_arguments.append('--update')
+                            elif options.initialise:
+                                image_arguments.append('--initialise')
+                        elif options.check_images:
+                            image_arguments = ['--check-only']
+                            if options.diff:
+                                image_arguments.append('--diff')
+                            image_arguments.extend(['--quiet', '--summary'])
+                            if options.diff and options.no_open:
+                                image_arguments.append('--no-open')
+                        else:
+                            image_arguments = ['--list']
+                        if not options.list_images:
+                            image_arguments += ['--workers', str(image_workers)]
+                        if options.image_patterns:
+                            image_arguments += ['--', *options.image_patterns]
+                        result = docs.build_images(ROOT, image_arguments)
+                        if result in (130, -2):
+                            return 130
                         maintenance_failed |= bool(result)
                     if options.pdf:
                         docs.build_pdf(ROOT)
                         report('success', 'Main manual PDF rebuilt.')
                 if options.browsers:
                     report('heading', 'Browser integration')
-                    check_browsers(ROOT)
+                    check_browsers(ROOT, jobs=options.jobs)
                 if options.tests:
                     test_summary = run_tests(**test_options)
-                if not (options.manual or options.pdf or options.generated or options.themes or options.tests or options.images or options.browsers or options.minify):
+                if not maintenance:
                     return 0 if release(check_only=options.check_only, force=options.force,
                                         skip_tests=options.skip_tests, minify=options.minify,
                                         skip_cdn=options.skip_cdn, **test_options) else 1
         except (ImportError, OSError, ValueError, RuntimeError, zipfile.BadZipFile, subprocess.SubprocessError) as error:
-            if command == 'release' and any((options.manual, options.pdf, options.generated, options.themes, options.tests, options.images, options.browsers, options.check_cdn, options.check_dependencies, options.minify)):
+            if command == 'release' and any((options.manual, options.pdf, options.generated, options.themes, options.tests,
+                                           options.images, options.check_images, options.list_images, options.browsers,
+                                           options.check_cdn, options.check_dependencies, options.minify)):
                 report('heading', 'Test outcome')
             report('failure', f'{command} failed: {error}')
             return 1

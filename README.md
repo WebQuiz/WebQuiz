@@ -21,6 +21,12 @@ quizzes. The quizzes are first written in [LaTeX](https://www.latex-project.org/
 HTML files using [WebQuiz](https://www.ctan.org/pkg/webquiz/), which is written in [Python3](https://www.python.org/). The conversion
 from [LaTeX](https://www.latex-project.org/) to HTML is done behind the scenes using [TeX4ht](http://www.tug.org/tex4ht/).
 
+Readers can open the gear beside **WebQuiz** in the quiz sidebar to choose
+colours, 125% or 150% text, more generous line spacing and a spacious reading
+layout. The browser remembers these choices across quizzes on the same website.
+**Quiz default** restores the authored value for each control. Authors can hide
+only the colour control with `thememenu=false`; the reading aids remain available.
+
 [WebQuiz](https://www.ctan.org/pkg/webquiz/) has the following components:
 
 - [LaTeX](https://www.latex-project.org/) code that uses [TeX4ht](http://www.tug.org/tex4ht/) to generate an XML file
@@ -291,15 +297,18 @@ These maintenance actions can be run separately:
     ./check_release --tests
     ./check_release --manual
     ./check_release --images
-    ./check_release -it
+    ./check_release -i --tests
     python3 setup.py ctan
 
-`check_release` forwards its options to
-`python3 setup.py release`. All build commands use the shared Python helper in
-`tools/webquiz_build.py`; `doc/makedoc` remains a compatible standalone entry point.
-Reports use green ticks and red crosses in a terminal. Release commands print
-only whether all images pass or how many fail. Run the screenshot tool directly
-for individual failures and optional diffs. Regression tests are grouped under
+`check_release` provides release shortcuts and two namespaces for the complete
+builder interfaces: `./check_release images ...` and `./check_release docs ...`.
+They forward to `setup.py` and use the shared helper in `tools/webquiz_build.py`.
+`python3 setup.py images ...`, `python3 setup.py docs ...` and `doc/makedoc ...`
+remain compatible entry points; `doc/makedoc` is an alias for the docs builder.
+Reports use green ticks and red crosses in a terminal. `--images` and
+`--check-images` print comparison counts; the image namespace supports detailed
+per-image results and the backend's full comparison options. Regression tests are
+grouped under
 thematic headings, with one result per group; failure details go into
 `tests/.check-test-logs/`. CDN assets and the browser probe each receive a
 one-line result; detailed CDN diagnostics are saved in the same log directory.
@@ -311,32 +320,62 @@ PDF builds announce when compilation starts.
 | `./check_release -m`       | Rebuild generated sources, CSS themes, images and both manuals      |
 | `./check_release -p`       | Build the main PDF with existing supporting files                   |
 | `./check_release -g`       | Regenerate badges, CTAN README, man page, lists, usage and defaults |
-| `./check_release -b`       | Rebuild CSS themes and theme example sources                        |
+| `./check_release -t`       | Rebuild CSS themes and theme example sources                        |
 | `./check_release --minify` | Build the minified JavaScript and matching source map               |
-| `./check_release -i`       | Rebuild and compare all manual images                               |
-| `./check_release -t`       | Run all regression tests                                            |
-| `./check_release -t -j N`  | Run tests with at most N parallel LaTeX workers                     |
-| `./check_release -it`      | Rebuild images and run tests, returning failure if either fails     |
+| `./check_release -i [names]` | Rebuild and compare all or selected manual images                  |
+| `./check_release -d [names]` | Reuse fresh screenshots, rebuild stale ones and open changed comparisons |
+| `./check_release -u [names]` | Rebuild selected screenshots and accept them as references          |
+| `./check_release --check-images [names]` | Compare fresh cached screenshots without a browser or TeX |
+| `./check_release --list-images [patterns]` | List matching output names without building             |
+| `./check_release --tests`  | Run all regression tests                                            |
+| `./check_release --tests -w N` | Run regression groups with at most N workers                   |
+| `./check_release --browsers -w N` | Run the real Chrome suite with at most N workers             |
+| `./check_release -i --tests -w N` | Rebuild images and run tests with the same worker limit       |
 
-`-m` includes the image build, so combining `-mi` rebuilds images once.
-Maintenance options can be combined and do not create a release archive.
-They cannot be combined with release-check or packaging flags.
+`-m` includes the image build, so plain `-mi` rebuilds images once. Image
+filters, `--update-images`, `--initialise-images`, cached checks and listing
+must be run separately from `--manual`. `-i --tests` runs both image comparisons
+and regression tests, returning failure if either stage fails. Maintenance options do not
+create a release archive and cannot be combined with release-check or packaging
+flags. `--check-only` still means full release validation; use `--check-images`
+for a cached screenshot comparison.
 
-Use `python3 setup.py docs --help` for individual documentation steps, or
-`python3 setup.py images --help` for image options. For example:
+Use `./check_release -h` for the generated option help. `-t` means `--themes`;
+regression tests use `--tests`, for example `-m --tests` after a manual rebuild.
+
+Use `./check_release docs --help` for individual documentation steps, or
+`./check_release images --help` for all image options. For example:
 
 ```bash
-python3 setup.py docs --generated
-python3 setup.py docs --pdf
-python3 setup.py images --force --diff --workers 2 french theme-blue
+./check_release docs --generated
+./check_release docs --pdf
+./check_release --diff-images answer-integer
+./check_release --list-images 'theme-*'
+./check_release images --force --diff --workers 2 french theme-blue
 ```
 
 Image commands preserve the uv-managed dependencies and isolated parallel builds.
-They need Chrome, ImageMagick, the TeX toolchain and the local examples server.
-Ordinary comparisons preserve good references and fail on missing or changed
-images. `--initialise` and `--update` remain explicit image-tool operations.
+`--diff-images` (`-d`) selects image checking by itself. It reuses fresh captures
+and opens changed comparisons in the default image viewer; add `--no-open` to save
+them without launching a viewer. Plain `--images` rebuilds captures and saves
+comparison PNGs without opening them. `--workers N` (`-w N`) sets the worker
+limit for image stages, regression groups and the real Chrome suite; the default
+is eight.
+Use `--image-workers N` only when the image stage needs a different limit.
+Rebuilding captures needs Chrome, ImageMagick and the TeX toolchain; a temporary
+local server starts automatically. Cached checks and
+listing do not rebuild examples or start Chrome. Ordinary comparisons preserve
+good references and fail on missing or changed images. After inspecting an
+intentional change, accept only the reviewed output names with
+`./check_release --update-images answer-integer` (`-u` is the short form).
+Use `--initialise-images answer-integer` to create a reviewed missing reference
+while retaining existing ones. Neither operation happens during ordinary checks.
+Both options select image mode themselves. Unambiguous long-option prefixes
+also work, including `--upd` and `--update` for `--update-images`, `--initialise`
+for `--initialise-images`, and `--diff` for `--diff-images`.
 The `-g` action needs Pandoc; `-p` needs LaTeX and latexmk. `-m` needs the full
-toolchain and local server. Generated default settings are taken from the code,
+toolchain and starts its screenshot server automatically. Generated default
+settings are taken from the code,
 without publishing personal rc-file values.
 
 `ctan` packages existing files without running release checks. Both packaging
@@ -401,7 +440,7 @@ The theme files set their palettes using Dart Sass modules and load
 See `css/README` for custom themes and CSS custom properties.
 Use the documentation command:
 
-    doc/makedoc -t
+    ./check_release docs --themes
 
 to generate all of the `CSS` files, together with manual entries for the
 themes.
@@ -564,13 +603,13 @@ Python regression suite.
 
 ## Documentation
 
-Once [WebQuiz](https://www.ctan.org/pkg/webquiz/) is installed you can build the documentation for the package
-using the Python command:
+From a source checkout, build the package documentation with:
 
-    doc/makedoc
+    ./check_release --manual
 
-This generates the [WebQuiz](https://www.ctan.org/pkg/webquiz/) `CSS` files and all of the screen shots in the
-manual. It requires [mogrify](https://imagemagick.org/script/mogrify.php).
+This rebuilds the CSS, generated supporting files, screenshots and both manual
+PDFs. It requires the full documentation toolchain, including
+[ImageMagick](https://imagemagick.org/).
 
 The main files in the documentation directory are:
 
@@ -584,9 +623,8 @@ credits.tex
 LaTeX source for the credits file
 
 makedoc  
-Python wrapper that automatically generates the many different
-components of the manual. There are various options; use `makedoc -h` to see
-a summary
+Compatibility alias for `./check_release docs`. Both use the shared Python
+documentation builder; use `./check_release docs --help` for its options.
 
 examples  
 directory of [WebQuiz](https://www.ctan.org/pkg/webquiz/) code snippets that are included in the manual
@@ -595,10 +633,12 @@ directory of [WebQuiz](https://www.ctan.org/pkg/webquiz/) code snippets that are
 
 Python script for rebuilding manual screenshots and comparing them with reviewed
 references. It uses Chrome, Pillow and NumPy; ImageMagick is needed for optional
-`--diff` output. Run `check_images.py -h` for its command-line options.
+`--diff` output and its automatic image-viewer display. Use
+`./check_release images --help` for its full command-line
+interface; the standalone script remains available for compatibility.
 
 examples/\*.tex  
-LaTeX source files for manual. Use `python3 setup.py images --force` to automatically
+LaTeX source files for manual. Use `./check_release --images` to automatically
 generate the corresponding `png` files that are required for the manual
 
 ### Building the manual from the checkout
@@ -611,11 +651,11 @@ lists using:
     ./check_release --pdf
 
 Or, from `doc`, run `latexmk -pdf webquiz.tex`. The local `.latexmkrc`
-selects this checkout's `latex` directory. `makedoc` also sets `TEXINPUTS`
+selects this checkout's `latex` directory. The shared documentation builder sets `TEXINPUTS`
 for all its child commands and uses the checkout's Python CLI. Both preserve
 existing search paths and TeX's default packages, without changing installed
 files. `latexmk` runs the necessary LaTeX/index passes automatically.
-`doc/makedoc --all` additionally rebuilds the supporting files, images and
+`./check_release docs --all` additionally rebuilds the supporting files, images and
 online manual.
 
 The online manual now uses TikZ and builds directly with pdfLaTeX. Its PDF
@@ -646,32 +686,55 @@ Run these commands from the repository root. Captures use a temporary localhost
 server for the checkout's JavaScript, CSS and generated pages, so no web-server
 installation or development symlinks are needed. TeX sources and private marking
 keys stay outside its public files. To use an existing examples server instead,
-add `--url http://localhost/WebQuiz/doc/examples`.
+pass `--url http://localhost/WebQuiz/doc/examples` through the
+`./check_release images ...` namespace.
 The menu uses the checked-in `doc/examples/quizindex-example.js`, so rebuilding
 an unrelated quiz index cannot change the screenshots.
 
-    python3 setup.py images --force --diff
-    python3 setup.py images --force --diff french theme-blue
-    python3 setup.py images --initialise
-    python3 setup.py images --update french
+    ./check_release --diff-images
+    ./check_release -d -w 8 answer-integer
+    ./check_release --list-images 'theme-*'
+    ./check_release --check-images --diff-images answer-integer
+    ./check_release --diff-images --no-open 'theme-*'
 
-`--initialise` creates only missing references. `--update` regenerates
-and accepts the selected images as the new references; use it after reviewing
-a deliberate change. `--diff` writes `*-diff.png` with the new image,
-red differences over the reference, and the reference side by side. A size
+Trailing arguments match the output names listed by `--list-images`; one source
+can supply several named views. Quote shell patterns such as `'theme-*'`.
+Listing does not build anything. `--check-images` checks existing PNGs and capture provenance
+without rebuilding or opening Chrome; stale or missing capture evidence fails.
+`--diff-images` (`-d`) alone selects image checking. It reuses captures whose
+provenance is fresh and rebuilds only missing or stale captures.
+`--images --diff-images` has the same reuse behaviour; plain `--images` forces
+regeneration and saves comparison PNGs without opening a viewer.
+`--check-images --diff-images` stays cache-only: missing or stale captures fail
+rather than being rebuilt.
+
+For each changed pair, `--diff-images` writes and opens `*-diff.png` in the
+default image viewer. The three panels show the current rendering, red differences over the
+reference, and the approved reference labelled "good". Limit names or patterns to
+review a subset. `--no-open` saves the comparison PNGs without opening them,
+which is useful in CI or a terminal without a desktop. If a viewer cannot be
+launched, the command prints a warning and the saved comparison path; it keeps
+checking the other images. Passing comparisons and missing references do not
+open a viewer. A size
 change always fails comparison; otherwise the default allows 0.05 percent of
 pixels to differ by more than 8 levels in any RGB channel. Use
-`--threshold` to change the percentage.
+`./check_release images --threshold PERCENT ...` to change the percentage.
 
 A checking run exits with status 1 for changed or missing reference images,
 rendering errors, or failed commands. The previous manual PNG is preserved if
-generation fails. `--fast` skips the WebQuiz build, `--list` lists expanded
-output names, and `--url`/`--examples-dir` select a different development
-server or examples directory. ImageMagick's `magick` command is required;
+generation fails. The full `./check_release images ...` interface also accepts
+`--fast` to skip the WebQuiz build, `--list` for expanded output names, and
+`--url`/`--examples-dir` for a different development server or examples directory.
+ImageMagick's `magick` command handles generated image processing and optional diffs;
 Chrome is started only when an HTML image actually needs regenerating.
-Independent sources run in parallel (up to four workers); `--workers` (`-w`)
-sets the limit. Aliases of the same source share a worker. Each build uses an
-isolated directory and the checkout's LaTeX files. `--scale` sets the pixel
+Independent sources run in parallel (up to eight workers by default). The root
+`--workers` (`-w`) sets the limit for image builds, every regression group and
+the real Chrome suite (`--browsers`), including combined commands such as
+`-i --tests`. `--image-workers` overrides only the
+image stage; the image namespace also accepts its backend `--workers` option.
+Aliases of the same source share a worker. Each build uses an isolated directory
+and the checkout's LaTeX files.
+`--scale` sets the pixel
 scale (default 2); changing it requires reviewing and updating references.
 Question and choice permutations use a fixed seed during capture, saved progress
 is cleared, and the clock is frozen. Ordinary quizzes retain their normal random
@@ -680,37 +743,54 @@ behaviour.
 so a rendering change remains visible in the diff. Generated screenshots,
 comparison images and worker directories are not reference sources.
 
-For a deliberate layout change, first rebuild with `--force --diff`, inspect
+For a deliberate layout change, first rebuild and compare, inspect
 the new screenshot and its diff, then accept only the reviewed image names:
 
 ```bash
-python3 setup.py images --update breadcrumbs breadcrumbs-dropdown
+./check_release --diff-images breadcrumbs breadcrumbs-dropdown
+# Inspect both screenshots and their diffs before accepting them.
+./check_release --update-images breadcrumbs breadcrumbs-dropdown
+./check_release --check-images breadcrumbs breadcrumbs-dropdown
 ```
+
+With release shortcuts, `--update-images` (or `-u`) selects image mode,
+regenerates the selected screenshots and accepts them as references. For a
+reviewed example with no reference, use
+`./check_release --initialise-images NAME`; this selects image mode, creates
+missing references and retains existing ones. Do not combine reference updates or image filters
+with `--manual`; run these image commands separately. `--diff-images` is an image action
+on its own and can also be combined with `--images` or `--check-images`.
 
 Do not update every reference just to make a failing run green. A missing
 navigation control, for example, can be either an intended layout change or a
 regression; check what the page actually does before accepting the image.
 
-Release shortcuts (`-i`, `-m`, and `-it`) suppress passing image results and
-report the failing names and reasons. Direct `check_images.py` runs show every
-result by default; add `--quiet` to get failures only. The pause after the image
-stage in `-it` is the regression suite, including real TeX builds; in `-m`, the
+`-i` and `-i --tests` print image pass/failure counts. The quiet image stage of `-m`
+reports discrepancies and saves diffs without launching viewers; request
+`--manual --diff-images` explicitly to open them. `./check_release images ...` runs show every result by
+default; add `--quiet` to get failures only. The pause after the image
+stage in `-i --tests` is the regression suite, including real TeX builds; in `-m`, the
 next stages compile the online and main manuals. Progress messages announce
 these stages before waiting for their captured output.
-Each image prints a compact tick or cross; detailed build failures are saved
+The image namespace prints a compact tick or cross for each result; detailed
+build failures are saved
 in `doc/examples/.check-images-logs/`.
-`--check-only` compares existing PNGs without rebuilding or opening Chrome.
+`./check_release --check-images` compares existing PNGs without rebuilding or
+opening Chrome. The image namespace also retains the backend's
+`./check_release images --check-only` form. The release-level
+`./check_release --check-only` runs full release validation and cannot be
+combined with image actions.
 The readiness marker is independent of MathJax's use of `window.status`;
 timeouts include the stage and page diagnostics. Quizzes are started before
 filling example answers, while the timed example retains its Start page.
 `CHANGED` means the PNG was generated and differs from its reference; it is
-not a browser failure. Use `--diff` to review it before accepting a new
-reference with `--update`. A missing reference can be created with
-`--initialise` after reviewing the generated example.
+not a browser failure. Use `--diff-images` to review it before accepting a new
+reference with `--update-images`. A missing reference can be created with
+`--initialise-images` after reviewing the generated example.
 
 ## Tests
 
-`./check_release --tests` (or `-t`) runs Python unittest discovery over
+`./check_release --tests` runs Python unittest discovery over
 `tests/test_*.py` in this checkout. These regression tests cover:
 
 - `test_encoding.py`: Unicode encoding, feedback, grading, timers,
@@ -738,20 +818,26 @@ reference with `--update`. A missing reference can be created with
 `latex`, `pdflatex`, `latexmk`, `make4ht`, `kpsewhich` and Pandoc; missing required
 tools are reported as failures. Some optional integrations are skipped when
 their tools are unavailable. Manual screenshots are rebuilt separately with
-`./check_release --images`. Run the standalone Chrome checks separately as
+`./check_release --images`. Run the Chrome suite with `--browsers` as
 described in [tools/README.md](tools/README.md).
 
-The LaTeX and TeX4ht group runs in up to four separate worker processes.
-Choose a smaller worker count on a busy machine, or use one worker when
-debugging a failure:
+Each regression group runs with up to eight worker processes by default.
+`--workers` (`-w`) sets the same limit for every group, image checks and the
+real Chrome suite (`--browsers`) in the same command. Choose a smaller count
+on a busy machine, or use one worker
+when debugging a failure:
 
 ```sh
-./check_release --tests --jobs 2
-./check_release --tests --jobs 1
+./check_release --tests --workers 2
+./check_release --tests --workers 1
 ```
 
-Full release checks accept the same `--jobs` option. Each group still reports
-one summary, with detailed failure output saved under `tests/.check-test-logs/`.
+Full release checks accept the same option. Each group still reports one
+summary, with detailed failure output saved under `tests/.check-test-logs/`.
+Cold LaTeX and TeX4ht runs still compile real fixtures; parallel workers do not
+remove that work. For screenshot comparisons alone, `--diff-images` reuses fresh
+captures and `--check-images` compares cached captures without running regression
+tests.
 
 Expected printable and HTML outcomes are defined together in the Python case
 catalogue. A successful printable document may still have an intentional HTML
@@ -772,18 +858,18 @@ the manual, for example using:
 
 `check_images.py` rebuilds the quizzes, captures them in Chrome and compares the
 images against reviewed `*-good.png` references. It also checks capture freshness.
-Passing images need no manual inspection. To write a comparison image for each
+Passing images need no manual inspection. To open a comparison image for each
 mismatch, run:
 
 ```sh
-uv run --script doc/examples/check_images.py --force --diff
+./check_release --diff-images
 ```
 
-Review a changed image before accepting it with `--update`; use `--initialise`
-for a reviewed example that has no reference. Regenerating references without
+Review a changed image before accepting it with `--update-images`; use
+`--initialise-images` for a reviewed example that has no reference. Regenerating references without
 review would hide regressions. In addition:
 
-    doc/makedoc --check-examples
+    ./check_release docs --check-examples
 
 prints missing and unused manual images without requiring a graphical diff tool.
 

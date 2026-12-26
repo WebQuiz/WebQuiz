@@ -1862,17 +1862,18 @@
     \item[thememenu=true,false]
     \CrossIndex{document class options}{thememenu}\index{theme!browser menu}
 
-       By default, the side menu lets readers choose their own colours:
-       the quiz's theme, a light, dark or high contrast one, or
-       \textit{Automatic}, which follows their device's dark mode and
-       contrast settings. The browser remembers the choice for all of the
-       quizzes on the same web site. Every quiz starts with the theme set by
-       its author.
+       The gear beside \WebQuiz{} in the side menu opens reader settings:
+       colours, 125\% or 150\% text, more generous line spacing and a spacious
+       reading layout. Colour choices include the quiz's theme, light, dark,
+       high contrast and \textit{Automatic}, which follows the device's dark
+       mode and contrast settings. The browser remembers these preferences
+       across quizzes on the same website. \textit{Quiz default} restores
+       the author's value for each control.
 
-       Use \LaTeXCode|thememenu=false| to remove the menu and always use the
-       quiz's own theme. Consider this if the quiz uses its own text colours:
-       for example, pure blue text is easy to read on a white background but
-       almost unreadable on a dark one.
+       Use \LaTeXCode|thememenu=false| to hide only the colour control and
+       retain the quiz's own colours; the reading aids remain available.
+       Consider this when authored text colours would be difficult to read
+       with another colour theme.
 
     \item[time]\CrossIndex{document class options}{time}
     \phantomsection\label{SS:timedQuizzes}
@@ -3139,8 +3140,9 @@
           \CrossIndex{webquizrc}{theme}
 
         \item[theme-menu]\CrossIndex{webquizrc}{theme-menu}
-          Use \BashCode|theme-menu = false| to stop readers from changing the
-          colour theme in their browser. The document-class option
+          Use \BashCode|theme-menu = false| to hide the colour control in
+          reader settings; text size, line spacing and reading layout remain
+          available. The document-class option
           \LaTeXCode|thememenu| overrides this for one quiz; see
           \autoref{SS:classOptions}.
 
@@ -3394,18 +3396,22 @@
   themes, which all use the same layout.
 
   The \LaTeXCode|default| theme has warm brown accents. For a dark
-  background, choose \LaTeXCode|darkblue| (navy),
+  background, choose \LaTeXCode|darkblue| (navy with medium blue actions),
   \LaTeXCode|darkred| (wine) or \LaTeXCode|sleek| (graphite).
   Brighter choices include \LaTeXCode|blue| (cobalt),
-  \LaTeXCode|fresh| (mint and teal), \LaTeXCode|spring| (lime and green),
-  \LaTeXCode|lively| (apricot and coral) and \LaTeXCode|vibrant| (violet).
+  \LaTeXCode|fresh| (pale and deep teal),
+  \LaTeXCode|spring| (lime and olive green),
+  \LaTeXCode|lively| (peach and burnt orange) and
+  \LaTeXCode|vibrant| (lilac and deep purple).
   \LaTeXCode|earthy| uses sand and ochre; \LaTeXCode|light| and
   \LaTeXCode|muted| have quieter, neutral palettes. For the strongest
   contrast, use \LaTeXCode|contrast| (black on white) or
-  \LaTeXCode|darkcontrast| (white on black).
+  \LaTeXCode|darkcontrast| (white on black, with yellow accents and gold actions).
 
   These choices set the colours that a quiz starts with. Unless you use
   \LaTeXCode|thememenu=false|, readers can change them in their browser.
+  This setting hides only the colour control; text size, line spacing and
+  reading layout controls remain available.
   Quizzes are always printed in dark colours on a white background.
 
   You can submit new themes, or changes to existing ones, through the

@@ -25,7 +25,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from setup import report
+from setup import DEFAULT_WORKERS, report
 
 GROUPS = [
     ('Browser behaviour', r'minified_runtime|encoding|choice_review|content_signature|crypto_runtime|external_runtime|normalised_text|reload_runtime|start_page|ui|aes|quiz_codec|mathjax'),
@@ -92,11 +92,37 @@ def run_worker(root, identifiers):
     return run_suite(unittest.defaultTestLoader.loadTestsFromNames(identifiers))
 
 
+def scheduling_units(tests):
+    """Split TeX methods, while avoiding repeated non-TeX class fixtures.
+
+    For example ThemeTests compiles every stylesheet in setUpClass. Keeping its
+    methods together avoids compiling the same themes once per worker. TeX
+    classes only probe installed tools, so their methods remain independent.
+    """
+    units, fixtures = [], {}
+    for test in tests:
+        cls = type(test)
+        own_fixture = any(getattr(getattr(cls, name), '__func__', None) is not
+                          getattr(getattr(unittest.TestCase, name), '__func__', None)
+                          for name in ('setUpClass', 'tearDownClass'))
+        if group_name(test.id().split('.')[0]) != 'LaTeX and TeX4ht' and own_fixture:
+            key = cls.__module__, cls.__qualname__
+            if key not in fixtures:
+                fixtures[key] = []
+                units.append(fixtures[key])
+            fixtures[key].append(test.id())
+        else:
+            units.append([test.id()])
+    return units
+
+
 def run_parallel_suite(tests, root, jobs):
-    """Split individual TeX tests so a large module cannot monopolise a worker."""
-    workers = min(jobs, len(tests))
-    identifiers = [test.id() for test in tests]
-    batches = [identifiers[index::workers] for index in range(workers)]
+    """Balance independent methods/classes across the requested worker limit."""
+    units = scheduling_units(tests)
+    workers = min(jobs, len(units))
+    batches = [[] for _ in range(workers)]
+    for unit in sorted(units, key=len, reverse=True):
+        min(batches, key=len).extend(unit)
     # Spawn also on Unix: forking would inherit imported modules and patched
     # state from discovery. Each worker needs a fresh test environment.
     with ProcessPoolExecutor(max_workers=workers,
@@ -113,8 +139,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root', type=Path, default=ROOT)
     parser.add_argument('--report', type=Path, required=True)
-    parser.add_argument('-j', '--jobs', type=int, default=min(4, os.cpu_count() or 1),
-                        help='parallel LaTeX test workers (default: up to 4; 1 runs serially)')
+    parser.add_argument('-j', '--jobs', type=int, default=DEFAULT_WORKERS,
+                        help='parallel workers for every selected test group (default: 8; 1 runs serially)')
     parser.add_argument('--group', action='append',
                         choices=[title for title, _ in GROUPS] + ['Other checks'],
                         help='run only this group (repeatable)')
@@ -132,7 +158,7 @@ def main(argv=None):
     for title, tests in groups.items():
         if not tests or (args.group and title not in args.group):
             continue
-        workers = min(args.jobs, len(tests)) if title == 'LaTeX and TeX4ht' else 1
+        workers = min(args.jobs, len(scheduling_units(tests)))
         heading = f'{title} ({len(tests)} tests, {workers} workers)' if workers > 1 else title
         report('heading', heading)
         start = time.monotonic()

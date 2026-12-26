@@ -14,16 +14,18 @@
  * ----------------------------------------------------------------------
  */
 
-// Sunlit lime and leaf green on a soft primrose surface.
+// Exact Radix Lime sRGB scale steps; universal white action labels where required.
+// Source: https://raw.githubusercontent.com/radix-ui/colors/main/src/light.ts
 @use "sass:color";
-$theme-Text:             #33421e;
-$theme-BackGround:       #fcffef;
-$theme-Heading:          #4b6d14;
-$theme-Surface:          #e6f0c1;
-$theme-Highlight:        #a6ca3b;
-$theme-ButtonBackground: $theme-Heading;
-$theme-ButtonText:       $theme-BackGround;
-$theme-ButtonHover:      color.mix($theme-Text, $theme-Heading, 15%);
+$theme-Text:             #37401c;
+$theme-BackGround:       #fcfdfa;
+$theme-Heading:          #37401c;
+$theme-Surface:          #eef6d6;
+$theme-Highlight:        #abc978;
+$theme-ButtonBackground: #5c7c2f;
+$theme-ButtonText:       #fcfdfa;
+$theme-ButtonHover:      #37401c;
+$theme-ButtonBorder:     #37401c;
 
 @use "webquiz" as * with (
     $Text: $theme-Text,
@@ -33,5 +35,6 @@ $theme-ButtonHover:      color.mix($theme-Text, $theme-Heading, 15%);
     $Highlight: $theme-Highlight,
     $ButtonBackground: $theme-ButtonBackground,
     $ButtonText: $theme-ButtonText,
-    $ButtonHover: $theme-ButtonHover
+    $ButtonHover: $theme-ButtonHover,
+    $ButtonBorder: $theme-ButtonBorder
 );

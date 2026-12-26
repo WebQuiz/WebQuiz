@@ -5,6 +5,7 @@
 # This file is part of the WebQuiz system.
 """Check public options and author syntax with the actual conversion pipeline."""
 from contextlib import redirect_stdout
+from html.parser import HTMLParser
 import io
 from pathlib import Path
 import unittest
@@ -59,9 +60,48 @@ class InterfaceLatexTests(LatexTestCase):
             pages.append((self.directory/(name+'.html')).read_text(encoding='utf-8'))
         menu,locked=pages
         self.assertIn('<select disabled id="theme-menu">',menu)
+        class Controls(HTMLParser):
+            def __init__(self, html):
+                super().__init__()
+                self.nodes=[]
+                self.parents=[]
+                self.feed(html)
+            def handle_starttag(self, tag, attributes):
+                attrs=dict(attributes)
+                self.nodes.append((tag,attrs,tuple(self.parents)))
+                if tag not in {'area','base','br','col','embed','hr','img','input','link','meta','param','source','track','wbr'}:
+                    self.parents.append((tag,attrs.get('id')))
+            def handle_endtag(self, tag):
+                for index in range(len(self.parents)-1,-1,-1):
+                    if self.parents[index][0]==tag:
+                        del self.parents[index:]
+                        break
+        controls=Controls(menu).nodes
+        by_id={attrs['id']:(tag,attrs,parents) for tag,attrs,parents in controls if 'id' in attrs}
+        tag,attrs,_=by_id['quiz-settings']
+        self.assertEqual(tag,'div')
+        tag,attrs,parents=by_id['quiz-settings-toggle']
+        self.assertEqual(tag,'button')
+        self.assertIn(('div','quiz-settings'),parents)
+        self.assertEqual(attrs['type'],'button')
+        self.assertEqual(attrs['aria-expanded'],'false')
+        self.assertEqual(attrs['aria-controls'],'quiz-settings-panel')
+        self.assertEqual((attrs['aria-label'],attrs['title']),('Settings','Settings'))
+        tag,attrs,_=by_id['quiz-settings-panel']
+        self.assertIn('hidden',attrs,'Settings must be collapsed before JavaScript runs')
+        self.assertIn(('div','quiz-settings-panel'),by_id['theme-menu'][2])
+        icons=[attrs for tag,attrs,parents in controls if tag=='svg' and
+               ('button','quiz-settings-toggle') in parents]
+        self.assertEqual(len(icons),1)
+        self.assertEqual(icons[0].get('aria-hidden'),'true')
+        self.assertEqual(icons[0].get('focusable'),'false')
         # A saved choice has to be applied before the page is first painted.
         self.assertLess(menu.index("getItem('webquiz-theme')"),menu.index('rel="stylesheet"'))
         self.assertNotIn('theme-menu',locked)
+        self.assertIn('id="quiz-settings-toggle"',locked)
+        for control in ('text-size-menu','line-spacing-menu','reading-layout-menu'):
+            self.assertIn('id="'+control+'"',menu)
+            self.assertIn('id="'+control+'"',locked)
         self.assertNotIn('webquiz-theme',locked)
 
     def test_all_interface_options_reach_published_quiz(self):

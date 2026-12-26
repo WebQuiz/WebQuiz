@@ -17,7 +17,7 @@ COLOUR_BLOCK = re.compile(r'(:root|html:root:root|html\[data-webquiz-theme="?(\w
 READER_THEMES = {'light': 'light', 'dark': 'sleek', 'contrast': 'contrast'}
 
 
-LAYOUT = {'content-width', 'font-size', 'card-padding', 'control-gap'}
+LAYOUT = {'content-width', 'font-size', 'line-height', 'card-padding', 'control-gap'}
 
 
 def palettes(css):

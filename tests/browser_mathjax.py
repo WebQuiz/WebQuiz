@@ -13,6 +13,7 @@ The optional cache contains verified upstream npm archives, not extracted code.
 """
 import argparse
 from contextlib import chdir
+import importlib.util
 import json
 from pathlib import Path
 import sys
@@ -32,10 +33,18 @@ import webquiz_layout as layout
 import webquiz_makequiz as make
 import webquiz_offline as offline
 import webquiz_util as util
-from test_review import settings
 
 MATH = '<math xmlns="http://www.w3.org/1998/Math/MathML"><mfrac><mi>x</mi><mn>2</mn></mfrac></math>'
 DYNAMIC = '<math xmlns="http://www.w3.org/1998/Math/MathML"><mi>Я</mi><mo>+</mo><mi>⠿</mi></math>'
+
+
+def factory_settings():
+    # Keep this cross-platform browser fixture independent of recorder tests,
+    # which intentionally import the Unix-only CGI receiver and fcntl.
+    specification = importlib.util.spec_from_file_location('webquiz_mathjax_cli', ROOT / 'webquiz/webquiz.py')
+    cli = importlib.util.module_from_spec(specification)
+    specification.loader.exec_module(cli)
+    return cli.WebQuizSettings(load_personal=False)
 
 
 def wait_math(driver, selector):
@@ -65,7 +74,7 @@ def main():
                 '</question></webquiz>')
             options = SimpleNamespace(write_web_page=layout.write_web_page,
                 talk=lambda message: None, debugging=False)
-            build = make.MakeWebQuiz('modern', 'modern.xml', options, settings(),
+            build = make.MakeWebQuiz('modern', 'modern.xml', options, factory_settings(),
                                      util.MetaData(ROOT / 'latex/webquiz.ini'))
             cache = args.cache.resolve() if args.cache else offline.cache_directory()
             with patch.object(offline, 'cache_directory', return_value=cache):

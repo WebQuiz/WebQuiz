@@ -38,3 +38,51 @@ optional and can be selected with webquiz --webquiz-url URL.
 For an installed package, texdoc webquiz opens the package manual. In a source
 checkout, ./check_release --manual rebuilds the documentation from the package
 root; the repository README describes the maintainer dependencies and commands.
+
+For individual build steps, use the shared documentation interface:
+
+  ./check_release docs --help
+  ./check_release docs --pdf
+  ./check_release docs --generated
+
+The image shortcuts also run from the package root:
+
+  ./check_release --list-images 'answer-*'
+  ./check_release --diff-images --workers 8 answer-integer
+  ./check_release --check-images answer-integer
+
+The first command lists output names without building. The second reuses a fresh
+capture or rebuilds a stale one, then opens any changed current/red-overlay/good
+comparison. The third checks its cached PNG and capture
+provenance without TeX or Chrome. To accept an intentional change, inspect the
+new screenshot and diff first, then run:
+
+  ./check_release --update-images answer-integer
+
+For a reviewed missing reference, --initialise-images NAME creates it while
+retaining existing references. Ordinary checking never changes references.
+Both reference-writing options select image mode themselves; -u is short for
+--update-images. Unambiguous prefixes such as --upd, --update, --initialise
+and --diff work.
+Image filters and reference updates run separately from --manual.
+
+--diff-images (-d) alone selects image checking. Add --no-open to save comparisons
+without launching a viewer, for example in CI. Plain --images forces rebuilding
+and saves comparison PNGs without opening them; --check-images --diff-images remains
+cache-only. --workers (-w) sets the same limit for image stages, every
+regression group and the real Chrome suite (--browsers), defaulting to eight.
+--image-workers optionally overrides only
+the image stage. Cold LaTeX regression runs still compile real fixtures; cached
+image checks do not run that suite. Manual builds save diffs without opening viewers unless
+--diff-images is explicitly requested.
+
+At the package root, -t means --themes; use --tests for regression tests,
+for example -i --tests or -m --tests. Use ./check_release -h for generated help.
+The images namespace keeps its backend --update, --diff and --workers options;
+the docs namespace keeps -t for themes.
+
+Use ./check_release images --help for the complete image interface, including
+workers, thresholds and scale. The namespaces forward arguments to the same
+builders used by setup.py docs/images; doc/makedoc remains a compatibility alias
+for the docs builder. Release-level --check-only still performs full release
+validation; use --check-images for cached screenshot comparison.

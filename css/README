@@ -27,17 +27,24 @@ The other themes have deliberately different identities:
 
     blue       cobalt blue, sky and white
     contrast   black on white, with strong borders
-    darkcontrast  white on black, with strong borders
-    darkblue   midnight navy and sky blue
+    darkcontrast  white on black, yellow accents and muted gold actions
+    darkblue   midnight navy and medium blue actions
     darkred    deep wine and rose
     earthy     sandstone, ochre and cream
-    fresh      seafoam, mint and teal
+    fresh      pale teal canvas and deep teal actions
     light      white and cool grey
-    lively     apricot, tangerine and coral
+    lively     peach canvas and burnt orange actions
     muted      soft stone and taupe
     sleek      graphite and silver
-    spring     lime and leaf green
-    vibrant    orchid and violet
+    spring     lime canvas and olive green actions
+    vibrant    lilac canvas and deep purple actions
+
+These six themes draw their base and action colours from published Radix Colors
+scales: Blue Dark, Teal, Lime, Orange and Purple; darkcontrast uses Gold Dark
+actions while retaining its black, white and yellow high-contrast palette.
+The published sRGB values are in:
+    https://github.com/radix-ui/colors/blob/main/src/light.ts
+    https://github.com/radix-ui/colors/blob/main/src/dark.ts
 
 Each theme supplies $Text, $BackGround (the question panel) and $Heading (the
 readable accent). Optional $Surface supplies the page canvas; $Highlight adds a
@@ -75,7 +82,9 @@ browser menu: light, dark (sleek), contrast and darkcontrast. The menu sets
 data-webquiz-theme on the html element; the "auto" and "contrast" choices use
 media queries to follow the device settings. When changing one of those four
 themes, make the same change to its palette in webquiz.scss; the tests compare
-them. The menu is omitted when theme-menu is false.
+them. Setting theme-menu=false (thememenu=false in the document class) hides
+only the colour control. Text size, line spacing and reading layout controls
+remain available in the reader settings.
 
 For layout adjustments, override --wq-content-width, --wq-font-size,
 --wq-card-padding and --wq-control-gap in a stylesheet loaded after WebQuiz.

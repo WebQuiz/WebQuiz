@@ -106,20 +106,23 @@ raise RuntimeError('The release checker must not execute checkout code')
         response.read.assert_called_once_with(dependencies.MAX_METADATA + 1)
 
     def test_direct_release_action_checks_dependencies_without_packaging_or_tests(self):
-        with patch.object(build, 'check_dependency_versions', return_value='current') as check, \
-             patch.object(build, 'release') as release, patch.object(build, 'run_tests') as tests, \
-             redirect_stdout(io.StringIO()):
-            self.assertEqual(build.main(['release', '--check-dependencies']), 0)
-        check.assert_called_once_with(build.ROOT)
-        release.assert_not_called()
-        tests.assert_not_called()
+        for arguments in ([], ['--workers', '3'], ['--jobs=2']):
+            with self.subTest(arguments=arguments), \
+                 patch.object(build, 'check_dependency_versions', return_value='current') as check, \
+                 patch.object(build, 'release') as release, patch.object(build, 'run_tests') as tests, \
+                 patch.object(build.docs, 'build_images') as images, redirect_stdout(io.StringIO()):
+                self.assertEqual(build.main(['release', '--check-dependencies', *arguments]), 0)
+            check.assert_called_once_with(build.ROOT)
+            release.assert_not_called()
+            tests.assert_not_called()
+            images.assert_not_called()
 
     def test_direct_release_action_returns_failure_and_rejects_other_actions(self):
         with patch.object(build, 'check_dependency_versions', side_effect=ValueError('newer stable release available')), \
              redirect_stdout(io.StringIO()) as output:
             self.assertEqual(build.main(['release', '--check-dependencies']), 1)
         self.assertIn('newer stable release available', output.getvalue())
-        for flag in ('--check-cdn', '--check-only', '--skip-cdn', '--tests', '--force', '--manual', '--jobs=2'):
+        for flag in ('--check-cdn', '--check-only', '--skip-cdn', '--tests', '--force', '--manual', '--workers=0'):
             with self.subTest(flag=flag), redirect_stderr(io.StringIO()):
                 with self.assertRaises(SystemExit) as failure:
                     build.main(['release', '--check-dependencies', flag])

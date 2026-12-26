@@ -1,5 +1,6 @@
 """Check language completeness and formatting against the English master."""
 from collections import Counter
+from html import escape
 from pathlib import Path
 import re
 from string import Formatter
@@ -22,7 +23,9 @@ NEW_MESSAGES = {
     'responses_ready', 'responses_saved', 'loading', 'skip_question', 'progress',
     'answered', 'retry', 'download_answers', 'submission_failed',
     'storage_required', 'storage_unavailable',
-    'theme_menu', 'theme_default', 'theme_automatic', 'theme_light',
+    'settings', 'reader_default', 'text_size', 'line_spacing', 'spacing_relaxed',
+    'spacing_spacious', 'reading_layout', 'layout_spacious', 'theme_menu',
+    'theme_default', 'theme_automatic', 'theme_light',
     'theme_dark', 'theme_contrast', 'start_again', 'confirm_start_again', 'solution',
 }
 
@@ -75,6 +78,13 @@ class LanguageTests(unittest.TestCase):
                 self.assertIn('<span dir="ltr" style="overflow: visible;">2004-2026</span>',
                               maker.side_menu)
                 self.assertNotIn('Example Author', maker.side_menu)
+                label=escape(maker.language['settings'],quote=True)
+                self.assertIn('aria-label="'+label+'"',maker.side_menu)
+                self.assertIn('title="'+label+'"',maker.side_menu)
+                for control in ('text-size-menu','line-spacing-menu','reading-layout-menu'):
+                    options=re.search(r'<select\b[^>]*id="'+control+r'"[^>]*>(.*?)</select>',
+                                      maker.side_menu,re.S).group(1)
+                    self.assertIn('<option value="">'+maker.language['reader_default']+'</option>',options)
                 if path.stem != 'webquiz-english':
                     self.assertNotIn('&copy; Copyright', maker.side_menu)
 

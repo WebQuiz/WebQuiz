@@ -45,6 +45,9 @@ class ManualTests(unittest.TestCase):
             (doc / 'examples').mkdir()
             shutil.copytree(ROOT / 'latex', project / 'latex')
             shutil.copytree(ROOT / 'tools', project / 'tools', ignore=shutil.ignore_patterns('__pycache__'))
+            # makedoc is a compatibility wrapper around setup.py docs, so its
+            # isolated checkout must contain that entry point too.
+            shutil.copy2(ROOT / 'setup.py', project / 'setup.py')
             for name in ('makedoc', '.latexmkrc'):
                 shutil.copy2(ROOT / 'doc' / name, doc / name)
             shutil.copy2(ROOT / 'doc/examples/french.tex', doc / 'examples/french.tex')

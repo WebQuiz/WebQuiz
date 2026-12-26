@@ -423,16 +423,36 @@ webquiz = "webquiz.webquiz_console:main"
 
     def test_parallel_worker_option_reaches_tests_and_release_and_rejects_unused_values(self):
         with patch.object(build, 'run_tests', return_value='4 tests; OK') as tests, redirect_stdout(io.StringIO()):
-            self.assertEqual(build.main(['release', '--tests', '--jobs', '2']), 0)
+            self.assertEqual(build.main(['release', '--tests', '-w', '2']), 0)
         tests.assert_called_once_with(jobs=2)
         with patch.object(build, 'release', return_value=True) as release, redirect_stdout(io.StringIO()):
-            self.assertEqual(build.main(['release', '--check-only', '--jobs', '3']), 0)
+            self.assertEqual(build.main(['release', '--check-only', '--workers', '3']), 0)
         self.assertEqual(release.call_args.kwargs['jobs'], 3)
-        for arguments in (['--jobs', '0'], ['--jobs', '-1'], ['--jobs', '2', '--skip-tests'],
-                          ['--jobs', '2', '--images'], ['--jobs', '2', '--check-cdn']):
+        for arguments in (['--workers', '0'], ['--workers', '-1']):
             with self.subTest(arguments=arguments), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
                 build.main(['release', *arguments])
             self.assertEqual(error.exception.code, 2)
+
+    def test_full_release_checks_share_worker_count_with_cached_images_and_browsers(self):
+        for count in (8, 3):
+            with self.subTest(count=count), \
+                 patch.object(build, 'check_manual_images', return_value='images passed') as images, \
+                 patch.object(build, 'check_browsers', return_value='browsers passed') as browsers, \
+                 patch.object(build, 'run_tests', return_value='tests passed') as tests:
+                options = {} if count == 8 else {'jobs': count}
+                self.assertEqual(self.checks(**options), [])
+            images.assert_called_once_with(self.root.resolve(), jobs=count)
+            browsers.assert_called_once_with(self.root.resolve(), jobs=count)
+            tests.assert_called_once_with(self.root.resolve(), jobs=count)
+
+    def test_cached_image_helper_forwards_default_and_explicit_worker_count(self):
+        for count in (8, 3):
+            with self.subTest(count=count), patch.object(build.subprocess, 'run',
+                    return_value=subprocess.CompletedProcess([], 0, 'all 1 passed')) as run:
+                options = {} if count == 8 else {'jobs': count}
+                self.assertEqual(build.check_manual_images(self.root, **options), 'all 1 passed')
+            command = run.call_args.args[0]
+            self.assertEqual(command[command.index('--workers') + 1], str(count))
 
     def test_existing_links_are_idempotent_and_backups_are_preserved(self):
         source = self.write('source', 'new')
@@ -486,6 +506,110 @@ class PythonPackagingTests(unittest.TestCase):
 
 
 class ReleaseOptionsTests(unittest.TestCase):
+    def test_shared_worker_default_and_override_reach_images_regressions_and_browsers(self):
+        for flags, count in (([], 8), (['-w', '3'], 3)):
+            with self.subTest(flags=flags), patch.object(build.docs, 'build_images', return_value=0) as images, \
+                 patch.object(build, 'run_tests', return_value='tests passed') as tests, \
+                 patch.object(build, 'check_browsers', return_value='browsers passed') as browsers, \
+                 patch.object(build, 'release') as release, redirect_stdout(io.StringIO()):
+                self.assertEqual(build.main(['release', '-i', '--tests', '--browsers', *flags]), 0)
+            arguments = images.call_args.args[1]
+            self.assertEqual(arguments[arguments.index('--workers') + 1], str(count))
+            tests.assert_called_once_with(jobs=count)
+            browsers.assert_called_once_with(ROOT, jobs=count)
+            release.assert_not_called()
+
+    def test_browser_only_action_forwards_shared_workers_without_packaging(self):
+        for flags, count in (([], 8), (['-w', '3'], 3), (['--workers', '1'], 1)):
+            with self.subTest(flags=flags), patch.object(build, 'check_browsers') as browsers, \
+                 patch.object(build, 'release') as release, redirect_stdout(io.StringIO()):
+                self.assertEqual(build.main(['release', '--browsers', *flags]), 0)
+            browsers.assert_called_once_with(ROOT, jobs=count)
+            release.assert_not_called()
+
+    def test_browser_helper_forwards_default_and_explicit_workers_and_retains_failure(self):
+        for count in (8, 3, 1):
+            with self.subTest(count=count), patch('tools.check_browsers.run',
+                    return_value=[{'passed': True}, {'passed': True}]) as run:
+                options = {} if count == 8 else {'jobs': count}
+                self.assertEqual(build.check_browsers(ROOT, **options), '2 browser checks passed')
+            run.assert_called_once_with(ROOT, jobs=count)
+        with patch('tools.check_browsers.run', return_value=[{'passed': False}, {'passed': True}]):
+            with self.assertRaisesRegex(ValueError, '1 browser check'):
+                build.check_browsers(ROOT, jobs=3)
+
+    def test_common_workers_apply_to_image_only_and_manual_only_actions(self):
+        with patch.object(build.docs, 'build_images', return_value=0) as images, redirect_stdout(io.StringIO()):
+            self.assertEqual(build.main(['release', '-d', '-w', '3', 'answer-integer']), 0)
+        images.assert_called_once_with(ROOT, ['--diff', '--quiet', '--summary', '--workers', '3', '--', 'answer-integer'])
+        for flags, count in (([], 8), (['--workers', '3'], 3)):
+            with self.subTest(flags=flags), patch.object(build.docs, 'main', return_value=0) as manual, \
+                 redirect_stdout(io.StringIO()):
+                self.assertEqual(build.main(['release', '--manual', *flags]), 0)
+            manual.assert_called_once_with(['--all', '--quiet'], root=ROOT, image_workers=count)
+
+    def test_release_help_is_generated_with_canonical_names_and_hidden_compatibility(self):
+        with redirect_stdout(io.StringIO()) as output, self.assertRaises(SystemExit) as result:
+            build.main(['release', '--help'])
+        self.assertEqual(result.exception.code, 0)
+        text = output.getvalue()
+        self.assertTrue(text.startswith('usage: check_release '), text)
+        for option in ('-u, --update-images', '-d, --diff-images', '--initialise-images',
+                       '-t, --themes', '--tests', '--image-workers N'):
+            self.assertIn(option, text)
+        self.assertRegex(text, r'-w(?: N)?, --workers N')
+        for hidden in ('--jobs', '-b,', '-j ', '-t, --tests', 'setup.py release'):
+            self.assertNotIn(hidden, text)
+
+    def test_image_action_names_and_unique_prefixes_imply_images_without_packaging(self):
+        cases = [
+            (('--update-images', '--update', '--upd', '-u'), '--update', True),
+            (('--initialise-images', '--initialise', '--init'), '--initialise', True),
+            (('--diff-images', '--diff', '--dif', '-d'), None, False),
+        ]
+        for spellings, action, force in cases:
+            for flag in spellings:
+                with self.subTest(flag=flag), patch.object(build.docs, 'build_images', return_value=0) as images, \
+                     patch.object(build, 'release') as release, \
+                     patch.object(build, 'run_cdn_checks') as cdn, redirect_stdout(io.StringIO()):
+                    self.assertEqual(build.main(['release', flag, 'answer-*']), 0)
+                arguments = (['--force'] if force else []) + ['--diff', '--quiet', '--summary']
+                if force:
+                    arguments += ['--no-open', action]
+                images.assert_called_once_with(ROOT, arguments + ['--workers', '8', '--', 'answer-*'])
+                release.assert_not_called()
+                cdn.assert_not_called()
+
+    def test_theme_short_option_and_independent_regression_and_image_worker_counts(self):
+        with patch.object(build.docs, 'build_themes') as themes, patch.object(build, 'run_tests') as tests, \
+             patch.object(build, 'release') as release, redirect_stdout(io.StringIO()):
+            self.assertEqual(build.main(['release', '-t']), 0)
+        themes.assert_called_once_with(ROOT)
+        tests.assert_not_called()
+        release.assert_not_called()
+        with patch.object(build.docs, 'build_images', return_value=0) as images, \
+             patch.object(build, 'run_tests', return_value='3 tests; OK') as tests, \
+             patch.object(build, 'release') as release, redirect_stdout(io.StringIO()):
+            self.assertEqual(build.main(['release', '-d', '--tests', '-w', '3', '--image-workers', '6', 'theme-*']), 0)
+        images.assert_called_once_with(ROOT, ['--diff', '--quiet', '--summary', '--workers', '6', '--', 'theme-*'])
+        tests.assert_called_once_with(jobs=3)
+        release.assert_not_called()
+
+    def test_manual_forwards_separate_worker_counts_and_hidden_aliases_still_work(self):
+        with patch.object(build.docs, 'main', return_value=0) as manual, \
+             patch.object(build, 'run_tests', return_value='2 tests; OK') as tests, redirect_stdout(io.StringIO()):
+            self.assertEqual(build.main(['release', '--manual', '--tests', '--workers', '2', '--image-workers', '7']), 0)
+        manual.assert_called_once_with(['--all', '--quiet'], root=ROOT, image_workers=7)
+        tests.assert_called_once_with(jobs=2)
+        for flag in ('-j', '--jobs'):
+            with self.subTest(flag=flag), patch.object(build, 'run_tests', return_value='2 tests; OK') as tests, \
+                 redirect_stdout(io.StringIO()):
+                self.assertEqual(build.main(['release', '--tests', flag, '2']), 0)
+            tests.assert_called_once_with(jobs=2)
+        with patch.object(build.docs, 'build_themes') as themes, redirect_stdout(io.StringIO()):
+            self.assertEqual(build.main(['release', '-b']), 0)
+        themes.assert_called_once_with(ROOT)
+
     def test_release_never_changes_the_version(self):
         # Versions are bumped and tagged with git bump before ./check_release.
         for arguments in (['--release'], ['-M'], ['--minor'], ['--patch'], ['--dry-run'], ['--resume'],
@@ -626,7 +750,7 @@ class ReleaseOptionsTests(unittest.TestCase):
                  patch.object(build, 'release') as release, \
                  contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(build.main(['release', flag]), 0)
-                run.assert_called_once_with(['uv', 'run', '--script', str(ROOT / 'doc/examples/check_images.py'), '--force', '--diff', '--summary'],
+                run.assert_called_once_with(['uv', 'run', '--script', str(ROOT / 'doc/examples/check_images.py'), '--force', '--diff', '--quiet', '--summary', '--no-open', '--workers', '8'],
                                             cwd=ROOT, check=False)
                 release.assert_not_called()
 
@@ -634,8 +758,8 @@ class ReleaseOptionsTests(unittest.TestCase):
         with patch.object(build.subprocess, 'run', return_value=subprocess.CompletedProcess([], 1)), \
              patch.object(build, 'run_tests', return_value='Ran 57 tests; OK') as tests, \
              patch.object(build, 'release') as release, contextlib.redirect_stdout(io.StringIO()) as output:
-            self.assertEqual(build.main(['release', '-it']), 1)
-        tests.assert_called_once_with()
+            self.assertEqual(build.main(['release', '-i', '--tests']), 1)
+        tests.assert_called_once_with(jobs=8)
         release.assert_not_called()
         self.assertNotIn('✗ Image generation/comparison', output.getvalue()) # child prints its own summary
         self.assertIn('✗ Some checks failed.', output.getvalue())
@@ -647,9 +771,146 @@ class ReleaseOptionsTests(unittest.TestCase):
              patch.object(build.docs, 'build_images') as images, \
              patch.object(build, 'release') as release, contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(build.main(['release', '-mi']), 0)
-        manual.assert_called_once_with(['--all', '--quiet'], root=ROOT)
+        manual.assert_called_once_with(['--all', '--quiet'], root=ROOT, image_workers=8)
         images.assert_not_called()
         release.assert_not_called()
+
+    def test_interrupted_images_stop_following_tests_and_pdf_builds(self):
+        for status in (130, -2):
+            with self.subTest(status=status), \
+                 patch.object(build.docs, 'build_images', return_value=status), \
+                 patch.object(build.docs, 'build_pdf') as pdf, \
+                 patch.object(build, 'run_tests') as tests, \
+                 patch.object(build, 'release') as release, redirect_stdout(io.StringIO()):
+                self.assertEqual(build.main(['release', '-ip', '--tests']), 130)
+            pdf.assert_not_called()
+            tests.assert_not_called()
+            release.assert_not_called()
+
+    def test_interrupted_manual_does_not_start_regression_tests(self):
+        with patch.object(build.docs, 'main', return_value=130), \
+             patch.object(build, 'run_tests') as tests, \
+             patch.object(build, 'release') as release, redirect_stdout(io.StringIO()):
+            self.assertEqual(build.main(['release', '-m', '--tests']), 130)
+        tests.assert_not_called()
+        release.assert_not_called()
+
+    def test_image_modes_forward_explicit_selections_and_reference_actions(self):
+        cases = [
+            (['--diff', 'theme-default'], ['--diff', '--quiet', '--summary', '--', 'theme-default']),
+            (['-d', '--image-workers', '8', 'theme-*'], ['--diff', '--quiet', '--summary', '--workers', '8', '--', 'theme-*']),
+            (['--diff', '--no-open'], ['--diff', '--quiet', '--summary', '--no-open']),
+            (['-i', 'french', 'choice-.*'], ['--force', '--diff', '--quiet', '--summary', '--no-open', '--', 'french', 'choice-.*']),
+            (['--images', '--diff', 'answer-integer'], ['--diff', '--quiet', '--summary', '--', 'answer-integer']),
+            (['--update-images', 'french'], ['--force', '--diff', '--quiet', '--summary', '--no-open', '--update', '--', 'french']),
+            (['--initialise-images', 'quiz with spaces'],
+             ['--force', '--diff', '--quiet', '--summary', '--no-open', '--initialise', '--', 'quiz with spaces']),
+            (['--check-images'], ['--check-only', '--quiet', '--summary']),
+            (['--check-images', '--no-open'], ['--check-only', '--quiet', '--summary']),
+            (['--check-images', '-d', 'answer-*'], ['--check-only', '--diff', '--quiet', '--summary', '--', 'answer-*']),
+            (['--list-images', 'french'], ['--list', '--', 'french']),
+            # A literal selector must not become an option in the child process.
+            (['-i', '--', '--update'], ['--force', '--diff', '--quiet', '--summary', '--no-open', '--', '--update']),
+        ]
+        for arguments, forwarded in cases:
+            if '--list-images' not in arguments and '--workers' not in forwarded:
+                at = forwarded.index('--') if '--' in forwarded else len(forwarded)
+                forwarded = forwarded[:at] + ['--workers', '8'] + forwarded[at:]
+            with self.subTest(arguments=arguments), \
+                 patch.object(build.docs, 'build_images', return_value=0) as images, \
+                 patch.object(build, 'release') as release, \
+                 patch.object(build, 'run_cdn_checks') as cdn, \
+                 patch.object(build, 'check_dependency_versions') as dependencies, redirect_stdout(io.StringIO()):
+                self.assertEqual(build.main(['release', *arguments]), 0)
+                images.assert_called_once_with(ROOT, forwarded)
+                release.assert_not_called()
+                cdn.assert_not_called()
+                dependencies.assert_not_called()
+
+    def test_image_selection_and_modifier_errors_precede_all_mutations(self):
+        invalid = [
+            ['french'], ['--no-open'], ['--image-workers', '8'],
+            ['--check-images', '--update'], ['--list-images', '--initialise'],
+            ['--list-images', '--diff'], ['--images', '--update', '--initialise'],
+            ['--images', '--check-images'], ['--list-images', '--check-images'],
+            ['--manual', '-i', 'french'], ['--manual', '-iu'],
+            ['--manual', '-i', '--initialise'], ['--manual', '--check-images'],
+            ['--manual', '--list-images'], ['--check-cdn', '--check-images'],
+            ['--check-dependencies', '--list-images'],
+            ['--diff', '--image-workers', '0'], ['--diff', '--image-workers', '-1'],
+            ['--list-images', '--image-workers', '8'], ['--list-images', '--no-open'],
+            ['--diff', '--check-only'], ['--diff', '--force'], ['--diff', '--minify'],
+            ['--diff', '--check-cdn'], ['--diff', '--check-dependencies'],
+        ]
+        for mode in ('--images', '--check-images', '--list-images'):
+            invalid.extend([[mode, flag] for flag in ('--check-only', '--force', '--skip-tests', '--minify')])
+        for arguments in invalid:
+            with self.subTest(arguments=arguments), contextlib.ExitStack() as stack:
+                mutations = [stack.enter_context(patch.object(owner, name)) for owner, name in (
+                    (build.docs, 'build_images'), (build.docs, 'main'), (build.docs, 'generate_sources'),
+                    (build.docs, 'build_themes'), (build.docs, 'build_pdf'), (build.assets, 'build_assets'),
+                    (build, 'release'), (build, 'run_tests'), (build, 'run_cdn_checks'),
+                    (build, 'check_dependency_versions'))]
+                stack.enter_context(redirect_stderr(io.StringIO()))
+                stack.enter_context(redirect_stdout(io.StringIO()))
+                with self.assertRaises(SystemExit) as error:
+                    build.main(['release', *arguments])
+                self.assertEqual(error.exception.code, 2)
+                for mutation in mutations:
+                    mutation.assert_not_called()
+
+    def test_image_checks_and_listing_propagate_nonzero_without_packaging(self):
+        for mode in ('--check-images', '--list-images'):
+            with self.subTest(mode=mode), patch.object(build.docs, 'build_images', return_value=1), \
+                 patch.object(build, 'release') as release, redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(build.main(['release', mode]), 1)
+                self.assertIn('Some checks failed.', output.getvalue())
+                release.assert_not_called()
+
+    def test_cached_image_failure_still_runs_selected_tests_and_workers(self):
+        with patch.object(build.docs, 'build_images', return_value=1) as images, \
+             patch.object(build, 'run_tests', return_value='4 tests; OK') as tests, \
+             patch.object(build, 'release') as release, redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(build.main(['release', '--check-images', '--tests', '--workers', '2', 'french']), 1)
+        images.assert_called_once_with(ROOT, ['--check-only', '--quiet', '--summary', '--workers', '2', '--', 'french'])
+        tests.assert_called_once_with(jobs=2)
+        release.assert_not_called()
+        self.assertEqual(output.getvalue().count('Test outcome'), 1)
+
+    def test_plain_manual_images_with_explicit_diff_build_only_once(self):
+        with patch.object(build.docs, 'main', return_value=0) as manual, \
+             patch.object(build.docs, 'build_images') as images, redirect_stdout(io.StringIO()):
+            self.assertEqual(build.main(['release', '-mid']), 0)
+        manual.assert_called_once_with(['--all', '--quiet'], root=ROOT, show_diffs=True, image_workers=8)
+        images.assert_not_called()
+
+    def test_manual_forwards_explicit_image_workers_and_viewer_choice(self):
+        for flags, expected in (
+                (['-md', '--image-workers', '8'], {'show_diffs': True, 'image_workers': 8}),
+                (['-md', '--image-workers', '8', '--no-open'], {'image_workers': 8})):
+            with self.subTest(flags=flags), patch.object(build.docs, 'main', return_value=0) as manual, \
+                 patch.object(build.docs, 'build_images') as images, redirect_stdout(io.StringIO()):
+                self.assertEqual(build.main(['release', *flags]), 0)
+            manual.assert_called_once_with(['--all', '--quiet'], root=ROOT, **expected)
+            images.assert_not_called()
+
+    def test_check_only_remains_a_full_release_check(self):
+        with patch.object(build, 'release', return_value=True) as release, \
+             patch.object(build.docs, 'build_images') as images:
+            self.assertEqual(build.main(['release', '--check-only', '--skip-cdn']), 0)
+        self.assertTrue(release.call_args.kwargs['check_only'])
+        self.assertTrue(release.call_args.kwargs['skip_cdn'])
+        images.assert_not_called()
+
+    def test_direct_docs_failures_and_explicit_image_updates_are_forwarded(self):
+        with patch.object(build.docs, 'main', return_value=1) as docs, \
+             patch.object(build, 'release') as release:
+            self.assertEqual(build.main(['docs', '--generated']), 1)
+        docs.assert_called_once_with(['--generated'], root=ROOT)
+        release.assert_not_called()
+        with patch.object(build.docs, 'build_images', return_value=0) as images:
+            self.assertEqual(build.main(['images', '--update', '--diff', 'french']), 0)
+        images.assert_called_once_with(ROOT, ['--update', '--diff', 'french'])
 
     def test_pdf_generated_and_themes_shortcuts_share_the_python_builder(self):
         with patch.object(build.docs, 'generate_sources') as sources, \
@@ -657,7 +918,7 @@ class ReleaseOptionsTests(unittest.TestCase):
              patch.object(build.docs, 'build_pdf') as pdf, \
              patch.object(build.docs, 'build_images') as images, \
              patch.object(build, 'release') as release, contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(build.main(['release', '-gbp']), 0)
+            self.assertEqual(build.main(['release', '-gtp']), 0)
         sources.assert_called_once_with(ROOT)
         themes.assert_called_once_with(ROOT)
         pdf.assert_called_once_with(ROOT)

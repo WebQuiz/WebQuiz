@@ -14,16 +14,18 @@
  * ----------------------------------------------------------------------
  */
 
-// Midnight navy with bright sky-blue accents.
+// Exact Radix Blue Dark sRGB scale steps; universal white action labels where required.
+// Source: https://raw.githubusercontent.com/radix-ui/colors/main/src/dark.ts
 @use "sass:color";
-$theme-Text:             #e7f0fc;
-$theme-BackGround:       #12263f;
-$theme-Heading:          #83c9ff;
-$theme-Surface:          #091729;
-$theme-Highlight:        #42b9ff;
-$theme-ButtonBackground: $theme-Heading;
-$theme-ButtonText:       $theme-BackGround;
-$theme-ButtonHover:      color.mix($theme-Text, $theme-Heading, 20%);
+$theme-Text:             #c2e6ff;
+$theme-BackGround:       #0d2847;
+$theme-Heading:          #70b8ff;
+$theme-Surface:          #0d1520;
+$theme-Highlight:        #2870bd;
+$theme-ButtonBackground: #2870bd;
+$theme-ButtonText:       #ffffff;
+$theme-ButtonHover:      #205d9e;
+$theme-ButtonBorder:     #70b8ff;
 
 @use "webquiz" as * with (
     $Text: $theme-Text,
@@ -33,5 +35,6 @@ $theme-ButtonHover:      color.mix($theme-Text, $theme-Heading, 20%);
     $Highlight: $theme-Highlight,
     $ButtonBackground: $theme-ButtonBackground,
     $ButtonText: $theme-ButtonText,
-    $ButtonHover: $theme-ButtonHover
+    $ButtonHover: $theme-ButtonHover,
+    $ButtonBorder: $theme-ButtonBorder
 );

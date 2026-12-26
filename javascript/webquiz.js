@@ -456,26 +456,61 @@ function showSideMenu() {
     }
 }
 
-// Readers can replace the quiz's colours with one of a few standard palettes.
-// The choice belongs to the reader rather than to this attempt: it is shared by
-// all quizzes on the site and is kept apart from saved answers. The page applies
-// a saved choice itself, before its stylesheets load.
+// Reader preferences belong to the person, independently of any quiz attempt.
+// The page restores allowlisted choices before CSS loads; these controls apply
+// changes immediately without touching the author's layout or saved answers.
 function initThemeMenu() {
-    const menu = document.getElementById('theme-menu');
     const page = document.documentElement?.dataset;
-    if (!menu || !page) return;
-    menu.value = page.webquizTheme || '';
-    menu.disabled = false;
-    menu.onchange = () => {
-        if (menu.value) page.webquizTheme = menu.value;
-        else delete page.webquizTheme;
-        try {
-            if (menu.value) window.localStorage.setItem('webquiz-theme', menu.value);
-            else window.localStorage.removeItem('webquiz-theme');
-        } catch (error) {
-            console.warn('WebQuiz cannot remember the colour theme in this browser:', error);
-        }
+    if (!page) return;
+    for (const [id, attribute, key, allowed] of [
+        ['theme-menu', 'webquizTheme', 'webquiz-theme', ['auto', 'light', 'dark', 'contrast']],
+        ['text-size-menu', 'webquizTextSize', 'webquiz-text-size', ['large', 'larger']],
+        ['line-spacing-menu', 'webquizLineSpacing', 'webquiz-line-spacing', ['relaxed', 'spacious']],
+        ['reading-layout-menu', 'webquizReadingLayout', 'webquiz-reading-layout', ['spacious']]
+    ]) {
+        const menu = document.getElementById(id);
+        if (!menu) continue; // Colour controls can be hidden by the author.
+        menu.value = allowed.includes(page[attribute]) ? page[attribute] : '';
+        menu.disabled = false;
+        menu.onchange = () => {
+            const value = allowed.includes(menu.value) ? menu.value : '';
+            if (value) page[attribute] = value;
+            else delete page[attribute];
+            try {
+                if (value) window.localStorage.setItem(key, value);
+                else window.localStorage.removeItem(key);
+            } catch (error) {
+                console.warn('WebQuiz cannot remember this reader preference in this browser:', error);
+            }
+        };
+    }
+    const settings = document.getElementById('quiz-settings');
+    const toggle = document.getElementById('quiz-settings-toggle');
+    const panel = document.getElementById('quiz-settings-panel');
+    if (!settings || !toggle || !panel) return; // Older pages keep their visible select.
+    const open = () => !panel.hidden;
+    const setOpen = value => {
+        panel.hidden = !value;
+        toggle.setAttribute('aria-expanded', String(value));
     };
+    setOpen(false);
+    toggle.disabled = false;
+    toggle.onclick = () => setOpen(!open());
+    settings.addEventListener('keydown', event => {
+        if (event.key !== 'Escape' || !open()) return;
+        event.preventDefault();
+        event.stopPropagation(); // Close settings before the surrounding drawer.
+        setOpen(false);
+        toggle.focus();
+    });
+    settings.addEventListener('focusout', event => {
+        // A native select popup can report no related target. Leave it open
+        // after a colour choice; close when Tab moves to another page control.
+        if (event.relatedTarget && !settings.contains(event.relatedTarget)) setOpen(false);
+    });
+    document.addEventListener('click', event => {
+        if (open() && !settings.contains(event.target)) setOpen(false);
+    });
 }
 
 // toggle the display of the side menu and its many associated labels
@@ -1054,7 +1089,7 @@ function updateStartAgain() {
     const menu = document.getElementById('side-menu');
     const parent = !WQ.completed && menu || document.querySelector('.quiz-header') || document.body;
     if (button.parentNode === parent) return;
-    const before = parent === menu && menu.querySelector('.theme-menu, .school');
+    const before = parent === menu && menu.querySelector(':scope > .school, :scope > .copyright');
     if (before) menu.insertBefore(button, before);
     else parent.appendChild(button);
 }

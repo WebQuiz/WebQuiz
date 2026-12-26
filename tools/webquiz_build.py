@@ -257,9 +257,13 @@ def build_images(root=ROOT, arguments=()):
     # A subprocess preserves the uv environment, process-pool pickling, and lazy
     # Selenium imports. The standalone entry point remains useful for debugging.
     try:
-        return subprocess.run(
+        status = subprocess.run(
             image_command(root, arguments), cwd=root, check=False
         ).returncode
+        return 130 if status in (130, -2) else status
+    except KeyboardInterrupt:
+        print('Image check interrupted.', file=sys.stderr, flush=True)
+        return 130
     except OSError as error:
         print(f"Unable to run image tool (uv is required): {error}", file=sys.stderr)
         return 1
@@ -553,7 +557,7 @@ def check_examples(root=ROOT):
     return 1 if missing else 0
 
 
-def main(argv=None, root=ROOT):
+def main(argv=None, root=ROOT, *, show_diffs=False, image_workers=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "-a",
@@ -626,10 +630,14 @@ def main(argv=None, root=ROOT):
             args = (
                 ([] if options.fast else ["--force"])
                 + ["--diff"]
+                + ([] if show_diffs else ["--no-open"])
                 + (["--quiet"] if options.quiet else [])
             )
-            if build_images(root, args):
-                return 1
+            if image_workers is not None:
+                args += ['--workers', str(image_workers)]
+            image_status = build_images(root, args)
+            if image_status:
+                return 130 if image_status in (130, -2) else 1
         if options.online_manual or (options.all and not options.fast):
             build_pdf(root, online=True)
         if options.all or options.pdf:

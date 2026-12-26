@@ -14,16 +14,18 @@
  * ----------------------------------------------------------------------
  */
 
-// Orchid and vivid violet on a pale lavender canvas.
+// Exact Radix Purple sRGB scale steps; universal white action labels where required.
+// Source: https://raw.githubusercontent.com/radix-ui/colors/main/src/light.ts
 @use "sass:color";
-$theme-Text:             #39234e;
-$theme-BackGround:       #fdf8ff;
-$theme-Heading:          #7929b8;
-$theme-Surface:          #ecddff;
-$theme-Highlight:        #ac65e8;
-$theme-ButtonBackground: $theme-Heading;
-$theme-ButtonText:       $theme-BackGround;
-$theme-ButtonHover:      color.mix($theme-Text, $theme-Heading, 15%);
+$theme-Text:             #402060;
+$theme-BackGround:       #fefcfe;
+$theme-Heading:          #402060;
+$theme-Surface:          #f2e2fc;
+$theme-Highlight:        #d1afec;
+$theme-ButtonBackground: #8145b5;
+$theme-ButtonText:       #fefcfe;
+$theme-ButtonHover:      #402060;
+$theme-ButtonBorder:     #402060;
 
 @use "webquiz" as * with (
     $Text: $theme-Text,
@@ -33,5 +35,6 @@ $theme-ButtonHover:      color.mix($theme-Text, $theme-Heading, 15%);
     $Highlight: $theme-Highlight,
     $ButtonBackground: $theme-ButtonBackground,
     $ButtonText: $theme-ButtonText,
-    $ButtonHover: $theme-ButtonHover
+    $ButtonHover: $theme-ButtonHover,
+    $ButtonBorder: $theme-ButtonBorder
 );

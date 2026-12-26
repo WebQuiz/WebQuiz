@@ -15,23 +15,109 @@
 # Maintainer tools
 
 `webquiz_build.py` implements documentation, theme and screenshot builds shared
-by `setup.py` and `doc/makedoc`. `webquiz_cdn.py` verifies published assets and
+by `./check_release docs ...`, `./check_release images ...`, `setup.py` and
+the compatibility alias `doc/makedoc`. `webquiz_cdn.py` verifies published assets and
 exercises them in Chrome; it runs as a uv script with its own dependencies.
 `check_tests.py` discovers all tests and reports thematic groups, saving full
-failure logs under `tests/.check-test-logs/`. Image checks invoked through
-`check_release` print only a pass/failure count; run `check_images.py` directly
-for individual discrepancies. Theme builds require Dart Sass 1.79 or newer.
+failure logs under `tests/.check-test-logs/`. The `--images` and `--check-images`
+shortcuts print comparison counts; the image namespace exposes per-image results
+and all backend reporting
+options. Theme builds require Dart Sass 1.79 or newer.
 Screenshot captures start their own temporary localhost server; `--url` selects
 an existing server when needed. Only public quiz files and web assets are served.
-Use `./check_release --help` for the supported entry points.
+Use `./check_release -h` for generated option help and the supported entry points.
+At the package root, `-t` means `--themes`; run regression tests with `--tests`,
+for example `-i --tests` or `-m --tests`.
 
-The LaTeX and TeX4ht group uses up to four separate worker processes. Each
-worker loads its tests afresh and keeps its own working directory and captured
-output. `./check_release --tests --jobs 1` runs that group serially for debugging;
-`--jobs N` also works with full release checks. To run just the native group:
+## Documentation and image commands
+
+Use `./check_release docs --help` for individual documentation builds, and
+`./check_release images --help` for the full screenshot interface. Both namespaces
+forward all following arguments to the shared builders. For example:
 
 ```sh
-python3 -B tools/check_tests.py --group "LaTeX and TeX4ht" --jobs 4 --report /tmp/webquiz-tex-tests.json
+./check_release docs --generated
+./check_release docs --pdf
+./check_release docs --check-examples
+./check_release images --force --diff --workers 2 --threshold 0.05 --scale 2 answer-integer
+```
+
+The image namespace supports backend options such as `--threshold`, `--scale`,
+`--url` and `--examples-dir`. Root `--workers` (`-w`) sets the worker limit for
+images, regression groups and the real Chrome suite together, with a default
+of eight. `--image-workers` overrides only
+the image stage when a different limit is needed. Options after
+the `images` namespace retain their backend names, including `--update`,
+`--diff` and `--workers`.
+The older `python3 setup.py docs ...`, `python3 setup.py images ...` and
+`doc/makedoc ...` paths remain compatible; they do not have separate build logic.
+
+The release shortcuts cover the common screenshot workflow:
+
+```sh
+./check_release --list-images 'answer-*'
+./check_release --diff-images --workers 8 answer-integer
+# Inspect the generated screenshot and diff before accepting an intentional change.
+./check_release --update-images answer-integer
+./check_release --check-images answer-integer
+```
+
+Trailing names or patterns select the listed output names; quote shell patterns.
+`--diff-images` (`-d`) selects image checking on its own, reuses fresh captures
+and rebuilds only missing or stale ones. It opens changed comparisons in the
+default image viewer. `--images --diff-images` also reuses fresh captures; plain `--images`
+(`-i`) forces regeneration and saves comparison PNGs without opening a viewer.
+With no filter, all outputs are selected.
+`--check-images` compares existing PNGs and verifies capture provenance without
+TeX or a browser. Missing or stale captures fail. `--list-images` only lists names
+and does not build or compare images. `--check-images --diff-images` opens changed
+comparisons without rebuilding stale captures. ImageMagick produces three
+panels in `*-diff.png`: the current image, red differences over the reference,
+and the reference labelled "good". Passing images and missing
+references do not open viewers. Use `--no-open` to save without display in CI
+or a terminal without a desktop; viewer-launch errors print the saved path and
+do not abort the remaining comparisons. Mismatches still fail the image check.
+
+Independent sources use up to eight image workers by default. Set `--workers N`
+(`-w N`) at the root to choose the same limit for images and all regression
+groups. `--image-workers N` overrides only the image stage, including in
+`--manual`. The image namespace keeps its backend `--workers N` option.
+Aliases of one source share a worker.
+
+`--update-images NAME` (or `-u NAME`) selects image mode, regenerates and
+accepts the selected references. Use `--initialise-images NAME` after reviewing
+an example whose reference is missing; existing references are retained. Ordinary
+checks never accept new references. Review individual changes before accepting
+them, and avoid updating every reference simply to clear failures.
+
+`--initialise-images` also selects image mode itself. Unambiguous long-option
+prefixes work, including `--upd` or `--update` for `--update-images`,
+`--initialise` for `--initialise-images`, and `--diff` for `--diff-images`.
+In release shortcuts, `--diff-images` is an image action on its own;
+`--no-open` requires an image comparison action or `--manual` and cannot be
+used with listing. In the image namespace,
+pair `--no-open` with `--diff`. The release flag `--check-only` still runs full
+release validation and cannot be combined with image actions; cached screenshot
+checks use `--check-images` (or the backend form `images --check-only`).
+Plain `-mi` builds images once because the manual build already includes them.
+Manual builds save comparison PNGs without opening viewers; add `--diff-images`
+explicitly to display them.
+Run image filters, updates, initialisation, cached checks and listing
+separately from `--manual`. `-i --tests` runs both stages and returns failure if image
+comparisons or tests fail. These maintenance actions do not create a release
+archive.
+
+Every regression group uses up to eight worker processes by default. Each worker
+loads its tests afresh and keeps its own captured output.
+`./check_release --tests --workers 1` runs groups serially for debugging;
+`--workers N` (`-w N`) also applies to image stages, the real Chrome suite
+(`--browsers`) and full release checks.
+Cold LaTeX runs still compile real fixtures. For cached screenshot comparisons
+without regression tests, use `--check-images`, or `--diff-images` to rebuild
+only stale captures and display changes. To run just the native group:
+
+```sh
+python3 -B tools/check_tests.py --group "LaTeX and TeX4ht" --jobs 8 --report /tmp/webquiz-tex-tests.json
 ```
 
 The JSON report includes each group's elapsed time, worker count and skipped
@@ -140,8 +226,25 @@ policies as needed.
 ## Automated platform and browser checks
 
 `./check_release --browsers` runs the real Chrome interface, start-page,
-revision-reload, external-marking dependency, offline MathJax and author-workflow checks. Full release checks
-run this group automatically; `--tests` retains the ordinary regression suite.
+revision-reload, external-marking, numerical-dependency, offline MathJax,
+author-workflow and SCORM checks. Full release checks run this group
+automatically; `--tests` selects the ordinary regression suite.
+The browser scripts run in parallel with up to eight workers by default.
+Root `--workers N` (`-w N`) sets their limit too; use one worker to run them
+serially while debugging:
+
+```sh
+./check_release --browsers --workers 2
+./check_release --browsers --workers 1
+```
+
+The helper also accepts `--jobs N` (`-j N`) and repeated `--only` filters for
+targeted checks, for example:
+
+```sh
+python3 -B tools/check_browsers.py --jobs 2 --only interface --only start-page
+```
+
 Detailed browser reports are retained in `tests/.check-test-logs/browsers/`.
 The additional author check verifies local bundles with external requests
 blocked and watched previews through successful and failed edits.

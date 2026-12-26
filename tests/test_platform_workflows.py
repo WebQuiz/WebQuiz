@@ -14,6 +14,43 @@ import webquiz_util
 
 
 class PlatformWorkflowsTests(unittest.TestCase):
+    def test_mathjax_browser_fixture_settings_do_not_import_the_unix_receiver(self):
+        # The native-path CI step runs before Selenium is installed. Stub only
+        # that browser dependency and make Unix-only imports unavailable, as
+        # they are on Windows; load the real fixture and construct its settings.
+        probe = r'''
+import builtins, runpy, sys, types
+from pathlib import Path
+root = Path(sys.argv[1])
+sys.path.insert(0, str(root / 'tests'))
+selenium = types.ModuleType('selenium')
+webdriver = types.ModuleType('selenium.webdriver')
+support = types.ModuleType('selenium.webdriver.support')
+ui = types.ModuleType('selenium.webdriver.support.ui')
+selenium.webdriver = webdriver
+ui.WebDriverWait = object
+sys.modules.update({'selenium': selenium, 'selenium.webdriver': webdriver,
+                    'selenium.webdriver.support': support, 'selenium.webdriver.support.ui': ui})
+ordinary_import = builtins.__import__
+def portable_import(name, *args, **kwargs):
+    if name in ('fcntl', 'webquiz_record'):
+        raise ModuleNotFoundError('Unix recorder is unavailable on this platform: ' + name)
+    return ordinary_import(name, *args, **kwargs)
+builtins.__import__ = portable_import
+fixture = runpy.run_path(str(root / 'tests/browser_mathjax.py'), run_name='mathjax_portability_probe')
+configuration = fixture['factory_settings']()
+assert configuration['theme'] == 'default'
+assert configuration['marking_api'] == ''
+assert configuration.debugging is False
+assert 'test_review' not in sys.modules
+print('Portable MathJax settings loaded')
+'''
+        result = subprocess.run([sys.executable, '-B', '-c', probe, str(ROOT)],
+            cwd=ROOT, text=True, capture_output=True, timeout=30,
+            env={**os.environ, 'PYTHONDONTWRITEBYTECODE': '1', 'PYTHONUTF8': '1'})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('Portable MathJax settings loaded', result.stdout)
+
     def test_windows_acl_child_rebuilds_module_paths_without_changing_parent(self):
         process = subprocess.CompletedProcess([], 0, '', '')
         with patch.dict(os.environ, {'PSModulePath': 'incompatible-core-modules',

@@ -2,6 +2,13 @@ Run all regression tests from the repository root:
 
     ./check_release --tests
 
+Each regression group uses up to eight workers by default. Set --workers N
+(-w N) to change the limit; the same value applies to image checks and the real
+Chrome suite (--browsers) when combined, for example ./check_release -i --tests -w 8.
+Cold LaTeX tests still compile real
+fixtures. Use --check-images for cached screenshot comparisons without running
+the regression suite.
+
 Unittest discovers tests/test_*.py, covering encoding, JavaScript behaviour,
 screenshot comparisons, release tooling, and the real LaTeX/TeX4ht pipeline.
 Review regressions also cover unavailable browser storage, incompatible saved
@@ -99,8 +106,59 @@ To rebuild and compare the manual screenshots separately:
 
     ./check_release --images
 
-That command requires Chrome, the screenshot toolchain, and the local examples
-server. Native LaTeX tests use real compilers without Chrome or a web server.
+Select output names or patterns with trailing arguments, and list them without
+building anything:
+
+    ./check_release --list-images 'answer-*'
+    ./check_release --diff-images --workers 8 answer-integer
+    ./check_release --check-images --diff-images answer-integer
+    ./check_release --diff-images --no-open 'theme-*'
+
+Quote patterns to prevent the shell expanding them. `--check-images` compares
+existing PNGs and verifies capture provenance without TeX or Chrome; missing or
+stale captures fail. `--diff-images` (`-d`) selects image checking by itself:
+it reuses fresh screenshots, rebuilds missing or stale ones and opens each changed
+current/red-overlay/good comparison in the default image viewer. Combining
+`--images --diff-images` also reuses fresh captures. Plain `--images` forces
+rebuilding and saves comparison PNGs without opening them. ImageMagick is required for
+diffs; `--no-open` saves them without display. A viewer-launch warning includes
+the saved path and does not stop the remaining checks or hide a mismatch.
+`--check-only` at the release level still runs the full
+release checks; it cannot be combined with image actions.
+
+After reviewing the new screenshot and diff, accept only deliberate changes:
+
+    ./check_release --update-images answer-integer
+    ./check_release --check-images answer-integer
+
+`-u` is the short form of `--update-images`. For a reviewed example with no reference,
+`./check_release --initialise-images NAME` creates the missing reference and
+retains existing ones. Both options select image mode themselves;
+ordinary checks preserve the references. Do not update all
+references to hide failures.
+Unambiguous long-option prefixes also work, including `--upd` and `--update`
+for `--update-images`, `--initialise` for `--initialise-images`, and `--diff`
+for `--diff-images`.
+
+Use `./check_release images --help` for all backend controls, including
+`--workers`, `--threshold`, `--scale`, and `--url`. Root `--workers` (`-w`) sets
+the limit for images, every regression group and the real Chrome suite
+(--browsers), defaulting to eight.
+`--image-workers` provides an optional override for the image stage. The image and
+docs namespaces forward their arguments to the existing shared builders; `setup.py images`,
+`setup.py docs` and `doc/makedoc` remain compatible entry points. Run image
+filters and reference updates separately from `--manual`. Plain `-mi`
+rebuilds images once and saves diffs without opening viewers; request
+`--manual --diff-images` explicitly to display them. `-i --tests` reports failure if either
+images or tests fail.
+At the package root, `-t` means `--themes`, and regression tests use `--tests`.
+For example, `-m --tests` rebuilds the manual before testing. Use
+`./check_release -h` for generated option help. The image namespace keeps its
+backend `--update`, `--diff` and `--workers` options.
+
+Rebuilding screenshots needs Chrome, ImageMagick and the TeX toolchain, and
+starts a temporary local examples server automatically. Native LaTeX tests use
+real compilers without Chrome or a web server.
 The browser runtime unit tests use Node.js with a simulated DOM.
 
 Browser-marked specification fixtures use real AES-GCM through the bundled pure-Python
@@ -134,7 +192,19 @@ and result submission. Run it with:
 The *-good.png files are reviewed expectations, kept in Git so a changed render
 can be compared with the previous approved output. Regenerating both sides of a
 comparison would hide regressions. Ordinary screenshots and diff images remain
-ignored; --update accepts a new reference after review.
+ignored; --update-images accepts a new reference after review.
+
+Run the grouped real Chrome suite (requires uv and Chrome):
+
+    ./check_release --browsers --workers 2
+
+It uses up to eight workers by default. --workers (-w) sets the limit; use
+--workers 1 for serial debugging. Full release checks include this suite.
+For selected checks, the helper accepts --jobs (-j) and repeated --only filters:
+
+    python3 -B tools/check_browsers.py --jobs 2 --only interface --only start-page
+
+Each script retains its own diagnostics under tests/.check-test-logs/browsers/.
 
 Optional real-browser dependency checks (requires uv and Chrome):
 

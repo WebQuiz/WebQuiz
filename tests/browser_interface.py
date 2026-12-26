@@ -73,6 +73,172 @@ def build(directory, public, name, questions, **options):
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+def reader_menu(driver, control):
+    """Open the sidebar settings before using one of its real select controls."""
+    settings=driver.find_element('id','quiz-settings')
+    if not settings.is_displayed():
+        driver.find_element('id','side-label-closed').click()
+    if driver.find_element('id','quiz-settings-panel').get_property('hidden'):
+        driver.find_element('id','quiz-settings-toggle').click()
+    return Select(driver.find_element('id',control))
+
+
+def settings_menu(driver):
+    return reader_menu(driver,'theme-menu')
+
+
+READER_KEYS=('webquiz-text-size','webquiz-line-spacing','webquiz-reading-layout')
+
+
+def reading_style(driver):
+    return driver.execute_script('''
+      const body=getComputedStyle(document.body), card=getComputedStyle(document.querySelector('.quiz-questions'));
+      const control=getComputedStyle(document.querySelector('#Q1Form input[name="answer"]'));
+      return {rootFont:parseFloat(getComputedStyle(document.documentElement).fontSize),
+        bodyFont:parseFloat(body.fontSize),lineHeight:parseFloat(body.lineHeight)/parseFloat(body.fontSize),
+        padding:parseFloat(card.paddingInlineStart),controlGap:parseFloat(control.marginInlineEnd),
+        pageWidth:document.querySelector('.quiz-page').getBoundingClientRect().width,
+        authorLayout:document.documentElement.dataset.webquizLayout};
+    ''')
+
+
+def check_reader_preferences(driver, base, output):
+    driver.get(base+'/reader.html');wait_status(driver,'webquiz_initialised')
+    baseline=reading_style(driver)
+    field=driver.find_element('css selector','#Q1Form input[type=text]')
+    field.send_keys('algebra')
+    driver.find_element('css selector','#Q1Form input[name=answer]').click()
+    attempt=driver.execute_script('return Object.fromEntries(Object.entries(localStorage).filter(([key])=>key.endsWith(":reader")))')
+    for value,factor in (('large',1.25),('larger',1.5)):
+        reader_menu(driver,'text-size-menu').select_by_value(value)
+        assert abs(reading_style(driver)['rootFont']-baseline['rootFont']*factor)<0.1
+    for value,height in (('relaxed',1.8),('spacious',2)):
+        reader_menu(driver,'line-spacing-menu').select_by_value(value)
+        assert abs(reading_style(driver)['lineHeight']-height)<0.01
+    reader_menu(driver,'text-size-menu').select_by_value('')
+    reader_menu(driver,'line-spacing-menu').select_by_value('')
+    reader_menu(driver,'reading-layout-menu').select_by_value('spacious')
+    spacious=reading_style(driver)
+    assert spacious['padding']>baseline['padding'],(baseline,spacious)
+    assert spacious['controlGap']>baseline['controlGap'],(baseline,spacious)
+    assert spacious['authorLayout']==baseline['authorLayout']=='wide'
+    reader_menu(driver,'reading-layout-menu').select_by_value('')
+    assert reading_style(driver)==baseline
+    for control,value in (('text-size-menu','larger'),('line-spacing-menu','spacious'),('reading-layout-menu','spacious')):
+        reader_menu(driver,control).select_by_value(value)
+    assert driver.execute_script('return Object.fromEntries(Object.entries(localStorage).filter(([key])=>key.endsWith(":reader")))')==attempt
+    driver.refresh();wait_status(driver,'webquiz_initialised')
+    assert driver.find_element('css selector','#Q1Form input[type=text]').get_attribute('value')=='algebra'
+    assert driver.find_element('id','button1').get_attribute('class').split().count('star')==1
+    assert abs(reading_style(driver)['rootFont']-baseline['rootFont']*1.5)<0.1
+    assert abs(reading_style(driver)['lineHeight']-2)<0.01
+    check_reader_cross_quiz_and_saved_values(driver,base,output,baseline)
+
+
+def check_reader_cross_quiz_and_saved_values(driver,base,output,baseline):
+    # Preferences carry to another quiz without replacing its author layout.
+    driver.get(base+'/reader-author.html');wait_status(driver,'webquiz_initialised')
+    assert reading_style(driver)['authorLayout']=='reading'
+    assert reader_menu(driver,'text-size-menu').first_selected_option.get_attribute('value')=='larger'
+    assert reader_menu(driver,'line-spacing-menu').first_selected_option.get_attribute('value')=='spacious'
+    assert reader_menu(driver,'reading-layout-menu').first_selected_option.get_attribute('value')=='spacious'
+    for control in ('text-size-menu','line-spacing-menu','reading-layout-menu'):
+        reader_menu(driver,control).select_by_value('')
+    assert reading_style(driver)['authorLayout']=='reading'
+    assert driver.execute_script('return arguments[0].map(key=>localStorage.getItem(key))',READER_KEYS)==[None,None,None]
+    # Prepaint CSS must work while the runtime script is still pending.
+    driver.execute_script('for(const [key,value] of arguments[0])localStorage.setItem(key,value)',
+        list(zip(READER_KEYS,('larger','spacious','spacious'))))
+    driver.get(base+'/reader-prepaint.html')
+    assert driver.find_element('id','webquiz-loading').is_displayed()
+    assert not driver.find_element('css selector','#Q1Form input[type=text]').is_enabled()
+    assert abs(reading_style(driver)['rootFont']-baseline['rootFont']*1.5)<0.1
+    assert abs(reading_style(driver)['lineHeight']-2)<0.01
+    Handler.gates['/reader-delayed-runtime.js'].set();wait_status(driver,'webquiz_initialised')
+    driver.execute_script('for(const key of arguments[0])localStorage.setItem(key,"unrecognized-value")',READER_KEYS)
+    driver.get(base+'/reader.html');wait_status(driver,'webquiz_initialised')
+    ignored=reading_style(driver)
+    assert ignored==baseline,(baseline,ignored)
+    assert driver.execute_script('return [document.documentElement.dataset.webquizTextSize,document.documentElement.dataset.webquizLineSpacing,document.documentElement.dataset.webquizReadingLayout]')==[None,None,None]
+    for control in ('text-size-menu','line-spacing-menu','reading-layout-menu'):
+        assert reader_menu(driver,control).first_selected_option.get_attribute('value')==''
+    driver.execute_script('for(const key of arguments[0])localStorage.removeItem(key)',READER_KEYS)
+    driver.save_screenshot(str(output/'reader-preferences-default.png'))
+
+
+def check_settings_keyboard(driver, output):
+    panel=driver.find_element('id','quiz-settings-panel')
+    toggle=driver.find_element('id','quiz-settings-toggle')
+    controls=['theme-menu','text-size-menu','line-spacing-menu','reading-layout-menu']
+    assert toggle.tag_name=='button'
+    assert toggle.accessible_name=='Settings',toggle.accessible_name
+    assert toggle.get_attribute('title')=='Settings'
+    assert toggle.get_attribute('aria-controls')=='quiz-settings-panel'
+    assert toggle.get_attribute('aria-expanded')=='false' and panel.get_property('hidden')
+    assert all(not driver.find_element('id',control).is_displayed() for control in controls)
+    icon=toggle.find_element('css selector','svg')
+    assert icon.get_attribute('aria-hidden')=='true' and icon.get_attribute('focusable')=='false'
+    toggle.send_keys(Keys.TAB)
+    assert not driver.execute_script('return !!document.activeElement.closest(".settings-panel")')
+    toggle.send_keys(Keys.ENTER)
+    assert toggle.get_attribute('aria-expanded')=='true' and panel.is_displayed()
+    toggle.send_keys(Keys.ENTER)
+    assert toggle.get_attribute('aria-expanded')=='false' and panel.get_property('hidden')
+    toggle.send_keys(Keys.SPACE)
+    assert toggle.get_attribute('aria-expanded')=='true'
+    current=toggle
+    for control in controls:
+        current.send_keys(Keys.TAB)
+        current=driver.switch_to.active_element
+        assert current.get_attribute('id')==control,(control,current.get_attribute('id'))
+    current.send_keys(Keys.TAB)
+    WebDriverWait(driver,5).until(lambda browser:panel.get_property('hidden'))
+    assert not driver.execute_script('return !!document.activeElement.closest("#quiz-settings")')
+    settings_menu(driver)
+    driver.find_element('id','reading-layout-menu').send_keys(Keys.ESCAPE)
+    assert toggle.get_attribute('aria-expanded')=='false' and panel.get_property('hidden')
+    assert driver.switch_to.active_element.get_attribute('id')=='quiz-settings-toggle'
+    driver.save_screenshot(str(output/'settings-closed.png'))
+    toggle.click()
+    assert panel.is_displayed()
+    driver.save_screenshot(str(output/'settings-open.png'))
+    driver.find_element('css selector','.quiz-title').click()
+    assert toggle.get_attribute('aria-expanded')=='false' and panel.get_property('hidden')
+
+
+def check_settings_geometry(driver, output, name, width, language, size='default'):
+    settings_menu(driver)
+    values=driver.execute_script('''
+      const toggle=document.getElementById('quiz-settings-toggle').getBoundingClientRect();
+      const panel=document.querySelector('#quiz-settings .settings-panel').getBoundingClientRect();
+      const logo=document.querySelector('#quiz-settings .webquizlogo').getBoundingClientRect();
+      return {toggle:{x:toggle.x,y:toggle.y,width:toggle.width,height:toggle.height},
+        panel:{left:panel.left,right:panel.right,top:panel.top,bottom:panel.bottom},
+        sameBrandingRow:Math.min(logo.bottom,toggle.bottom)>Math.max(logo.top,toggle.top),
+        viewport:innerWidth,overflow:document.documentElement.scrollWidth>innerWidth+1,
+        direction:getComputedStyle(document.getElementById('quiz-settings')).direction};
+    ''')
+    assert 24<=values['toggle']['width']<=40 and 24<=values['toggle']['height']<=40,values
+    assert values['sameBrandingRow'],values
+    assert values['panel']['left']>=-1 and values['panel']['right']<=values['viewport']+1,values
+    assert not values['overflow'],values
+    assert values['direction']==('rtl' if language=='arabic' else 'ltr'),values
+    expected=next(line.split('=',1)[1].strip() for line in
+        (ROOT/'latex'/('webquiz-'+language+'.lang')).read_text(encoding='utf-8').splitlines()
+        if line.split('=',1)[0].strip().lower().replace(' ','_')=='settings')
+    toggle=driver.find_element('id','quiz-settings-toggle')
+    assert toggle.accessible_name==expected,(toggle.accessible_name,expected)
+    assert toggle.get_attribute('title')==expected
+    driver.save_screenshot(str(output/f'settings-{name}-{width}-{size}.png'))
+    # The open mobile drawer deliberately overlays the question title.
+    # Its visible close button is another real outside-settings click target.
+    if width<700:
+        driver.find_element('id','side-label-open').click()
+    else:
+        driver.find_element('css selector','.quiz-title').click()
+    assert driver.find_element('id','quiz-settings-panel').get_property('hidden')
+
+
 def run(output):
     reports = []
     with tempfile.TemporaryDirectory(prefix='webquiz-interface-') as temporary:
@@ -80,6 +246,8 @@ def run(output):
         build(directory,public,'button',INPUT+CHOICE)
         build(directory,public,'alternatives',INPUT.replace('</question>','<alternative><text>geometry</text></alternative></question>'))
         build(directory,public,'plain',INPUT,theme_menu='false')
+        build(directory,public,'reader',INPUT+CHOICE)
+        build(directory,public,'reader-author',INPUT,layout='reading')
         build(directory,public,'review',INPUT*2)
         build(directory,public,'review-hidden',INPUT*2,show_progress='false')
         build(directory,public,'review-french',INPUT*2,language='french')
@@ -97,6 +265,8 @@ def run(output):
         build(directory,public,'timed',INPUT+CHOICE,time_limit='5')
         build(directory,public,'submit',INPUT,submit_button='true',marking_api='/mark')
         html=(public/'button.html').read_text()
+        (public/'reader-prepaint.html').write_text((public/'reader.html').read_text().replace(
+            'src="/_assets/javascript/webquiz.min.js"','src="/reader-delayed-runtime.js"'))
         for name,old,new in (('slow','/_assets/javascript/webquiz.min.js','/delayed-runtime.js'),
                              ('mathslow','/noop.js','/delayed-math.js'),
                              ('broken','/_assets/javascript/webquiz.min.js','/missing-runtime.js'),
@@ -104,7 +274,7 @@ def run(output):
             marker = 'src="' + old + '"'
             assert html.count(marker) == 1, f'{name}: missing or ambiguous script fixture {old}'
             (public/(name+'.html')).write_text(html.replace(marker, 'src="' + new + '"', 1))
-        Handler.gates={path:threading.Event() for path in ('/delayed-runtime.js','/delayed-math.js','/timeout-math.js')}
+        Handler.gates={path:threading.Event() for path in ('/delayed-runtime.js','/delayed-math.js','/timeout-math.js','/reader-delayed-runtime.js')}
         with fixture_server(public,ROOT,handler=Handler) as server:
             base=f'http://127.0.0.1:{server.server_port}'
             driver=make_driver()
@@ -139,11 +309,21 @@ def run(output):
                 load('button')
                 assert driver.find_element('id','quiz-storage-warning').is_displayed()
                 assert driver.find_element('css selector','#Q1Form input[type=text]').is_enabled()
+                blocked_baseline=reading_style(driver)
+                reader_menu(driver,'text-size-menu').select_by_value('larger')
+                reader_menu(driver,'line-spacing-menu').select_by_value('spacious')
+                reader_menu(driver,'reading-layout-menu').select_by_value('spacious')
+                assert abs(reading_style(driver)['rootFont']-blocked_baseline['rootFont']*1.5)<0.1
+                assert abs(reading_style(driver)['lineHeight']-2)<0.01
+                for control in ('text-size-menu','line-spacing-menu','reading-layout-menu'):
+                    reader_menu(driver,control).select_by_value('')
                 driver.execute_cdp_cmd('Page.removeScriptToEvaluateOnNewDocument', {'identifier': probe['identifier']})
                 # Readers' colours apply at once, survive a reload and reach other quizzes.
                 load('button')
+                check_settings_keyboard(driver,output)
+                reports.append('Compact settings starts closed, has an accessible gear label and supports Enter, Space, Tab, Escape and outside click')
                 background = lambda: driver.execute_script('return getComputedStyle(document.querySelector(".quiz-questions")).backgroundColor')
-                menu = lambda: Select(driver.find_element('id','theme-menu'))
+                menu = lambda: settings_menu(driver)
                 own = background()
                 menu().select_by_value('dark')
                 assert background() == 'rgb(40, 45, 51)'
@@ -154,6 +334,9 @@ def run(output):
                 assert background() == 'rgb(40, 45, 51)'
                 load('plain')
                 assert background() == own and not driver.find_elements('id','theme-menu')
+                assert driver.find_element('id','quiz-settings-toggle').get_attribute('aria-expanded')=='false'
+                for control in ('text-size-menu','line-spacing-menu','reading-layout-menu'):
+                    assert reader_menu(driver,control).first_selected_option.get_attribute('value')==''
                 load('button')
                 for scheme, contrast, choice, expected in (
                         ('dark','no-preference','auto','rgb(40, 45, 51)'),
@@ -171,10 +354,32 @@ def run(output):
                 driver.execute_cdp_cmd('Emulation.setEmulatedMedia',{'media':'print','features':[]})
                 assert background() == 'rgb(255, 255, 255)'
                 assert not driver.find_element('id','side-menu').is_displayed()
+                assert not driver.find_element('id','quiz-settings').is_displayed()
                 driver.execute_cdp_cmd('Emulation.setEmulatedMedia',{'media':'','features':[]})
                 menu().select_by_value('')
                 assert driver.execute_script("return localStorage.getItem('webquiz-theme')") is None
                 reports.append('The colour theme menu applies, remembers and resets each choice')
+                check_reader_preferences(driver,base,output)
+                reports.append('Reader text size, line spacing and spacious layout update computed styles, persist before runtime/reload/across quizzes, ignore invalid values, and preserve attempts and author layout')
+                for name,language in (('button','english'),('header-french','french'),('header-arabic','arabic')):
+                    for size in ('default','large'):
+                        for width in (1200,375,320):
+                            driver.execute_cdp_cmd('Emulation.setDeviceMetricsOverride',{
+                                'width':width,'height':900,'deviceScaleFactor':1,'mobile':False})
+                            load(name)
+                            for control,value in (('text-size-menu','larger'),('line-spacing-menu','spacious'),('reading-layout-menu','spacious')):
+                                reader_menu(driver,control).select_by_value(value if size=='large' else '')
+                            check_settings_geometry(driver,output,name,width,language,size)
+                for control in ('text-size-menu','line-spacing-menu','reading-layout-menu'):
+                    reader_menu(driver,control).select_by_value('')
+                driver.execute_cdp_cmd('Emulation.clearDeviceMetricsOverride',{})
+                driver.set_window_size(1200,900)
+                # Mobile checks deliberately saved a closed drawer. Restore the
+                # desktop fixture before the remaining navigation regressions.
+                load('button')
+                if not driver.find_element('id','side-menu').is_displayed():
+                    driver.find_element('id','side-label-closed').click()
+                reports.append('Settings panel stays within desktop and narrow mobile viewports, including translated French and Arabic labels and RTL layout')
                 # Start again clears one quiz, asks first, and is out of reach during a timed attempt.
                 again = lambda: [b for b in driver.find_elements('id','start-again') if b.is_displayed()]
                 def restart(accept=True):

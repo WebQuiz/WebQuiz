@@ -31,6 +31,7 @@ html_meta = r'''<meta http-equiv="Content-Type" content="text/html; charset=utf-
   <meta name="keywords" content="WebQuiz, TeX4ht, make4ht, latex, python, quiz, mathematics">
   <link rel="icon" href="https://avatars.githubusercontent.com/u/66367670?s=96&v=4">
   {theme_script}
+  {reader_script}
   <link href="{webquiz_url}/css/webquiz-{theme}.css" type="text/css" rel="stylesheet">
   {quiz_stylesheet}
   <script id="webquiz-runtime" async src="{webquiz_url}/javascript/webquiz.min.js" onload="this.dataset.webquizLoad='loaded'" onerror="this.dataset.webquizLoad='failed'"></script>
@@ -51,6 +52,21 @@ theme_script = r'''<script>
       const theme = localStorage.getItem('webquiz-theme');
       if (/^(auto|light|dark|contrast)$/.test(theme)) document.documentElement.dataset.webquizTheme = theme;
     } catch (error) { /* Without browser storage the quiz keeps its own theme. */ }
+  </script>'''
+
+# Reader preferences apply to every quiz, even when its colour menu is hidden.
+# Fixed keys and allowlists keep arbitrary saved values out of the page styles.
+reader_script = r'''<script>
+    for (const [key, attribute, allowed] of [
+      ['webquiz-text-size', 'webquizTextSize', ['large', 'larger']],
+      ['webquiz-line-spacing', 'webquizLineSpacing', ['relaxed', 'spacious']],
+      ['webquiz-reading-layout', 'webquizReadingLayout', ['spacious']]
+    ]) {
+      try {
+        const value = localStorage.getItem(key);
+        if (allowed.includes(value)) document.documentElement.dataset[attribute] = value;
+      } catch (error) { /* Without storage, retain the quiz author's styles. */ }
+    }
   </script>'''
 
 # javascript for setting up the questions
@@ -149,31 +165,59 @@ side_menu = r'''<div id="menu-icon">
       <button type="button" disabled id="side-label-open" class="question-label" aria-label="{questions}" onclick="toggleSideMenu();">&#10006;&nbsp;{side_questions}
       </button>
     </div>
-    <div id="side-menu" class="side-menu" role="navigation" aria-label="{questions}" style="--wq-question-columns:{question_columns};">{discussion_list}{question_buttons}{theme_menu}
+    <div id="side-menu" class="side-menu" role="navigation" aria-label="{questions}" style="--wq-question-columns:{question_columns};">{discussion_list}{question_buttons}
       <div class="school">
         {department}<br>
         {institution}
       </div>
       <div class="copyright">
-        <a href="https://www.ctan.org/pkg/webquiz">
-           <span class="webquizlogo">WebQuiz</span>
-        </a>
-        <br>&copy; {copyright_label}<br><span dir="ltr" style="overflow: visible;">{copyright_years}</span>
+        {reader_settings}
+        <span class="copyright-text">&copy; {copyright_label}<br><span dir="ltr" style="overflow: visible;">{copyright_years}</span></span>
       </div>
     </div>'''
 
-# The values match the data-webquiz-theme selectors in css/webquiz.scss
-theme_menu = r'''
-      <div class="theme-menu">
-        <label for="theme-menu">{theme_menu}</label>
-        <select disabled id="theme-menu">
-          <option value="">{theme_default}</option>
-          <option value="auto">{theme_automatic}</option>
-          <option value="light">{theme_light}</option>
-          <option value="dark">{theme_dark}</option>
-          <option value="contrast">{theme_contrast}</option>
-        </select>
+# The colour control is optional; the other reading controls always remain.
+reader_settings = r'''<div id="quiz-settings" class="reader-settings">
+        <div class="branding-row">
+          <a href="https://www.ctan.org/pkg/webquiz"><span class="webquizlogo">WebQuiz</span></a>
+          <button type="button" disabled id="quiz-settings-toggle" aria-label="{settings}" title="{settings}" aria-controls="quiz-settings-panel" aria-expanded="false">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true" focusable="false">
+            <path d="M10 3h4l.6 2.4 1.6.9 2.4-.7 2 3.4-1.8 1.7v1.8l1.8 1.7-2 3.4-2.4-.7-1.6.9L14 21h-4l-.6-2.4-1.6-.9-2.4.7-2-3.4 1.8-1.7v-1.8L3.4 9.8l2-3.4 2.4.7 1.6-.9Z"/>
+            <circle cx="12" cy="12" r="3"/>
+          </svg>
+          </button>
+        </div>
+        <div id="quiz-settings-panel" class="settings-panel" hidden>
+          {theme_control}
+          <label for="text-size-menu">{text_size}</label>
+          <select disabled id="text-size-menu">
+            <option value="">{reader_default}</option>
+            <option value="large">125%</option>
+            <option value="larger">150%</option>
+          </select>
+          <label for="line-spacing-menu">{line_spacing}</label>
+          <select disabled id="line-spacing-menu">
+            <option value="">{reader_default}</option>
+            <option value="relaxed">{spacing_relaxed}</option>
+            <option value="spacious">{spacing_spacious}</option>
+          </select>
+          <label for="reading-layout-menu">{reading_layout}</label>
+          <select disabled id="reading-layout-menu">
+            <option value="">{reader_default}</option>
+            <option value="spacious">{layout_spacious}</option>
+          </select>
+        </div>
       </div>'''
+
+# The values match the data-webquiz-theme selectors in css/webquiz.scss.
+theme_menu = r'''<label for="theme-menu">{theme_menu}</label>
+          <select disabled id="theme-menu">
+            <option value="">{theme_default}</option>
+            <option value="auto">{theme_automatic}</option>
+            <option value="light">{theme_light}</option>
+            <option value="dark">{theme_dark}</option>
+            <option value="contrast">{theme_contrast}</option>
+          </select>'''
 
 question_buttons = r'''
       <div class="buttons">
