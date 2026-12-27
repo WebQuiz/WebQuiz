@@ -1,4 +1,4 @@
-"""Regression checks for manual screenshots; no browser or TeX installation needed."""
+"""Manual screenshot tooling with isolated fixtures and optional native integrations."""
 import base64
 from contextlib import redirect_stdout, redirect_stderr
 from concurrent.futures import ProcessPoolExecutor
@@ -29,7 +29,7 @@ import numpy
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
-SPEC = importlib.util.spec_from_file_location('check_images', ROOT / 'doc/examples/check_images.py')
+SPEC = importlib.util.spec_from_file_location('check_images', ROOT / 'tools/check_images.py')
 check_images = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = check_images
 SPEC.loader.exec_module(check_images)
@@ -300,6 +300,29 @@ class CheckImagesTests(unittest.TestCase):
         self.assertEqual(result, ('quiz', False, 'dimensions changed'))
         self.assertEqual(len(result), 3)
         self.assertEqual(result.diff_path, path)
+
+    def test_tools_location_preserves_default_examples_and_cache_paths(self):
+        self.assertEqual(Path(check_images.__file__).resolve(), ROOT / 'tools/check_images.py')
+        self.assertEqual(check_images.ROOT, ROOT)
+        options = check_images.make_parser().parse_args([])
+        self.assertEqual(options.examples_dir, ROOT / 'doc/examples')
+        self.assertEqual(check_images.Convert('quiz').cache_path(options),
+                         ROOT / 'doc/examples/.check-images-cache/quiz.json')
+        self.assertEqual(check_images.shlex.split(options.webquiz_command),
+                         [sys.executable, str(ROOT / 'webquiz/webquiz.py')])
+
+    def test_capture_fingerprint_tracks_the_moved_checker_source(self):
+        with tempfile.TemporaryDirectory(prefix='webquiz-checker-source-') as temporary:
+            script = Path(temporary) / 'tools/check_images.py'
+            script.parent.mkdir()
+            script.write_bytes(Path(check_images.__file__).read_bytes())
+            page = check_images.Convert('quiz')
+            with patch.object(check_images, '__file__', str(script)):
+                fingerprint = page.capture_fingerprint(self.options)
+                stamp = script.stat()
+                script.write_bytes(script.read_bytes() + b'\n# Changed capture implementation.\n')
+                os.utime(script, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+                self.assertNotEqual(page.capture_fingerprint(self.options), fingerprint)
 
     def test_image_preferences_keep_eight_workers_and_diff_flags_out_of_capture_fingerprint(self):
         self.assertEqual(check_images.make_parser().parse_args([]).workers, 8)
@@ -739,15 +762,16 @@ vm.runInNewContext(source, {document: {activeElement: null}});
         with patch.object(check_images.Convert, 'modified', return_value=False):
             self.assertTrue(check_images.Convert('quiz').write_image(self.options, Mock()))
 
-    def test_cli_finds_good_images_from_project_doc_and_examples_directories(self):
+    def test_tools_cli_finds_good_images_from_any_working_directory(self):
         project = Path('project').resolve()
         examples = project / 'doc/examples'
         examples.mkdir(parents=True)
-        script = examples / 'check_images.py'
-        shutil.copyfile(ROOT / 'doc/examples/check_images.py', script)
+        script = project / 'tools/check_images.py'
+        script.parent.mkdir()
+        shutil.copyfile(ROOT / 'tools/check_images.py', script)
         (examples / 'answer-string.tex').touch()
         reference = self.image(examples / 'answer-string-good.png', 'blue').read_bytes()
-        for directory in [project, project / 'doc', examples]:
+        for directory in [project, project / 'doc', examples, project / 'tools', Path.cwd()]:
             with self.subTest(directory=directory):
                 result = subprocess.run(
                     [sys.executable, str(script), '--initialise', 'answer-string'],
@@ -822,7 +846,7 @@ vm.runInNewContext(source, {document: {activeElement: null}});
         for name in ['answer', 'answer-string', 'choice-single']:
             page = next(p for p in check_images.pages if p.page == name)
             page.record_capture(self.options, page.capture_fingerprint(self.options))
-        result = subprocess.run([sys.executable, str(ROOT / 'doc/examples/check_images.py'),
+        result = subprocess.run([sys.executable, str(ROOT / 'tools/check_images.py'),
             '--examples-dir', str(Path.cwd()), '--check-only', '--workers', '2',
             '^answer$', '^answer-string$', '^choice-single$'], capture_output=True, text=True,
             env={**os.environ, 'PYTHONDONTWRITEBYTECODE': '1'}, timeout=30)
@@ -930,7 +954,7 @@ module.run_group=blocked
 sys.exit(module.main(['--examples-dir','.', '--check-only','--workers','1','--quiet','--summary']))
 '''
         process = subprocess.Popen([sys.executable, '-B', '-c', script,
-            str(ROOT / 'doc/examples/check_images.py'), str(ready)], stdout=subprocess.PIPE,
+            str(ROOT / 'tools/check_images.py'), str(ready)], stdout=subprocess.PIPE,
             stderr=subprocess.PIPE, text=True, env={**os.environ, 'PYTHONDONTWRITEBYTECODE': '1'})
         try:
             deadline = time.monotonic() + 10
@@ -959,7 +983,7 @@ sys.exit(module.main(['--examples-dir','.', '--check-only','--workers','1','--qu
         helper.write_text('''import importlib.util,os,pathlib,sys,time
 root=pathlib.Path(sys.argv[1])
 ready=pathlib.Path(sys.argv[2])
-spec=importlib.util.spec_from_file_location('parallel_interrupt_images',root/'doc/examples/check_images.py')
+spec=importlib.util.spec_from_file_location('parallel_interrupt_images',root/'tools/check_images.py')
 images=importlib.util.module_from_spec(spec)
 sys.modules[spec.name]=images
 spec.loader.exec_module(images)
@@ -1168,7 +1192,7 @@ assert.deepEqual(capture(), capture());
         self.assertIn('gotoSourceQuestion(1)', page.js)
         self.assertNotIn('gotoQuestion(', page.js)
         self.assertNotIn('submitQuiz(', page.js)
-        result = subprocess.run([sys.executable, str(ROOT / 'doc/examples/check_images.py'),
+        result = subprocess.run([sys.executable, str(ROOT / 'tools/check_images.py'),
             '--examples-dir', str(ROOT / 'doc/examples'), '--list', 'external-marking'],
             capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)

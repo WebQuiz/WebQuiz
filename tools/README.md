@@ -8,15 +8,18 @@
   version 3 or later. https://www.gnu.org/licenses/
 
   This file is part of the WebQuiz system.
-  <Andrew.Mathas@sydney.edu.au>
+  <andrew.mathas@gmail.com>
 ============================================================================
 -->
 
 # Maintainer tools
 
-`webquiz_build.py` implements documentation, theme and screenshot builds shared
-by `./check_release docs ...`, `./check_release images ...`, `setup.py` and
-the compatibility alias `doc/makedoc`. `webquiz_cdn.py` verifies published assets and
+`webquiz_build.py` implements documentation and theme builds and coordinates
+screenshots through `check_images.py`. They serve `./check_release docs ...`,
+`./check_release images ...` and the corresponding `setup.py` commands.
+`check_images.py` builds screenshots in `doc/examples/`, compares reviewed
+references and writes image diffs; its cache and logs also stay there.
+`webquiz_cdn.py` verifies published assets and
 exercises them in Chrome; it runs as a uv script with its own dependencies.
 `check_tests.py` discovers all tests and reports thematic groups, saving full
 failure logs under `tests/.check-test-logs/`. The `--images` and `--check-images`
@@ -49,8 +52,8 @@ of eight. `--image-workers` overrides only
 the image stage when a different limit is needed. Options after
 the `images` namespace retain their backend names, including `--update`,
 `--diff` and `--workers`.
-The older `python3 setup.py docs ...`, `python3 setup.py images ...` and
-`doc/makedoc ...` paths remain compatible; they do not have separate build logic.
+`python3 setup.py docs ...` and `python3 setup.py images ...` use the same
+builders.
 
 The release shortcuts cover the common screenshot workflow:
 

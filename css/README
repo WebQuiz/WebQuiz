@@ -7,7 +7,7 @@
   version 3 or later. https://www.gnu.org/licenses/
 
   This file is part of the WebQuiz system.
-  <Andrew.Mathas@sydney.edu.au>
+  <andrew.mathas@gmail.com>
 ----------------------------------------------------------------------------
 
 Use Dart Sass (not the discontinued Ruby Sass) to compile a theme, for example:
@@ -19,7 +19,8 @@ From the repository root, rebuild all themes with:
     ./check_release --themes
 
 The shared Python documentation builder also updates the theme list and creates
-missing theme example sources. The compatibility command is doc/makedoc --themes.
+missing theme example sources. Use ./check_release docs --themes for this
+individual build step.
 
 The shared layout uses logical spacing for LTR/RTL and stacks multiple-choice
 columns below 700px. The default theme keeps its warm brown text, ivory panel and filled brown

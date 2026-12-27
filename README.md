@@ -59,7 +59,7 @@ Release builds run a pinned version of UglifyJS through `npm exec`; the first
 build downloads it into npm's cache. This is a maintainer dependency. Normal
 quiz conversion still uses Python's standard library and TeX.
 
-The `check_images.py` script has several Python dependencies, however, [uv](https://astral.sh/blog/uv)
+The `tools/check_images.py` script has several Python dependencies, however, [uv](https://astral.sh/blog/uv)
 automatically installs these in a virtual environment the first time that the
 script is run.
 
@@ -316,6 +316,11 @@ quizzes. It also checks a capture fingerprint against the current sources and
 settings. Missing or stale capture evidence fails even when a PNG still matches
 its reference; run `./check_release --images` to rebuild it.
 
+The author and package-contact addresses are set separately in `latex/webquiz.ini`.
+`author_email` supplies author attribution; `email` supplies the CTAN contact
+and Python-package maintainer address. Python author and maintainer metadata
+are generated from these fields.
+
 The ini and `pyproject.toml` versions must agree. The first [CHANGES.md](CHANGES.md)
 heading must name that version (`Version 6.0` also matches `6.0.0`). Release
 dates must be valid and not in the future, and the copyright end years in the
@@ -356,8 +361,8 @@ These maintenance actions can be run separately:
 `check_release` provides release shortcuts and two namespaces for the complete
 builder interfaces: `./check_release images ...` and `./check_release docs ...`.
 They forward to `setup.py` and use the shared helper in `tools/webquiz_build.py`.
-`python3 setup.py images ...`, `python3 setup.py docs ...` and `doc/makedoc ...`
-remain compatible entry points; `doc/makedoc` is an alias for the docs builder.
+`python3 setup.py images ...` and `python3 setup.py docs ...` also use these
+shared builders.
 Reports use green ticks and red crosses in a terminal. `--images` and
 `--check-images` print comparison counts; the image namespace supports detailed
 per-image results and the backend's full comparison options. Regression tests are
@@ -436,25 +441,60 @@ For checked and unchecked CTAN packaging, see
 
 ## Python code
 
-There are six python source files:
+The `webquiz/` directory contains **16 Python files**. The CTAN archive installs
+14 standalone runtime files together under `scripts/`. The two additional files,
+`__init__.py` and `webquiz_console.py`, support Python-package installation and
+are not included in that standalone CTAN runtime.
 
-webquiz.py  
-processes command-line options and settings
+| File | Role |
+| --- | --- |
+| [`__init__.py`](webquiz/__init__.py) | Marks the directory as a Python package; it does not launch the converter. |
+| [`webquiz.py`](webquiz/webquiz.py) | Main standalone command-line program: processes options and settings, then starts conversion or the requested author tools. |
+| [`webquiz_aes.py`](webquiz/webquiz_aes.py) | Bundled AES implementation used by the specification codec; retains the upstream pyaes MIT licence. |
+| [`webquiz_author.py`](webquiz/webquiz_author.py) | Local previews and watching, upload bundles and SCORM packages, effective-settings reports and build diagnostics. |
+| [`webquiz_codec.py`](webquiz/webquiz_codec.py) | Reads and writes quiz specifications, including encrypted browser-marked data and the answer-free public grade-mode format. |
+| [`webquiz_config.py`](webquiz/webquiz_config.py) | Shared configuration discovery, rc-file parsing, typed setting validation, theme names and mathematics-library version pins. |
+| [`webquiz_console.py`](webquiz/webquiz_console.py) | Python-package console-entry adapter: runs the sibling `webquiz.py` with its standalone module imports. |
+| [`webquiz_grading.py`](webquiz/webquiz_grading.py) | Validates private answer keys and submitted responses, and compares answers for server-side grading, including bounded numeric expressions. |
+| [`webquiz_layout.py`](webquiz/webquiz_layout.py) | Default formatter that assembles the final quiz page from templates and generated quiz content. |
+| [`webquiz_makequiz.py`](webquiz/webquiz_makequiz.py) | Coordinates TeX/TeX4ht conversion and XML processing, then generates HTML, specification files and quiz resources. |
+| [`webquiz_offline.py`](webquiz/webquiz_offline.py) | Downloads, verifies and caches optional MathJax, font and mathjs assets for local upload bundles. |
+| [`webquiz_record.py`](webquiz/webquiz_record.py) | Optional POSIX CGI results receiver: records attempts in SQLite with CSV exports and can grade responses against private answer keys. |
+| [`webquiz_resources.py`](webquiz/webquiz_resources.py) | Relocates public diagrams, stylesheets and their dependencies, rewrites relative links and assigns versioned resource filenames. |
+| [`webquiz_templates.py`](webquiz/webquiz_templates.py) | Shared HTML templates, browser bootstrap fragments and command-line messages. |
+| [`webquiz_util.py`](webquiz/webquiz_util.py) | Shared metadata, command execution, TeX-file lookup, formatter loading, diagnostics and HTML helpers. |
+| [`webquiz_xml.py`](webquiz/webquiz_xml.py) | Reads the TeX4ht-generated XML into quiz objects and resolves document settings. |
 
-webquiz_layout.py  
-determines the final layout of the quiz web pages
+Checkout links and TeX installations run `webquiz.py` directly. From the
+repository root, for example, run `python3 webquiz/webquiz.py --help`.
+Python-package installations expose the same program through the
+`webquiz_console.py` adapter; they still need the external TeX tools for LaTeX conversion.
 
-webquiz_makequiz.py  
-converts the XML into HTML
+The converter needs no third-party Python packages: it uses the standard
+library and the bundled AES implementation. Converting LaTeX source additionally
+requires a TeX engine, TeX4ht and make4ht. The optional results receiver is a
+separate server deployment and uses POSIX `fcntl` locking and Python's SQLite
+support.
 
-webquiz_templates.py  
-template strings for HTML
+### Maintainer Python helpers
 
-webquiz_util.py  
-utility functions
+The top-level [`setup.py`](setup.py) implements the maintainer commands behind
+`check_release`. The `tools/` directory contains their build and verification
+helpers, separate from the installed quiz converter. Detailed commands and
+workflows are described in [tools/README.md](tools/README.md).
 
-webquiz_xml.py  
-read and interpret the [WebQuiz](https://www.ctan.org/pkg/webquiz/) XML file
+| File | Role |
+| --- | --- |
+| [`__init__.py`](tools/__init__.py) | Marks the maintainer helpers as a Python package. |
+| [`check_browsers.py`](tools/check_browsers.py) | Runs the real Chrome checks with a shared worker limit and separate logs. |
+| [`check_images.py`](tools/check_images.py) | Builds manual screenshots, compares reviewed references and writes image diffs. |
+| [`check_tests.py`](tools/check_tests.py) | Discovers regression tests, groups them and schedules units using saved timing hints. |
+| [`webquiz_assets.py`](tools/webquiz_assets.py) | Builds and validates the minified JavaScript and matching source map. |
+| [`webquiz_build.py`](tools/webquiz_build.py) | Generates documentation, themes and examples, coordinates screenshots and builds the PDF manuals. |
+| [`webquiz_cdn.py`](tools/webquiz_cdn.py) | Compares published assets with the checkout and exercises a generated quiz against them in Chrome. |
+| [`webquiz_dependencies.py`](tools/webquiz_dependencies.py) | Compares the pinned mathematics packages with upstream stable releases without changing their versions. |
+| [`webquiz_pages.py`](tools/webquiz_pages.py) | Builds and validates the static interactive manual and its assets for GitHub Pages. |
+| [`webquiz_release.py`](tools/webquiz_release.py) | Checks local and published release tags; it does not bump versions, create tags or push. |
 
 ## LaTeX code
 
@@ -674,20 +714,8 @@ LaTeX source for the online [WebQuiz](https://www.ctan.org/pkg/webquiz/) manual
 credits.tex  
 LaTeX source for the credits file
 
-makedoc  
-Compatibility alias for `./check_release docs`. Both use the shared Python
-documentation builder; use `./check_release docs --help` for its options.
-
 examples  
 directory of [WebQuiz](https://www.ctan.org/pkg/webquiz/) code snippets that are included in the manual
-
-`examples/check_images.py`
-
-Python script for rebuilding manual screenshots and comparing them with reviewed
-references. It uses Chrome, Pillow and NumPy; ImageMagick is needed for optional
-`--diff` output and its automatic image-viewer display. Use
-`./check_release images --help` for its full command-line
-interface; the standalone script remains available for compatibility.
 
 examples/\*.tex  
 LaTeX source files for manual. Use `./check_release --images` to automatically
@@ -723,7 +751,7 @@ For a direct single LaTeX pass from `doc`, use:
 
 ### Screenshot testing
 
-`doc/examples/check_images.py` compares each manual image with its
+[`tools/check_images.py`](tools/check_images.py) compares each manual image with its
 `*-good.png` reference. Existing `*-test.png` references are also accepted.
 The good images are reviewed renderings at a fixed scale of two pixels per CSS
 pixel; ordinary checking never replaces them. Missing references are reported as
@@ -842,75 +870,127 @@ reference with `--update-images`. A missing reference can be created with
 
 ## Tests
 
-`./check_release --tests` runs Python unittest discovery over
-`tests/test_*.py` in this checkout. These regression tests cover:
+Run the regression suite from the repository root:
 
-- `test_encoding.py`: Unicode encoding, feedback, grading, timers,
-  navigation and result submission. It also runs `encoding_runtime.cjs` in
-  Node.js with a simulated DOM.
-- `test_build_docs.py`: deterministic Markdown/man-page generation, metadata badges,
-  default settings, failed-build preservation and build ordering.
-- `test_manual.py`: manual compilation with Unicode listings, checkout precedence
-  and preservation of existing TeX search paths.
-- `test_pst2pdf.py`: failed/incomplete PSTricks conversion and safe filenames.
-- `test_check_images.py`: screenshot orchestration, reference preservation,
-  comparisons and ImageMagick diffs. Chrome and TeX are simulated.
-- `test_setup.py`: release checks, archive contents, maintenance commands and
-  development links, using isolated fixtures.
-- `test_latex.py`: named syntax cases from `tests/latex_cases.py`, including
-  the original 13 TeX reproductions under `tests/fixtures/latex/`, checked with
-  real LaTeX and TeX4ht in temporary directories.
-- `test_latex_constructs.py` and `test_latex_languages.py`: native matrices for
-  answers, choices, references, metadata, class options and all interface
-  languages, checking XML, quiz data and HTML. See the coverage map in
-  [tests/README](tests/README).
-- `test_tex_pipeline.py`: failed compiler runs and stale-output handling.
+```sh
+./check_release --tests -w 8
+```
 
-`--tests` includes the older syntax tests automatically. It needs
-`latex`, `pdflatex`, `latexmk`, `make4ht`, `kpsewhich` and Pandoc; missing required
-tools are reported as failures. Some optional integrations are skipped when
-their tools are unavailable. Manual screenshots are rebuilt separately with
-`./check_release --images`. Run the Chrome suite with `--browsers` as
-described in [tools/README.md](tools/README.md).
+This discovers `tests/test_*.py` and reports the following groups. The
+“Browser behaviour” group exercises JavaScript with Node.js and a simulated DOM;
+real Chrome checks are a separate action.
 
-Each regression group runs with up to eight worker processes by default.
-`--workers` (`-w`) sets the same limit for every group, image checks and the
-real Chrome suite (`--browsers`) in the same command. Choose a smaller count
-on a busy machine, or use one worker
-when debugging a failure:
+| Group | Main coverage |
+| --- | --- |
+| Browser behaviour | Encoding, grading, feedback, saved progress, timers, navigation, MathJax startup and source/minified JavaScript parity |
+| LaTeX and TeX4ht | Native syntax, constructs, languages, formatting, graphics, XML/DTD validation and compiler failure handling |
+| Settings and results | CLI/configuration precedence, author tools, recording, retries and results storage |
+| Conversion and publication | File handling, output directories, cleanup and preservation of working output after failure |
+| Appearance and documentation | Themes and contrast, translations, generated documentation, manual compilation and screenshot tooling |
+| Packaging and release | Metadata, release gates, CTAN archives, published-asset verification fixtures and dependency-version checks |
+| Other checks | Remaining modules, including platform-workflow and real-browser-runner orchestration regressions |
+
+The suite needs Python 3.12 or later, NumPy, Pillow and setuptools in the
+Python environment used to run it. Install Node.js for JavaScript checks,
+Pandoc for Markdown/man-page generation, and `xmllint` (libxml2) for DTD tests.
+Native tests need a TeX distribution providing `latex`, `pdflatex`, `make4ht`
+and `kpsewhich`; manual tests also need `latexmk`. Missing required tools fail
+explicitly. Dart Sass enables theme compilation/contrast tests; ImageMagick
+(`magick`) enables image-diff integration tests. Optional integrations, including
+some PSTricks checks, are skipped when their tools are unavailable.
+
+Each group uses up to eight worker processes by default. `--workers N` (`-w N`)
+sets the limit for every selected regression group, image stage and real Chrome
+suite in the same command. Groups and stages run in sequence. Use fewer workers
+on a busy machine, or one for serial debugging:
 
 ```sh
 ./check_release --tests --workers 2
 ./check_release --tests --workers 1
+./check_release --tests --browsers -w 8
 ```
 
-Full release checks accept the same option. Each group still reports one
-summary, with detailed failure output saved under `tests/.check-test-logs/`.
-Every selected test runs on each invocation; saved timings help order the
-dynamic worker queue on later runs.
-Cold LaTeX and TeX4ht runs still compile real fixtures; parallel workers do not
-remove that work. For screenshot comparisons alone, `--diff-images` reuses fresh
-captures and `--check-images` compares cached captures without running regression
-tests.
+Every selected test runs on each invocation. Saved durations in the ignored
+`tests/.check-test-logs/timings.json` guide the dynamic worker queue; they do not
+cache test results. Cold native runs still compile real fixtures. Failures retain
+the group's detailed output under `tests/.check-test-logs/`.
 
-Expected printable and HTML outcomes are defined together in the Python case
-catalogue. A successful printable document may still have an intentional HTML
-error, such as an unknown interface language or multiple correct single-choice
-answers. Tests check exit codes and a specific diagnostic, so an unrelated
-compiler failure cannot count as a passing negative test.
+For a smaller development loop, select a module with unittest:
 
-`tests/tester` discovers all native `test_latex*.py` modules and works from any
-directory. The standalone `.tex` inputs remain useful reproductions; separate
-`.expected` files are no longer needed. Update the reviewed Python expectations
-when intended behaviour changes.
+```sh
+python3 -B -m unittest discover -s tests -p test_settings_recovery.py -v
+python3 -B -m unittest discover -s tests -p test_setup.py -v
+python3 -B -m unittest discover -s tests -p test_encoding.py -v
+python3 -B -m unittest discover -s tests -p test_themes.py -v
+```
 
-For manual image generation, comparison and reference updates, see
+The first three use isolated fixtures without compiling TeX or opening Chrome;
+`test_setup.py` still needs Pandoc and setuptools, and `test_encoding.py` needs
+Node.js. `test_themes.py` compiles temporary CSS with Dart Sass. Screenshot-tool
+regressions in `test_check_images.py` mostly simulate Chrome and conversion, but
+also include real ImageMagick tests and a native shared-input conversion check
+when those tools are installed.
+
+To select a thematic group and retain its JSON timing report, use the grouped
+runner directly. `--group` is repeatable; `--jobs` (`-j`) sets its worker limit:
+
+```sh
+python3 -B tools/check_tests.py --group "LaTeX and TeX4ht" --jobs 8 --report /tmp/webquiz-tex-tests.json
+```
+
+The report records group, worker and scheduling-unit timings and skipped tests.
+The release wrapper uses a temporary JSON report; use the direct runner when
+you want to keep one.
+
+Native LaTeX cases are defined in `tests/latex_cases.py` and the
+`tests/fixtures/latex/` reproductions, with additional construct and language
+matrices in `test_latex*.py`. Expected printable and HTML outcomes are separate:
+a successful printable document can intentionally fail HTML conversion. Tests
+require the intended diagnostic and exit status, so an unrelated compiler failure
+cannot satisfy a negative case. Builds use the checkout's LaTeX files and keep
+their output and font caches in temporary directories. The convenience runner
+works from any directory and selects every `test_latex*.py` module:
+
+```sh
+/path/to/WebQuiz/tests/tester -v
+```
+
+Review changes to the Python expectations; there are no separate `.expected`
+files to regenerate. See [tests/README](tests/README) for the construct coverage
+map and individual test details.
+
+Run the grouped real Chrome checks separately, or combine them with `--tests`
+as shown above:
+
+```sh
+./check_release --browsers -w 8
+python3 -B tools/check_browsers.py --jobs 2 --only interface --only start-page
+uv run --script tests/browser_mathjax.py --output /tmp/webquiz-mathjax
+```
+
+These checks use XML fixtures and require `uv` and Chrome, without native
+TeX compilation. `uv` manages each script's Selenium dependency. Initial dependency,
+driver and verified asset downloads may need internet access. The grouped suite
+covers interface/accessibility, start pages, reloads, external marking, numerical
+dependencies, offline MathJax, author workflows and SCORM. Its logs, screenshots
+and JSON reports live under `tests/.check-test-logs/browsers/` unless the direct
+helper's `--output` selects another directory. Live CDN and upstream-version
+verification are separate release checks, independent of `--tests`.
+
+[Platform CI](.github/workflows/checks.yml) runs selected CLI and Chrome checks on
+Windows, macOS and Linux, and native `test_latex_additions.py` checks on macOS and
+Linux. It does not replace the complete local regression run.
+
+Manual screenshots are rebuilt and compared separately with
+`./check_release --images`. `--diff-images` reuses fresh captures and rebuilds
+stale ones; `--check-images` checks cached capture provenance and compares PNGs
+without TeX or Chrome. For generation, review and reference updates, see
 [Screenshot testing](#screenshot-testing). To check missing and unused manual
 images without starting a browser, run:
 
-    ./check_release docs --check-examples
-
-This checks the manual's image references without regenerating screenshots.
+```sh
+./check_release docs --check-examples
+```
 
 ##### Authors
 

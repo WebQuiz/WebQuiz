@@ -16,7 +16,6 @@ doc/examples/pst2pdf-*
 doc/examples/quiz-page-*.tex
 doc/examples/quizindex.js
 doc/examples/theme-*.tex
-doc/makedoc-*
 doc/webquiz-online-manual*x.svg
 doc/webquiz-online-manual.pdf
 doc/webquiz-online-manual/

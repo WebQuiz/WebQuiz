@@ -7,7 +7,7 @@
 #   version 3 or later. https://www.gnu.org/licenses/
 #
 #   This file is part of the WebQuiz system.
-#   <Andrew.Mathas@sydney.edu.au>
+#   <andrew.mathas@gmail.com>
 # ----------------------------------------------------------------------------
 
 include CHANGES.md CONTRIBUTORS.md LICENCE MANIFEST.in README.md pyproject.toml
@@ -15,9 +15,9 @@ include check_release
 recursive-include tools *.py *.md
 recursive-include webquiz *.py webquiz.dtd README-scripts
 exclude webquiz/mathquiz_sms.py
-recursive-include doc *.tex *.png *.md makedoc README-doc
+recursive-include doc *.tex *.png *.md README-doc
 include doc/.latexmkrc
-recursive-include doc/examples *.tex *.jpg check_images.py README-*
+recursive-include doc/examples *.tex *.jpg README-*
 recursive-include latex pgfsys*.def *.cfg *.cls *.lang *.code.tex webquiz.ini
 recursive-include css *.scss README
 include javascript/webquiz.js javascript/webquiz.min.js javascript/webquiz.min.js.map

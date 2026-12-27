@@ -10,7 +10,7 @@ r'''
 
     This file is part of the WebQuiz system.
 
-    <Andrew.Mathas@sydney.edu.au>
+    <andrew.mathas@gmail.com>
     <Donald.Taylor@sydney.edu.au>
 -----------------------------------------------------------------------------
 '''

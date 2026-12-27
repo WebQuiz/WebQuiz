@@ -7,7 +7,7 @@
 #     Distributed under the GNU General Public License (GPL), version 3 or later.
 #                   https://www.gnu.org/licenses/
 #     This file is part of the WebQuiz system.
-#     <Andrew.Mathas@sydney.edu.au>
+#     <andrew.mathas@gmail.com>
 # ------------------------------------------------------------------------------
 """Build a fresh static manual with matching assets, without installing WebQuiz."""
 

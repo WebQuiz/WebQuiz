@@ -10,7 +10,7 @@
 #
 #     This file is part of the WebQuiz system.
 #
-#     <Andrew.Mathas@sydney.edu.au>
+#     <andrew.mathas@gmail.com>
 # ------------------------------------------------------------------------------
 #
 
@@ -42,7 +42,7 @@ DEFAULT_WORKERS = 8
 sys.path.insert(0, str(ROOT))
 from tools import webquiz_build as docs
 from tools import webquiz_assets as assets
-METADATA_KEYS = {'program', 'version', 'authors', 'author_email', 'description',
+METADATA_KEYS = {'program', 'version', 'authors', 'author_email', 'email', 'description',
                  'license', 'url', 'copyright', 'release_date'}
 
 
@@ -276,7 +276,7 @@ def run_checked(command, directory=ROOT):
 
 def check_manual_images(directory=ROOT, jobs=None):
     jobs = DEFAULT_WORKERS if jobs is None else jobs
-    result = subprocess.run([sys.executable, 'doc/examples/check_images.py', '--check-only', '--summary', '--workers', str(jobs)],
+    result = subprocess.run([sys.executable, 'tools/check_images.py', '--check-only', '--summary', '--workers', str(jobs)],
                             cwd=directory, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     output = (result.stdout or '').strip()
     summary = re.search(r'(all \d+ passed|\d+ of \d+ failed)', output)
@@ -553,7 +553,7 @@ def check_release(directory=ROOT, skip_tests=False, skip_cdn=False, jobs=None):
     check('Package files', lambda: f'{len(distribution_files(directory))} files')
 
     def python_syntax():
-        sources = [directory / 'setup.py', directory / 'doc/examples/check_images.py']
+        sources = [directory / 'setup.py']
         sources.extend(sorted((directory / 'tools').glob('*.py')))
         sources.extend(sorted((directory / 'webquiz').glob('*.py')))
         for path in sources:
@@ -653,7 +653,7 @@ def build_ctan_package(directory=ROOT, minify=False):
                 raise ValueError('ZIP integrity check failed')
         configuration = temporary / 'webquiz.ctan'
         values = dict(contribution='webquiz', version=version, name=metadata['authors'],
-                      email=metadata['author_email'], summary=metadata['description'],
+                      email=metadata['email'], summary=metadata['description'],
                       directory='/macros/latex/contrib/webquiz', announce=metadata['description'],
                       notes='See README.md in webquiz', license='free', freeversion='gpl', file=archive_name)
         configuration.write_text(''.join(f'{key}={value}\n' for key, value in values.items()), encoding='utf-8')
@@ -935,7 +935,9 @@ def main(argv=None):
         setup(name=metadata['program'], version=metadata['version'],
               description=metadata['description'], long_description=(ROOT / 'README.md').read_text(encoding='utf-8'),
               long_description_content_type='text/markdown', author=metadata['authors'],
-              author_email=metadata['author_email'], url=metadata['url'], license=metadata['license'],
+              author_email=metadata['author_email'],
+              maintainer=metadata.get('name') or metadata['authors'], maintainer_email=metadata['email'],
+              url=metadata['url'], license=metadata['license'],
               packages=find_packages(exclude=('tools', 'tools.*')), package_dir={'': '.'},
               include_package_data=True, python_requires='>=3.12')
     return 0

@@ -10,7 +10,7 @@ r"""
 
     This file is part of the WebQuiz system.
 
-    <Andrew.Mathas@sydney.edu.au>
+    <andrew.mathas@gmail.com>
 ------------------------------------------------------------------------------
 
 Read WebQuiz configuration without loading TeX or conversion modules.

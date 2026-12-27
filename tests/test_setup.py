@@ -28,7 +28,8 @@ class SetupTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.metadata = dict(program='webquiz', version='1.2.3', authors='Example Author',
-                             author_email='example@example.invalid', description='A quiz',
+                             author_email='author@example.invalid', email='contact@example.invalid',
+                             description='A quiz',
                              license='GPL', url='https://example.invalid',
                              copyright='2004-2020 Example Author', release_date='2 November 2020 CET')
         for source, _ in build.STATIC_FILES:
@@ -65,7 +66,7 @@ if __name__ == '__main__':
 ''')
         self.write('webquiz/webquiz_console.py', 'def main():\n    pass\n')
         self.write('webquiz/webquiz_experimental.py', '# developer-only module; do not ship\n')
-        self.write('doc/examples/check_images.py', '# screenshot fixture\n')
+        self.write('tools/check_images.py', '# screenshot fixture\n')
         self.write('javascript/webquiz.js', 'console.log("fixture");\n')
         self.write('pyproject.toml', '''[project]
 name = "webquiz"
@@ -114,7 +115,7 @@ webquiz = "webquiz.webquiz_console:main"
                 return 'Title: WebQuiz - 1.2.3\nPages: 1\n'
             if command[0] == 'node':
                 return ''
-            if command[:2] == [sys.executable, 'doc/examples/check_images.py']:
+            if command[:2] == [sys.executable, 'tools/check_images.py']:
                 return 'Images checked\n'
             return self.real_checked(command, directory)
         patcher = patch.object(build, 'run_checked', side_effect=checked)
@@ -170,6 +171,29 @@ webquiz = "webquiz.webquiz_console:main"
             self.assertTrue(stat.S_ISLNK(link.external_attr >> 16))
             self.assertEqual(package.read(link), b'webquiz.py')
         self.assertIn('file=webquiz-1.2.3.zip\n', (self.root / 'webquiz.ctan').read_text())
+
+    def test_ctan_configuration_uses_package_contact_email(self):
+        with redirect_stdout(io.StringIO()):
+            build.build_ctan_package(self.root)
+        configuration = dict(line.split('=', 1) for line in
+                             (self.root / 'webquiz.ctan').read_text().splitlines())
+        self.assertEqual(configuration['email'], self.metadata['email'])
+        self.assertNotEqual(configuration['email'], self.metadata['author_email'])
+
+    def test_contact_email_is_required_even_when_author_email_exists(self):
+        for value in (None, ''):
+            with self.subTest(email=value):
+                if value is None:
+                    self.metadata.pop('email', None)
+                else:
+                    self.metadata['email'] = value
+                self.write_ini()
+                with self.assertRaisesRegex(ValueError, '^missing ini keys: email$'):
+                    build.read_metadata(self.root)
+                with self.assertRaisesRegex(ValueError, '^missing ini keys: email$'):
+                    build.build_ctan_package(self.root)
+                self.assertFalse((self.root / 'webquiz-1.2.3.zip').exists())
+                self.assertFalse((self.root / 'webquiz.ctan').exists())
 
     def test_online_cdn_failure_blocks_release_and_offline_checks_can_skip_it(self):
         self.cdn_check.side_effect = ValueError('old published JavaScript')
@@ -455,6 +479,7 @@ webquiz = "webquiz.webquiz_console:main"
                 options = {} if count == 8 else {'jobs': count}
                 self.assertEqual(build.check_manual_images(self.root, **options), 'all 1 passed')
             command = run.call_args.args[0]
+            self.assertEqual(command[:2], [sys.executable, 'tools/check_images.py'])
             self.assertEqual(command[command.index('--workers') + 1], str(count))
 
     def test_existing_links_are_idempotent_and_backups_are_preserved(self):
@@ -488,6 +513,26 @@ webquiz = "webquiz.webquiz_console:main"
 
 
 class PythonPackagingTests(unittest.TestCase):
+    def test_python_metadata_separates_author_from_package_contact(self):
+        metadata = dict(program='webquiz', version='1.2.3', authors='Example Author',
+                        author_email='author@example.invalid', email='contact@example.invalid',
+                        description='A quiz', url='https://example.invalid', license='GPL')
+        for name in ('Example Maintainer', '', None):
+            with self.subTest(name=name):
+                if name is None:
+                    metadata.pop('name', None)
+                else:
+                    metadata['name'] = name
+                with patch.object(build, 'read_metadata', return_value=metadata), \
+                        patch('setuptools.setup') as setup, \
+                        patch('setuptools.find_packages', return_value=['webquiz']):
+                    self.assertEqual(build.main(['egg_info']), 0)
+                options = setup.call_args.kwargs
+                self.assertEqual(options['author'], 'Example Author')
+                self.assertEqual(options['author_email'], 'author@example.invalid')
+                self.assertEqual(options['maintainer'], name or 'Example Author')
+                self.assertEqual(options['maintainer_email'], 'contact@example.invalid')
+
     def test_package_paths_are_relative_and_caller_directory_is_restored(self):
         calls = []
         def setup(**options):
@@ -753,7 +798,7 @@ class ReleaseOptionsTests(unittest.TestCase):
                  patch.object(build, 'release') as release, \
                  contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(build.main(['release', flag]), 0)
-                run.assert_called_once_with(['uv', 'run', '--script', str(ROOT / 'doc/examples/check_images.py'), '--force', '--diff', '--quiet', '--summary', '--no-open', '--workers', '8'],
+                run.assert_called_once_with(['uv', 'run', '--script', str(ROOT / 'tools/check_images.py'), '--force', '--diff', '--quiet', '--summary', '--no-open', '--workers', '8'],
                                             cwd=ROOT, check=False)
                 release.assert_not_called()
 

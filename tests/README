@@ -145,8 +145,8 @@ Use `./check_release images --help` for all backend controls, including
 the limit for images, every regression group and the real Chrome suite
 (--browsers), defaulting to eight.
 `--image-workers` provides an optional override for the image stage. The image and
-docs namespaces forward their arguments to the existing shared builders; `setup.py images`,
-`setup.py docs` and `doc/makedoc` remain compatible entry points. Run image
+docs namespaces forward their arguments to the shared builders, including
+`tools/check_images.py`; `setup.py images` and `setup.py docs` also use them. Run image
 filters and reference updates separately from `--manual`. Plain `-mi`
 rebuilds images once and saves diffs without opening viewers; request
 `--manual --diff-images` explicitly to display them. `-i --tests` reports failure if either
@@ -170,8 +170,9 @@ contexts, moved pages, CDN compatibility and progress across fresh encryption
 keys. test_content_signature.py also checks question-only edits with unchanged
 answers, and the visible text included in saved-progress invalidation.
 Grade data is independently checked for an answer-free public schema.
-Install the declared Python dependency before running the suite; settings/help
-and the standalone results receiver remain usable without it.
+The converter uses the standard library and bundled AES code. The regression
+suite additionally needs NumPy, Pillow and setuptools; browser-runtime tests
+use Node.js. There is no separate Python encryption package to install.
 
 CDN verification tests mock HTTP responses and do not contact the network or
 start Chrome. The online release check is separate:

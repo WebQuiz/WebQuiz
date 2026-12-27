@@ -9,7 +9,7 @@ r"""
 
     This file is part of the WebQuiz system.
 
-    <Andrew.Mathas@sydney.edu.au>
+    <andrew.mathas@gmail.com>
 ------------------------------------------------------------------------------
 
 WebQuiz maintainer tools; not part of the installed quiz converter.

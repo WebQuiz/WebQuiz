@@ -7,7 +7,7 @@
 #   version 3 or later. https://www.gnu.org/licenses/
 #
 #   This file is part of the WebQuiz system.
-#   <Andrew.Mathas@sydney.edu.au>
+#   <andrew.mathas@gmail.com>
 # ----------------------------------------------------------------------------
 
 [project]
@@ -17,7 +17,8 @@ description = "A LaTeX package for writing online quizzes"
 requires-python = ">=3.12"
 dependencies = []
 readme = "README.md"
-authors = [{name = "Andrew Mathas", email = "andrew.mathas@gmail.com"}]
+# Author and maintainer identities are supplied from latex/webquiz.ini by setup.py.
+dynamic = ["authors", "maintainers"]
 keywords = [
   "LaTeX",
   "quiz",

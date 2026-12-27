@@ -9,7 +9,7 @@
 %
 %   This file is part of the WebQuiz system.
 %
-%   <Andrew.Mathas@sydney.edu.au>
+%   <andrew.mathas@gmail.com>
 % ----------------------------------------------------------------------
 
 \NeedsTeXFormat{LaTeX2e}[2020/10/01]

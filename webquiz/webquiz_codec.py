@@ -11,7 +11,7 @@ r"""
 
     This file is part of the WebQuiz system.
 
-    <Andrew.Mathas@sydney.edu.au>
+    <andrew.mathas@gmail.com>
 ------------------------------------------------------------------------------
 
 Browser-marked specifications are encrypted with a fresh AES-GCM key. The key

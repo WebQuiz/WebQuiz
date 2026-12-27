@@ -8,7 +8,7 @@
     version 3 or later: https://www.gnu.org/licenses/gpl-3.0.html
 
     This file is part of the WebQuiz system.
-    <Andrew.Mathas@sydney.edu.au>
+    <andrew.mathas@gmail.com>
 
     Quiz text and feedback are HTML/MathML inside CDATA sections. Metadata
     (including titles and discussion headings) can also contain TeX4ht inline

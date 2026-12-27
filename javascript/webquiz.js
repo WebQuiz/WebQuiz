@@ -8,7 +8,7 @@
  *               http://www.gnu.org/licenses/
  *
  *   This file is part of the WebQuiz system.
- *   <Andrew.Mathas@sydney.edu.au>
+ *   <andrew.mathas@gmail.com>
  *
  * ----------------------------------------------------------------------
  *   Partly based on earlier code by Donald Taylor

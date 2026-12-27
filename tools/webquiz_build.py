@@ -10,11 +10,11 @@
 #
 #     This file is part of the WebQuiz system.
 #
-#     <Andrew.Mathas@sydney.edu.au>
+#     <andrew.mathas@gmail.com>
 # ------------------------------------------------------------------------------
 #
 
-"""Documentation builds shared by setup.py and the standalone doc/makedoc command.
+"""Documentation builds shared by check_release and setup.py docs.
 
 Build dependencies stay here; the quiz converter does not import this module.
 """
@@ -57,7 +57,7 @@ def source_header(filename, description, prefix):
         "",
         "    This file is part of the WebQuiz system.",
         "",
-        "    <Andrew.Mathas@sydney.edu.au>",
+        "    <andrew.mathas@gmail.com>",
         "-" * 78,
     ]
     return "\n".join(prefix + (" " + line if line else "") for line in lines) + "\n"
@@ -248,7 +248,7 @@ def image_command(root, arguments):
         "uv",
         "run",
         "--script",
-        str(Path(root) / "doc/examples/check_images.py"),
+        str(Path(root) / "tools/check_images.py"),
         *arguments,
     ]
 

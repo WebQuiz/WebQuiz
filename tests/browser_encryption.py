@@ -11,7 +11,7 @@
 #     version 3 or later. https://www.gnu.org/licenses/
 #
 #     This file is part of the WebQuiz system.
-#     <Andrew.Mathas@sydney.edu.au>
+#     <andrew.mathas@gmail.com>
 # ------------------------------------------------------------------------------
 """Check encrypted quiz loading, portability, tampering and actual HTTP failure.
 

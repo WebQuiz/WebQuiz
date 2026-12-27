@@ -9,7 +9,7 @@ rem     version 3 or later: https://www.gnu.org/licenses/gpl-3.0.html
 rem
 rem     This file is part of the WebQuiz system.
 rem
-rem     Andrew.Mathas@sydney.edu.au
+rem     andrew.mathas@gmail.com
 rem ------------------------------------------------------------------------------
 
 rem WebQuiz batch file to find and launch python executable

@@ -9,7 +9,7 @@ r"""
     version 3 or later. https://www.gnu.org/licenses/
 
     This file is part of the WebQuiz system.
-    <Andrew.Mathas@sydney.edu.au>
+    <andrew.mathas@gmail.com>
 ------------------------------------------------------------------------------
 
 These tests follow public LaTeX spelling through TeX4ht XML into the published

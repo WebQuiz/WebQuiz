@@ -14,7 +14,7 @@
 #
 #     This file is part of the WebQuiz system.
 #
-#     <Andrew.Mathas@sydney.edu.au>
+#     <andrew.mathas@gmail.com>
 # ------------------------------------------------------------------------------
 
 """Build manual screenshots and compare them with *-good.png reference images.
@@ -58,8 +58,8 @@ from urllib.parse import quote, unquote, urljoin, urlsplit
 import numpy
 from PIL import Image, ImageChops, ImageDraw, ImageFont
 
-EXAMPLES_DIR = Path(__file__).resolve().parent
-ROOT = EXAMPLES_DIR.parents[1]
+ROOT = Path(__file__).resolve().parents[1]
+EXAMPLES_DIR = ROOT / 'doc/examples'
 sys.path.insert(0, str(ROOT / 'webquiz'))
 EXAMPLES_URL = "http://localhost/WebQuiz/doc/examples"
 PIXEL_TOLERANCE = 8
@@ -859,7 +859,7 @@ def author_inputs(examples, selected=()):
                     or (folder == examples and path.stem in source_names and path.suffix.lower() == '.pdf')
                     or (len(relative.parts) == 2 and relative.parts[0] in source_names
                         and name in {relative.parts[0] + '.css', 'quizindex.js'})
-                    or (folder == examples and name in {'check_images.py', 'capture.webquizrc'})
+                    or (folder == examples and name == 'capture.webquizrc')
                     or (folder == examples and name == 'quizindex.js'
                         and (examples / 'quizindex-example.js').is_file())
                     or not path.is_file()):

@@ -9,11 +9,27 @@ Distributed under the terms of the GNU General Public License (GPL),
 version 3 or later. https://www.gnu.org/licenses/
 
 This file is part of the WebQuiz system.
-<Andrew.Mathas@sydney.edu.au>
+<andrew.mathas@gmail.com>
 ============================================================================
 -->
 
 # WebQuiz Changes
+
+## Version 6.0.0-r8:
+
+- adds `mulberry` (stone, rose and burgundy), `apricot` (dark petrol and apricot)
+  and `charcoal` (dark grey with lime outlines) from supplied colour references;
+  old documents and settings using `earthy` now warn and select `default`
+- brightens the default canvas to a custom pale cream inspired by paperbark,
+  retaining its brown text, ivory panel and filled brown actions
+- refines the darkred theme and maintains matching browser-selected palettes
+- separates personal author attribution from the package contact address
+- moves screenshot maintenance into `tools/` and retires the obsolete
+  documentation wrapper and cached example lists
+- updates developer documentation for all Python modules, maintainer tools,
+  tests, image comparisons and CTAN preparation
+- orders CTAN ZIP entries by path and corrects the web-assets README location
+- schedules native regression work using saved timing hints while running every test
 
 ## Version 6.0.0-r7:
 
@@ -29,12 +45,7 @@ This file is part of the WebQuiz system.
 - adds compact reader settings for colours, text size, line spacing and spacious
   layouts, remembered across quizzes; `thememenu=false` hides only the colour control
 - adds the `contrast` and `darkcontrast` themes
-- adds `mulberry` (stone, rose and burgundy), `apricot` (dark petrol and apricot)
-  and `charcoal` (dark grey with lime outlines) from supplied colour references;
-  old documents and settings using `earthy` now warn and select `default`
-- brightens the default canvas to a custom pale cream inspired by paperbark,
-  retaining its brown text, ivory panel and filled brown actions
-- refines colour themes using published Radix palettes, retaining distinct
+- refines six colour themes using published Radix palettes, retaining distinct
   hue families and readable action controls
 - provides direct image comparison and update commands, opens labelled visual
   diffs, and reuses fresh captures instead of rebuilding every example

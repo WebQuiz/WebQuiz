@@ -14,7 +14,7 @@
 #
 #     This file is part of the WebQuiz system.
 #
-#     <Andrew.Mathas@sydney.edu.au>
+#     <andrew.mathas@gmail.com>
 # ------------------------------------------------------------------------------
 
 """Verify published WebQuiz assets and exercise them with the local generator.

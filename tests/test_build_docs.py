@@ -8,9 +8,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 from tools import webquiz_build as docs
 
@@ -273,8 +272,11 @@ class DocumentationEntryPointTests(unittest.TestCase):
 
     def test_image_child_sigint_uses_the_same_cancellation_status(self):
         result = subprocess.CompletedProcess([], -2)
-        with patch.object(docs.subprocess, 'run', return_value=result):
-            self.assertEqual(docs.build_images(self.root), 130)
+        with patch.object(docs.subprocess, 'run', return_value=result) as run:
+            self.assertEqual(docs.build_images(self.root, ['--diff', 'name with spaces']), 130)
+        run.assert_called_once_with(
+            ['uv', 'run', '--script', str(self.root / 'tools/check_images.py'),
+             '--diff', 'name with spaces'], cwd=self.root, check=False)
 
     def test_interrupted_images_prevent_later_documentation_builds(self):
         with patch.object(docs, 'build_images', return_value=130), \
@@ -282,20 +284,22 @@ class DocumentationEntryPointTests(unittest.TestCase):
             self.assertEqual(docs.main(['--images', '--pdf', '--online-manual'], root=self.root), 130)
         pdf.assert_not_called()
 
-    def test_makedoc_forwards_arguments_to_setup_docs(self):
-        main = Mock(return_value=0)
-        with patch.dict(sys.modules, {'setup': SimpleNamespace(main=main)}), \
-             patch.object(sys, 'argv', ['makedoc', '--online-manual', '--quiet']), \
-             patch.object(sys, 'path', list(sys.path)):
-            with self.assertRaises(SystemExit) as result:
-                runpy.run_path(str(self.root / 'doc/makedoc'), run_name='__main__')
-        self.assertEqual(result.exception.code, 0)
-        main.assert_called_once_with(['docs', '--online-manual', '--quiet'])
+    def test_setup_docs_forwards_arguments_and_exit_status(self):
+        for status in (0, 1, 130):
+            with self.subTest(status=status), \
+                 patch.object(docs, 'main', return_value=status) as main, \
+                 patch.object(sys, 'argv', ['setup.py', 'docs', '--online-manual', '--quiet']), \
+                 patch.object(sys, 'path', list(sys.path)):
+                with self.assertRaises(SystemExit) as result:
+                    runpy.run_path(str(self.root / 'setup.py'), run_name='__main__')
+            self.assertEqual(result.exception.code, status)
+            main.assert_called_once_with(['--online-manual', '--quiet'], root=self.root)
 
-    def test_makedoc_help_works_outside_the_repository(self):
+    def test_setup_docs_help_works_outside_the_repository(self):
         with tempfile.TemporaryDirectory(prefix='webquiz-entry-test-') as directory:
-            result = subprocess.run([sys.executable, str(self.root / 'doc/makedoc'), '--help'],
-                                    cwd=directory, text=True, capture_output=True, timeout=30)
+            result = subprocess.run([sys.executable, '-B', str(self.root / 'setup.py'), 'docs', '--help'],
+                                    cwd=directory, text=True, capture_output=True, timeout=30,
+                                    env={**os.environ, 'PYTHONDONTWRITEBYTECODE': '1'})
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('--online-manual', result.stdout)
         self.assertIn('--images', result.stdout)

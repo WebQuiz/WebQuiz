@@ -45,11 +45,9 @@ class ManualTests(unittest.TestCase):
             (doc / 'examples').mkdir()
             shutil.copytree(ROOT / 'latex', project / 'latex')
             shutil.copytree(ROOT / 'tools', project / 'tools', ignore=shutil.ignore_patterns('__pycache__'))
-            # makedoc is a compatibility wrapper around setup.py docs, so its
-            # isolated checkout must contain that entry point too.
+            # Exercise setup.py docs from a complete isolated checkout.
             shutil.copy2(ROOT / 'setup.py', project / 'setup.py')
-            for name in ('makedoc', '.latexmkrc'):
-                shutil.copy2(ROOT / 'doc' / name, doc / name)
+            shutil.copy2(ROOT / 'doc/.latexmkrc', doc / '.latexmkrc')
             shutil.copy2(ROOT / 'doc/examples/french.tex', doc / 'examples/french.tex')
             (doc / 'header-test.usage').write_text(
                 '# Copyright (C) Header sentinel\n# GNU General Public License\n'
@@ -73,10 +71,10 @@ class ManualTests(unittest.TestCase):
                        TEXMFVAR=str(Path(temporary) / 'texmf-var'),
                        TEXMFCONFIG=str(Path(temporary) / 'texmf-config'),
                        VARTEXFONTS=str(Path(temporary) / 'fonts'))
-            # Exercise latexmkrc directly before the wrapper's explicit environment.
+            # Exercise latexmkrc directly before the shared builder's explicit environment.
             commands = [(['latexmk', '-pdf', '-interaction=nonstopmode', '-halt-on-error',
                           '-recorder', 'webquiz.tex'], doc),
-                        ([sys.executable, str(doc / 'makedoc'), '--pdf'], Path(temporary))]
+                        ([sys.executable, '-B', str(project / 'setup.py'), 'docs', '--pdf'], Path(temporary))]
             for command, cwd in commands:
                 with self.subTest(command=command[0]):
                     result = subprocess.run(command, cwd=cwd, env=env, text=True, errors='replace',
@@ -102,7 +100,7 @@ class ManualTests(unittest.TestCase):
                         for hidden in ('Header sentinel', 'GNU General Public License',
                                        'WebQuizBodyStart', 'WebQuizBodyEnd'):
                             self.assertNotIn(hidden, rendered.stdout)
-                    # Force the wrapper to run TeX as well, rather than accepting
+                    # Force setup.py docs to run TeX as well, rather than accepting
                     # latexmk's cached output from the direct invocation.
                     (doc / 'webquiz.pdf').unlink()
 

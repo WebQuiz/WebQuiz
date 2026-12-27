@@ -7,7 +7,7 @@
   version 3 or later. https://www.gnu.org/licenses/
 
   This file is part of the WebQuiz system.
-  <Andrew.Mathas@sydney.edu.au>
+  <andrew.mathas@gmail.com>
 ----------------------------------------------------------------------------
 
 WebQuiz documentation
@@ -83,6 +83,7 @@ the docs namespace keeps -t for themes.
 
 Use ./check_release images --help for the complete image interface, including
 workers, thresholds and scale. The namespaces forward arguments to the same
-builders used by setup.py docs/images; doc/makedoc remains a compatibility alias
-for the docs builder. Release-level --check-only still performs full release
+builders used by setup.py docs/images. The image checker lives in
+tools/check_images.py; sources, screenshots, reference images, logs and capture
+cache remain in doc/examples/. Release-level --check-only still performs full release
 validation; use --check-images for cached screenshot comparison.

@@ -9,7 +9,7 @@
 #     Copyright (C) Andrew Mathas, University of Sydney
 #     Distributed under the GNU General Public License, version 3 or later.
 #     This file is part of the WebQuiz system.
-#     <Andrew.Mathas@sydney.edu.au>
+#     <andrew.mathas@gmail.com>
 # ------------------------------------------------------------------------------
 """Check the published manual, including MathJax errors in questions and feedback."""
 import argparse
