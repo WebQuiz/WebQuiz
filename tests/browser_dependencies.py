@@ -21,11 +21,8 @@ from selenium.webdriver.support.ui import WebDriverWait
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'webquiz'))
 from webquiz_config import DEFAULT_MATHJS_URL as MATHJS_URL
-ACCELERATE_REQUEST_TIMEOUT = """
-const originalSetTimeout = window.setTimeout;
-window.setTimeout = (f, ms, ...args) =>
-    originalSetTimeout(f, ms === 30000 ? 500 : ms, ...args);
-"""
+# Exercise the real 30-second dependency deadline, allowing browser/CI grace.
+BROWSER_WAIT_SECONDS = 45
 
 
 class DependencyRequestHandler(SimpleHTTPRequestHandler):
@@ -106,17 +103,12 @@ def make_driver():
                      '--ignore-certificate-errors', '--no-first-run']:
         options.add_argument(argument)
     driver = webdriver.Chrome(options=options)
-    driver.set_page_load_timeout(6)
-    # Preserve the production 30s bound, but accelerate only that timer for this
-    # regression. The stalled script itself never responds.
-    driver.execute_cdp_cmd('Page.addScriptToEvaluateOnNewDocument', {
-        'source': ACCELERATE_REQUEST_TIMEOUT,
-    })
+    driver.set_page_load_timeout(BROWSER_WAIT_SECONDS)
     return driver
 
 
 def wait_for_status(driver, status):
-    WebDriverWait(driver, 5).until(lambda browser: browser.execute_script(
+    WebDriverWait(driver, BROWSER_WAIT_SECONDS).until(lambda browser: browser.execute_script(
         'return document.documentElement.dataset.webquizStatus === arguments[0]', status))
 
 

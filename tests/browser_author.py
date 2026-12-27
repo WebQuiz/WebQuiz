@@ -41,6 +41,16 @@ spec=importlib.util.spec_from_file_location('author_browser_settings',ROOT/'webq
 cli=importlib.util.module_from_spec(spec);spec.loader.exec_module(cli)
 
 
+def wait_watched_title(driver, expected):
+    # A watched save replaces the whole document. Read readiness and title in
+    # one browser command, without carrying a WebElement across that reload.
+    WebDriverWait(driver, 15).until(lambda browser: browser.execute_script("""
+        const title = document.querySelector('.quiz-title');
+        return document.documentElement.dataset.webquizStatus === 'webquiz_initialised'
+            && title !== null && title.textContent.trim() === arguments[0];
+    """, expected))
+
+
 def run(output, cache=None, watch_only=False):
     output.mkdir(parents=True,exist_ok=True)
     reports=[]
@@ -117,9 +127,9 @@ def run(output, cache=None, watch_only=False):
                     if title=='Recovered version':
                         source.write_text('<webquiz><broken>')
                         wait_line('Rebuild failed')
-                        assert driver.find_element(By.CSS_SELECTOR,'.quiz-title').text=='Saved version'
+                        wait_watched_title(driver,'Saved version')
                     source.write_text(content(title));wait_line('Preview updated.')
-                    WebDriverWait(driver,15).until(lambda d:d.find_element(By.CSS_SELECTOR,'.quiz-title').text==title)
+                    wait_watched_title(driver,title)
                 reports.append('Watched saves rebuild and reload on one URL; invalid edits preserve the previous preview and recover after correction')
                 driver.save_screenshot(str(output/'watched-preview.png'))
             finally:
