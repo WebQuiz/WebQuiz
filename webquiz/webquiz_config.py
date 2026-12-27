@@ -33,8 +33,9 @@ DEFAULT_MATHJS_URL = 'https://cdnjs.cloudflare.com/ajax/libs/mathjs/5.4.0/math.m
 
 
 # The compiled css/webquiz-*.css files; tests/test_themes.py keeps these in step.
-THEMES = ('blue', 'contrast', 'darkblue', 'darkcontrast', 'darkred', 'default',
-          'earthy', 'fresh', 'light', 'lively', 'muted', 'sleek', 'spring', 'vibrant')
+THEMES = ('apricot', 'blue', 'charcoal', 'contrast', 'darkblue', 'darkcontrast',
+          'darkred', 'default', 'fresh', 'light', 'lively', 'mulberry', 'muted',
+          'sleek', 'spring', 'vibrant')
 
 
 def suggestion(value, choices):
@@ -96,6 +97,9 @@ def validate_setting(key, value, definition):
         if normalised not in aliases:
             raise ValueError('store must be local or session')
         value = aliases[normalised]
+    if key == 'theme' and value == 'earthy':
+        warnings.warn('theme earthy is deprecated; use default', UserWarning, stacklevel=2)
+        value = 'default'
     if key == 'marking_mode':
         value = validate_marking_mode(value)
     if key == 'api_directory' and not str(value).strip():

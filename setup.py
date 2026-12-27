@@ -44,6 +44,19 @@ from tools import webquiz_build as docs
 from tools import webquiz_assets as assets
 METADATA_KEYS = {'program', 'version', 'authors', 'author_email', 'description',
                  'license', 'url', 'copyright', 'release_date'}
+
+
+class AlphabeticalHelpFormatter(argparse.HelpFormatter):
+    """List option descriptions by long name, retaining argparse's usage groups."""
+
+    def add_arguments(self, actions):
+        def option_name(action):
+            names = [name for name in action.option_strings if name.startswith('--')]
+            return (names[0].removeprefix('--') if names else action.dest).casefold()
+
+        super().add_arguments(sorted(actions, key=option_name))
+
+
 # The CTAN runtime is standalone; Python-package launchers and experiments
 # must not enter the upload merely because their filenames share a prefix.
 RUNTIME_SCRIPTS = (
@@ -62,7 +75,7 @@ STATIC_FILES = (
     ('javascript/webquiz.js', 'scripts/www/javascript/webquiz.js'),
     ('javascript/webquiz.min.js', 'scripts/www/javascript/webquiz.min.js'),
     ('javascript/webquiz.min.js.map', 'scripts/www/javascript/webquiz.min.js.map'),
-    ('doc/examples/README-www-examples', 'scripts/www/README.examples'),
+    ('doc/examples/README-www-examples', 'scripts/www/README'),
     ('doc/README-doc', 'doc/README'),
     ('doc/examples/README-examples', 'doc/examples/README'),
     ('doc/webquiz.tex', 'doc/webquiz.tex'),
@@ -622,16 +635,19 @@ def build_ctan_package(directory=ROOT, minify=False):
         temporary = Path(temporary)
         archive = temporary / archive_name
         with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED) as package:
-            for source, target in files:
+            entries = [*files, (None, 'webquiz/scripts/webquiz')]
+            for source, target in sorted(entries, key=lambda entry: entry[1]):
+                if source is None:
+                    link = zipfile.ZipInfo(target)
+                    link.create_system = 3
+                    link.external_attr = (stat.S_IFLNK | 0o755) << 16
+                    package.writestr(link, 'webquiz.py')
+                    continue
                 before = source.stat()
                 package.write(source, target)
                 after = source.stat()
                 if (before.st_mtime_ns, before.st_size, before.st_ino) != (after.st_mtime_ns, after.st_size, after.st_ino):
                     raise OSError(f'{source} changed while packaging; wait for its writer to finish')
-            link = zipfile.ZipInfo('webquiz/scripts/webquiz')
-            link.create_system = 3
-            link.external_attr = (stat.S_IFLNK | 0o755) << 16
-            package.writestr(link, 'webquiz.py')
         with zipfile.ZipFile(archive) as package:
             if package.testzip() is not None:
                 raise ValueError('ZIP integrity check failed')
@@ -729,7 +745,8 @@ def main(argv=None):
         return docs.build_images(ROOT, argv[1:])
     if command in ('release', 'ctan', 'develop'):
         parser = argparse.ArgumentParser(prog='check_release' if command == 'release' else f'{Path(__file__).name} {command}',
-                                         description=__doc__, allow_abbrev=True)
+                                         description=__doc__, allow_abbrev=True,
+                                         formatter_class=AlphabeticalHelpFormatter)
         if command == 'develop':
             parser.add_argument('--texmf', type=Path, help='TeX tree (default: TEXMFHOME)')
             parser.add_argument('--bindir', type=Path, help='directory for the executable link')

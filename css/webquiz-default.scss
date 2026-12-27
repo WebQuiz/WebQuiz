@@ -17,16 +17,28 @@
 @use "sass:color";
 
 // Warm brown on soft ivory.
-// The shared stylesheet derives controls and status surfaces from this palette.
+// Retain the original text, ivory panel and heading colours.
 $theme-Text:       #332b25;
 $theme-BackGround: #fffdfa;
 $theme-Heading:    #79543d;
-// Preserve the familiar default while the other themes use stronger canvases.
+// Filled actions use published Radix Brown11 and Brown12 sRGB values.
+// Source: https://github.com/radix-ui/colors/blob/main/src/light.ts#L1232-L1245
+// A pale paperbark-inspired cream brightens the canvas.
+$theme-Surface:          #faf5ea;
+$theme-ButtonBackground: #815e46;
+$theme-ButtonHover:      #3e332e;
+$theme-ButtonText:       $theme-BackGround;
+$theme-ButtonBorder:     $theme-ButtonBackground;
 $theme-Muted:      color.mix($theme-Text, $theme-BackGround, 75%);
 
 @use "webquiz" as * with (
     $Text: $theme-Text,
     $BackGround: $theme-BackGround,
     $Heading: $theme-Heading,
-    $Muted: $theme-Muted
+    $Muted: $theme-Muted,
+    $Surface: $theme-Surface,
+    $ButtonBackground: $theme-ButtonBackground,
+    $ButtonHover: $theme-ButtonHover,
+    $ButtonText: $theme-ButtonText,
+    $ButtonBorder: $theme-ButtonBorder
 );

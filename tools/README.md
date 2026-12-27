@@ -109,7 +109,7 @@ archive.
 
 Every regression group uses up to eight worker processes by default. Each worker
 loads its tests afresh and keeps its own captured output.
-`./check_release --tests --workers 1` runs groups serially for debugging;
+`./check_release --tests --workers 1` runs each group with one worker for debugging;
 `--workers N` (`-w N`) also applies to image stages, the real Chrome suite
 (`--browsers`) and full release checks.
 Cold LaTeX runs still compile real fixtures. For cached screenshot comparisons
@@ -120,9 +120,13 @@ only stale captures and display changes. To run just the native group:
 python3 -B tools/check_tests.py --group "LaTeX and TeX4ht" --jobs 8 --report /tmp/webquiz-tex-tests.json
 ```
 
-The JSON report includes each group's elapsed time, worker count and skipped
-tests. Console output remains grouped, and failure logs include output from
-all workers and their child processes.
+Workers take independent methods or whole classes from a dynamic queue;
+shared class fixtures stay together. Previous unit durations in the ignored
+`tests/.check-test-logs/timings.json` file guide longest-first ordering on later
+runs. Every selected test still runs. The JSON report includes group elapsed
+times, worker counts, skipped tests, unit durations and worker active totals.
+Console output remains grouped, and failure logs include output from all
+workers and their child processes.
 
 `webquiz_pages.py` builds the interactive manual in `build/pages`, using
 fresh TeX4ht output and copies of the matching JavaScript source, minified runtime, source map and compiled themes.
@@ -137,13 +141,19 @@ These helpers are included in Python source distributions, but are excluded
 from the installed Python package and the CTAN runtime archive. `build/` is
 reserved for generated packaging output.
 
-## Release tags
+## Release tags and archives
 
 `webquiz_release.py` checks the release tags for `./check_release`, which never
-changes the version: tag each release with `git bump` first. The tag `vX.Y.Z`
-for the INI version must be the latest release tag and HEAD must be its commit,
-with nothing committed or changed after it. Online checks also require the same
-tag on `origin`; `--skip-cdn` skips only that comparison.
+changes the version. Normal validation requires a stable `X.Y.Z` version, with
+its latest tag `vX.Y.Z` at clean HEAD. Finalise version/date metadata before
+rebuilding the runtime, screenshots and manuals. If a version helper tags
+immediately, changed tracked build outputs require a commit and a refresh of
+the owned, still-unpublished local tag before validation or pushing.
+See [Preparing a CTAN release](../README.md#preparing-a-ctan-release) for the
+build order and the checked/unchecked ZIP commands. Neither path uploads files.
+Online checks also require the same tag on `origin`;
+`--check-only --skip-cdn` retains local tag checks while skipping the online
+tag comparison, CDN and dependency-freshness checks.
 
 `tests/test_release_tags.py` checks this against temporary local repositories
 and bare remotes. Tests never push to GitHub.

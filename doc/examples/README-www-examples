@@ -1,5 +1,5 @@
 ----------------------------------------------------------------------------
-  WebQuiz | Published quiz example documentation
+  WebQuiz | Static web asset documentation
 ----------------------------------------------------------------------------
   Copyright (C) Andrew Mathas, University of Sydney
 
@@ -24,6 +24,11 @@ select its URL when converting a quiz, for example:
 
 Upload the generated quiz HTML and its complete resource directory together.
 Deploy matching CSS and JavaScript when upgrading existing quizzes.
+
+Quiz pages load javascript/webquiz.min.js. The readable webquiz.js is supplied
+for inspection and modification. The webquiz.min.js.map source map lets browser
+debugging tools relate minified code to the original source; it is optional for
+running a quiz. All three files are included in the package.
 
 The example quiz sources are supplied in the package's doc/examples directory,
 and the online manual source is doc/webquiz-online-manual.tex. Use texdoc webquiz

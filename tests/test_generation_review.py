@@ -23,6 +23,54 @@ XML = '''<webquiz><title>Review</title><question><text>One plus one?</text>
 
 
 class GenerationReviewTests(unittest.TestCase):
+    def test_registered_themes_work_in_rc_files_and_document_stylesheets(self):
+        from webquiz_config import THEMES
+        self.assertNotIn('earthy', THEMES)
+        for theme in ('mulberry', 'apricot', 'charcoal'):
+            self.assertIn(theme, THEMES)
+            for origin in ('rc', 'document'):
+                with self.subTest(theme=theme, origin=origin):
+                    self.check_theme_generation(theme, origin, theme)
+
+    def test_retired_earthy_theme_migrates_rc_files_and_source_documents(self):
+        for origin in ('rc', 'document'):
+            with self.subTest(origin=origin), \
+                 self.assertWarnsRegex(UserWarning, 'theme earthy is deprecated; use default'):
+                self.check_theme_generation('earthy', origin, 'default')
+
+    def check_theme_generation(self, theme, origin, expected):
+        from webquiz_layout import write_web_page
+        with tempfile.TemporaryDirectory() as temporary, chdir(temporary):
+            config = settings()
+            xml = XML
+            if origin == 'rc':
+                Path('settings').write_text('theme = ' + theme + '\n')
+                config.read_webquizrc(Path('settings'))
+            else:
+                xml = XML.replace('<webquiz>', '<webquiz theme="' + theme + '">', 1)
+            Path('quiz.xml').write_text(xml)
+            maker = webquiz_makequiz.MakeWebQuiz('quiz', 'quiz.xml',
+                SimpleNamespace(write_web_page=write_web_page), config,
+                webquiz_util.MetaData(ROOT / 'latex/webquiz.ini'))
+            self.assertEqual(maker.quiz.theme, expected)
+            html = Path('quiz.html').read_text()
+            self.assertIn('/css/webquiz-' + expected + '.css', html)
+            if theme != expected:
+                self.assertNotIn('/css/webquiz-' + theme + '.css', html)
+
+    def test_unknown_theme_still_errors_by_default_and_warns_for_custom_assets(self):
+        maker = webquiz_makequiz.MakeWebQuiz.__new__(webquiz_makequiz.MakeWebQuiz)
+        maker.quiz = SimpleNamespace(theme='bleu', question_list=[])
+        maker.settings = SimpleNamespace(origins={}, cli_overrides={})
+        with patch.object(maker, 'webquiz_error', side_effect=RuntimeError('rejected')) as error, \
+             self.assertRaisesRegex(RuntimeError, 'rejected'):
+            maker.check_author_values()
+        self.assertIn('unknown theme "bleu". Did you mean blue?', error.call_args.args[0])
+        maker.settings.origins['webquiz_url'] = 'rc'
+        with patch.object(webquiz_util, 'webquiz_warning') as warning:
+            maker.check_author_values()
+        self.assertIn('unknown theme "bleu". Did you mean blue?', warning.call_args.args[0])
+
     def test_explicit_rcfile_supplies_defaults_but_cli_flags_win(self):
         with tempfile.TemporaryDirectory() as temporary, chdir(temporary):
             Path('quiz.xml').write_text(XML)

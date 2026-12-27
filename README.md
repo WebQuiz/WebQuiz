@@ -16,6 +16,9 @@ _package from_ [ctan](https://www.ctan.org/).
 This README file explains how the different components of the development
 version of [WebQuiz](https://www.ctan.org/pkg/webquiz/) are organised.
 
+For checkout maintenance, start with [Running checks](#running-checks) or
+[Preparing a CTAN release](#preparing-a-ctan-release).
+
 [WebQuiz](https://www.ctan.org/pkg/webquiz/) makes it possible to use [LaTeX](https://www.latex-project.org/) to write interactive web based
 quizzes. The quizzes are first written in [LaTeX](https://www.latex-project.org/) and then converted into
 HTML files using [WebQuiz](https://www.ctan.org/pkg/webquiz/), which is written in [Python3](https://www.python.org/). The conversion
@@ -203,33 +206,82 @@ contains the installed package layout and does not include `setup.py`,
 `check_release` or the `tools/` helpers. Run maintenance commands from the
 repository root unless a different directory is shown.
 
-### Preparing a release
+### Running checks
+
+Run these from the repository root; none creates a release archive:
+
+```sh
+./check_release --tests -w 8           # Python, JavaScript and real LaTeX/TeX4ht regressions
+./check_release --browsers -w 8        # Real Chrome integration suite
+./check_release --tests --browsers -w 8
+./check_release --check-images        # Compare fresh cached screenshots
+./check_release --diff-images NAME    # Rebuild stale captures and open changed comparisons
+```
+
+These checks work on prereleases. `-w N` sets the common worker limit; the
+default is eight. Cold TeX tests still compile real documents. `--images`
+forces screenshot regeneration; `--update-images NAME` accepts the selected
+references after review. See [Screenshot testing](#screenshot-testing) and
+[Tests](#tests) for details. `./check_release -h` lists option descriptions
+alphabetically by long name.
+
+### Preparing a CTAN release
+
+| Command | Result |
+| --- | --- |
+| `./check_release` | Validate, then create `webquiz-<version>.zip` and `webquiz.ctan` |
+| `./check_release --check-only` | Validate without packaging or rebuilding release assets |
+| `python3 setup.py ctan` | Package existing manuals/examples and ensure minified JavaScript is current, without release validation |
+
+Neither packaging command uploads anything. Review the ZIP and configuration
+before explicitly uploading with `ctanupload -F webquiz.ctan`.
+
+Normal validation requires a stable `X.Y.Z` version. A prerelease such as
+`6.0.0-r7` fails that gate; the maintenance checks above remain available.
+`setup.py ctan` can create an unchecked prerelease archive for local review.
 
 `./check_release` never changes the version: use `git bump` to do that. To
 make a release:
 
-1.  Update [CHANGES.md](CHANGES.md) so that its first heading names the new
-    version. Rebuild the release files with `./check_release -m` and
-    `./check_release --minify`, review the screenshot differences, and commit
-    everything.
+1.  Prepare [CHANGES.md](CHANGES.md) for the intended stable version and commit
+    the source changes.
 2.  Run `git bump` (`-p`, `-m` or `-M` for a patch, minor or major release).
     It sets the version and release date in `latex/webquiz.ini`, updates the
     version in `pyproject.toml` (marked with `@bump@`), commits these changes
-    and tags the commit `vX.Y.Z`.
-3.  Run the local checks, which require HEAD to be this tag:
+    and tags the commit `vX.Y.Z`. Keep this local tag unpublished until the
+    metadata-dependent builds below are complete.
+3.  Rebuild with the final version and date already set:
 
+    ```sh
+    ./check_release --minify
+    ./check_release --manual
+    ```
+
+    This order keeps the minified runtime, generated help, screenshots and
+    manuals consistent with the release metadata. An image mismatch stops the
+    build before the PDF stages. Review the differences, accept only intentional
+    changes with `--update-images NAME`, then rerun `./check_release --manual`
+    to complete both manuals. Commit any changed tracked outputs
+    and refresh only your owned, still-unpublished local tag if HEAD changed.
+    The final tag must point to the clean commit that contains those outputs.
+4.  Run the local checks, which require HEAD to be this final tag:
+
+    ```sh
     ./check_release --check-only --skip-cdn
+    ```
 
-4.  Push the branch and the tag, for example with
+5.  Push the branch and the tag, for example with
     `git push origin develop vX.Y.Z`.
-5.  Verify the published files and build the CTAN archive:
+6.  Verify the published files and build the CTAN archive:
 
-        ./check_release
+    ```sh
+    ./check_release
+    ```
 
     This also checks that the tag on `origin` matches the local tag.
 
-If a check fails after tagging, fix the problem and tag a new release with
-`git bump`: a published tag should never be moved. To check only the published
+If a check fails after the tag is published, fix the problem and tag a new
+release with `git bump`: a published tag should never be moved. To check only the published
 web assets and a generated quiz, run:
 
     ./check_release --check-cdn
@@ -273,15 +325,17 @@ be the latest release tag, HEAD must be its commit and there must be no
 uncommitted changes. The same tag must be on `origin`; `--skip-cdn` skips this
 online comparison but not the local tag checks.
 
-Build the checked CTAN ZIP and upload configuration with:
+Release builds retain the readable `javascript/webquiz.js` and generate
+`webquiz.min.js` and its source map, `webquiz.min.js.map`. Generated quiz pages
+load only the minified file. The readable file makes inspection and modification
+easier; the map lets browser debugging tools show original source locations
+rather than positions in the minified code. The map includes the original
+source and is optional for running a quiz. The CTAN archive includes all three
+for use, maintenance and debugging.
 
-    ./check_release
-
-Release builds generate `javascript/webquiz.min.js` and its source map,
-`webquiz.min.js.map`, while retaining the readable `webquiz.js`. Generated quiz
-pages load the minified file. Rebuild these assets after changing the runtime
-with `./check_release --minify`; commit all three files before tagging a release,
-since the CDN serves the files in the repository.
+Rebuild these assets after changing the runtime
+with `./check_release --minify`; commit all three files before publishing the
+final release tag, since the CDN serves the files in the repository.
 
 Release checks verify the source and bundle hashes, their matching source map
 and a real Chrome quiz using the exact minified file. This local browser check
@@ -298,7 +352,6 @@ These maintenance actions can be run separately:
     ./check_release --manual
     ./check_release --images
     ./check_release -i --tests
-    python3 setup.py ctan
 
 `check_release` provides release shortcuts and two namespaces for the complete
 builder interfaces: `./check_release images ...` and `./check_release docs ...`.
@@ -378,9 +431,8 @@ toolchain and starts its screenshot server automatically. Generated default
 settings are taken from the code,
 without publishing personal rc-file values.
 
-`ctan` packages existing files without running release checks. Both packaging
-commands create `webquiz-<version>.zip` and `webquiz.ctan`. They do not upload;
-review the results before running `ctanupload -F webquiz.ctan` yourself.
+For checked and unchecked CTAN packaging, see
+[Preparing a CTAN release](#preparing-a-ctan-release).
 
 ## Python code
 
@@ -834,6 +886,8 @@ when debugging a failure:
 
 Full release checks accept the same option. Each group still reports one
 summary, with detailed failure output saved under `tests/.check-test-logs/`.
+Every selected test runs on each invocation; saved timings help order the
+dynamic worker queue on later runs.
 Cold LaTeX and TeX4ht runs still compile real fixtures; parallel workers do not
 remove that work. For screenshot comparisons alone, `--diff-images` reuses fresh
 captures and `--check-images` compares cached captures without running regression
@@ -850,28 +904,13 @@ directory. The standalone `.tex` inputs remain useful reproductions; separate
 `.expected` files are no longer needed. Update the reviewed Python expectations
 when intended behaviour changes.
 
-The main sets of tests for [WebQuiz](https://www.ctan.org/pkg/webquiz/) check that all of the [WebQuiz](https://www.ctan.org/pkg/webquiz/) quizzes in
-the doc/examples directory compile properly _and_ that they produce appropriate images in
-the manual, for example using:
-
-    ./check_release --images
-
-`check_images.py` rebuilds the quizzes, captures them in Chrome and compares the
-images against reviewed `*-good.png` references. It also checks capture freshness.
-Passing images need no manual inspection. To open a comparison image for each
-mismatch, run:
-
-```sh
-./check_release --diff-images
-```
-
-Review a changed image before accepting it with `--update-images`; use
-`--initialise-images` for a reviewed example that has no reference. Regenerating references without
-review would hide regressions. In addition:
+For manual image generation, comparison and reference updates, see
+[Screenshot testing](#screenshot-testing). To check missing and unused manual
+images without starting a browser, run:
 
     ./check_release docs --check-examples
 
-prints missing and unused manual images without requiring a graphical diff tool.
+This checks the manual's image references without regenerating screenshots.
 
 ##### Authors
 

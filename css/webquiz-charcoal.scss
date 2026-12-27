@@ -1,0 +1,34 @@
+/*!
+ * -----------------------------------------------------------------------
+ *   webquiz-charcoal.css | colour specifications for charcoal theme
+ * -----------------------------------------------------------------------
+ *
+ *   Copyright (C) Andrew Mathas, University of Sydney
+ *
+ *   Distributed under the terms of the GNU General Public License (GPL)
+ *               http://www.gnu.org/licenses/
+ *
+ *   This file is part of the WebQuiz system.
+ *
+ *   <Andrew.Mathas@sydney.edu.au>
+ * ----------------------------------------------------------------------
+ */
+
+// Palette selected from supplied colour reference image 16.
+// Original swatches: #61892F, #86C232, #222629, #474B4F, #6B6E70.
+// Lime labels and outlines keep the controls distinct without bright filled blocks.
+@use "sass:color";
+@use "webquiz" as * with (
+    $Text: #f2f4f1,
+    $BackGround: #222629,
+    $Heading: #86c232,
+    $Surface: color.mix(#000000, #222629, 28%),
+    $Highlight: #61892f,
+    $Rule: #474b4f,
+    $Muted: #c6cac5,
+    $ControlBorder: #86c232,
+    $ButtonBackground: #222629,
+    $ButtonText: #86c232,
+    $ButtonHover: color.mix(#474b4f, #222629, 30%),
+    $ButtonBorder: #86c232
+);

@@ -22,29 +22,42 @@ The shared Python documentation builder also updates the theme list and creates
 missing theme example sources. The compatibility command is doc/makedoc --themes.
 
 The shared layout uses logical spacing for LTR/RTL and stacks multiple-choice
-columns below 700px. The default theme retains its warm brown palette.
+columns below 700px. The default theme keeps its warm brown text, ivory panel and filled brown
+actions, with a brighter pale cream canvas (#FAF5EA) inspired by paperbark.
 The other themes have deliberately different identities:
 
+    apricot    dark petrol and apricot
     blue       cobalt blue, sky and white
+    charcoal   dark grey with lime outlines
     contrast   black on white, with strong borders
     darkcontrast  white on black, yellow accents and muted gold actions
     darkblue   midnight navy and medium blue actions
-    darkred    deep wine and rose
-    earthy     sandstone, ochre and cream
+    darkred    deep wine with filled rose controls
     fresh      pale teal canvas and deep teal actions
     light      white and cool grey
     lively     peach canvas and burnt orange actions
+    mulberry   stone, rose and burgundy
     muted      soft stone and taupe
     sleek      graphite and silver
     spring     lime canvas and olive green actions
     vibrant    lilac canvas and deep purple actions
 
-These six themes draw their base and action colours from published Radix Colors
-scales: Blue Dark, Teal, Lime, Orange and Purple; darkcontrast uses Gold Dark
-actions while retaining its black, white and yellow high-contrast palette.
-The published sRGB values are in:
+The darkblue, darkred, fresh, spring, lively and vibrant themes use published
+Radix Blue Dark, Crimson Dark, Teal, Lime, Orange and Purple scales.
+Darkcontrast uses Gold Dark actions while retaining its black, white and yellow
+high-contrast palette. The default keeps its original base colours and uses
+Radix Brown11 actions and Brown12 hover. Its cream canvas (#FAF5EA) is custom:
+a brighter interpretation of paperbark, not an exact paint colour match.
+Published Radix sRGB values are in:
     https://github.com/radix-ui/colors/blob/main/src/light.ts
     https://github.com/radix-ui/colors/blob/main/src/dark.ts
+
+Mulberry, Apricot and Charcoal use custom palettes from user-supplied colour
+references, with adjustments where needed for text and control contrast.
+
+The old name earthy is a deprecated alias for default. During conversion,
+documents and saved settings that still use earthy produce a warning and
+select default. Update those sources or settings to use theme=default.
 
 Each theme supplies $Text, $BackGround (the question panel) and $Heading (the
 readable accent). Optional $Surface supplies the page canvas; $Highlight adds a

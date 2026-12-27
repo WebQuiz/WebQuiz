@@ -146,13 +146,16 @@ webquiz = "webquiz.webquiz_console:main"
         with zipfile.ZipFile(archive) as package:
             self.assertEqual(package.testzip(), None)
             names = package.namelist()
+            self.assertEqual(names, sorted(names))
             self.assertEqual(len(names), len(set(names)))
             for name in ['README.md', 'CHANGES.md', 'CONTRIBUTORS.md', 'latex/webquiz.cfg', 'scripts/webquiz.dtd',
                          'scripts/www/javascript/webquiz.js', 'scripts/www/css/webquiz-default.css',
+                         'scripts/www/README', 'doc/examples/README',
                          'doc/webquiz-online-manual.tex']:
                 self.assertIn('webquiz/' + name, names)
             self.assertNotIn('webquiz/README', names)
             self.assertNotIn('webquiz/script/www/webquiz.js', names)
+            self.assertNotIn('webquiz/scripts/www/README.examples', names)
             self.assertNotIn('webquiz/latex/webquiz.mk4', names)
             self.assertNotIn('webquiz/doc/examples/pst2pdf-fig-1234.tex', names)
             self.assertTrue((self.root / 'doc/examples/pst2pdf-fig-1234.tex').is_file())

@@ -13,6 +13,7 @@
 import argparse
 from concurrent.futures import ProcessPoolExecutor
 import multiprocessing
+import math
 from contextlib import contextmanager, redirect_stdout, redirect_stderr
 import os
 import json
@@ -85,11 +86,20 @@ def run_suite(suite):
 
 
 def run_worker(root, identifiers):
-    """Load tests afresh in a separate process, with its own cwd and patches."""
+    """Run one unit, keeping module-added import paths in its persistent worker."""
+    start = time.monotonic()
     root = Path(root)
-    sys.path[:0] = [str(root / 'tests'), str(root)]
+    previous = Path.cwd()
+    # Modules can add their checkout helpers once, then import them lazily in
+    # later methods. Preserve those additions when the module is already cached.
+    sys.path[:0] = [path for path in (str(root / 'tests'), str(root)) if path not in sys.path]
     os.chdir(root)
-    return run_suite(unittest.defaultTestLoader.loadTestsFromNames(identifiers))
+    try:
+        result = run_suite(unittest.defaultTestLoader.loadTestsFromNames(identifiers))
+        result.update(identifiers=identifiers, seconds=time.monotonic() - start, pid=os.getpid())
+        return result
+    finally:
+        os.chdir(previous)
 
 
 def scheduling_units(tests):
@@ -116,23 +126,82 @@ def scheduling_units(tests):
     return units
 
 
-def run_parallel_suite(tests, root, jobs):
-    """Balance independent methods/classes across the requested worker limit."""
+def combine_results(results):
+    """Keep diagnostics in discovery order, independent of worker completion."""
+    workers, units = {}, []
+    for index, result in enumerate(results):
+        worker = workers.setdefault(result['pid'], dict(
+            worker=len(workers) + 1, pid=result['pid'], units=0, tests=0, seconds=0))
+        worker['units'] += 1
+        worker['tests'] += result['tests']
+        worker['seconds'] += result['seconds']
+        units.append(dict(tests=result['identifiers'], seconds=round(result['seconds'], 6),
+                          worker=worker['worker']))
+    for worker in workers.values():
+        worker['seconds'] = round(worker['seconds'], 6)
+    return dict(tests=sum(result['tests'] for result in results),
+                skipped=sum(result['skipped'] for result in results),
+                bad=sorted({test for result in results for test in result['bad']}),
+                output='\n'.join(f'Unit {index + 1}: ' + ', '.join(result['identifiers'])
+                                 + '\n' + result['output'] for index, result in enumerate(results)),
+                unit_timings=units, worker_timings=list(workers.values()))
+
+
+def unit_key(identifiers):
+    return '\n'.join(identifiers)
+
+
+def load_duration_cache(path):
+    """Previous durations are ordering hints only; every test always runs."""
+    try:
+        saved = json.loads(path.read_text(encoding='utf-8'))
+        if saved.get('version') != 1:
+            return {}
+        return {key: value for key, value in saved['units'].items()
+                if isinstance(key, str) and type(value) in (int, float)
+                and math.isfinite(value) and value > 0}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return {}
+
+
+def save_duration_cache(path, durations):
+    temporary = None
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=path.parent,
+                                         prefix='.timings-', delete=False) as stream:
+            temporary = Path(stream.name)
+            json.dump(dict(version=1, units=durations), stream, sort_keys=True)
+            stream.write('\n')
+        os.replace(temporary, path)
+    except OSError:
+        # A read-only checkout may still run tests and write its requested report.
+        pass
+    finally:
+        if temporary is not None:
+            try:
+                temporary.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
+def run_parallel_suite(tests, root, jobs, durations=None):
+    """Dynamically assign whole scheduling units to persistent spawned workers."""
     units = scheduling_units(tests)
     workers = min(jobs, len(units))
-    batches = [[] for _ in range(workers)]
-    for unit in sorted(units, key=len, reverse=True):
-        min(batches, key=len).extend(unit)
+    if workers == 1:
+        return combine_results([run_worker(str(root), unit) for unit in units])
+    durations = durations or {}
+    ordered = sorted(enumerate(units), key=lambda item:
+        (-durations.get(unit_key(item[1]), len(item[1])), item[0]))
     # Spawn also on Unix: forking would inherit imported modules and patched
     # state from discovery. Each worker needs a fresh test environment.
     with ProcessPoolExecutor(max_workers=workers,
                              mp_context=multiprocessing.get_context('spawn')) as pool:
-        results = list(pool.map(run_worker, [str(root)] * workers, batches))
-    return dict(tests=sum(result['tests'] for result in results),
-                skipped=sum(result['skipped'] for result in results),
-                bad=sorted({test for result in results for test in result['bad']}),
-                output='\n'.join(f'Worker {index + 1}\n' + result['output']
-                                 for index, result in enumerate(results)))
+        results = list(pool.map(run_worker, [str(root)] * len(ordered),
+                                [unit for _, unit in ordered], chunksize=1))
+    results = [result for _, result in sorted(zip(ordered, results), key=lambda item: item[0][0])]
+    return combine_results(results)
 
 
 def main(argv=None):
@@ -155,6 +224,8 @@ def main(argv=None):
         groups[group_name(test.id().split('.')[0])].append(test)
     total = failures = number = 0
     timings = []
+    cache = root / 'tests/.check-test-logs/timings.json'
+    durations = load_duration_cache(cache)
     for title, tests in groups.items():
         if not tests or (args.group and title not in args.group):
             continue
@@ -162,11 +233,15 @@ def main(argv=None):
         heading = f'{title} ({len(tests)} tests, {workers} workers)' if workers > 1 else title
         report('heading', heading)
         start = time.monotonic()
-        result = (run_parallel_suite(tests, root, workers) if workers > 1
-                  else run_suite(unittest.TestSuite(tests)))
+        result = run_parallel_suite(tests, root, workers, durations)
         elapsed = time.monotonic() - start
         timings.append(dict(group=title, tests=result['tests'], seconds=round(elapsed, 2),
-                            workers=workers, skipped=result['skipped']))
+                            workers=workers, skipped=result['skipped'],
+                            units=result['unit_timings'], worker_timings=result['worker_timings']))
+        for unit in result['unit_timings']:
+            if unit['seconds'] > 0:
+                durations[unit_key(unit['tests'])] = unit['seconds']
+        save_duration_cache(cache, durations)
         output = result['output']
         number += 1
         total += result['tests']

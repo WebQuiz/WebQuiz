@@ -1,0 +1,35 @@
+/*!
+ * -----------------------------------------------------------------------
+ *   webquiz-mulberry.css | colour specifications for mulberry theme
+ * -----------------------------------------------------------------------
+ *
+ *   Copyright (C) Andrew Mathas, University of Sydney
+ *
+ *   Distributed under the terms of the GNU General Public License (GPL)
+ *               http://www.gnu.org/licenses/
+ *
+ *   This file is part of the WebQuiz system.
+ *
+ *   <Andrew.Mathas@sydney.edu.au>
+ * ----------------------------------------------------------------------
+ */
+
+// Palette selected from supplied colour reference image 7.
+// Original swatches: #5D001E, #E3E2DF, #E3AFBC, #9A1750, #EE4C7C.
+// Stone and rose are paired with darker answer-status inks.
+@use "sass:color";
+@use "webquiz" as * with (
+    $Text: #5d001e,
+    $BackGround: color.mix(#ffffff, #e3e2df, 60%),
+    $Heading: #9a1750,
+    $Surface: #e3e2df,
+    $Highlight: #ee4c7c,
+    $ButtonBackground: #e3afbc,
+    $ButtonText: #5d001e,
+    $ButtonHover: color.mix(#9a1750, #e3afbc, 15%),
+    $ButtonBorder: #9a1750,
+    $ControlBorder: #9a1750,
+    $Success: #2a583d,
+    $Error: #843635,
+    $FirstTry: #6d4e1b
+);

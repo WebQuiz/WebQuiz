@@ -14,16 +14,19 @@
  * ----------------------------------------------------------------------
  */
 
-// Deep wine with rose and raspberry accents.
-@use "sass:color";
-$theme-Text:             #f9e8ee;
-$theme-BackGround:       #3b1629;
-$theme-Heading:          #ffb1c5;
-$theme-Surface:          #270b19;
-$theme-Highlight:        #ef577e;
-$theme-ButtonBackground: $theme-Heading;
-$theme-ButtonText:       $theme-BackGround;
-$theme-ButtonHover:      color.mix($theme-Text, $theme-Heading, 20%);
+
+// Exact published Radix Crimson Dark sRGB scale values.
+// Source: https://github.com/radix-ui/colors/blob/main/src/dark.ts
+
+$theme-Text: #fdd3e8; // Crimson Dark12
+$theme-BackGround: #381525; // Crimson Dark3
+$theme-Heading: #ff92ad; // Crimson Dark11
+$theme-Surface: #191114; // Crimson Dark1
+$theme-Highlight: #e93d82; // Crimson Dark9
+$theme-ButtonBackground: #b0436e; // Crimson Dark8
+$theme-ButtonHover: #873356; // Crimson Dark7
+$theme-ButtonText: #ffffff; // white
+$theme-ButtonBorder: #ff92ad; // Crimson Dark11
 
 @use "webquiz" as * with (
     $Text: $theme-Text,
@@ -32,6 +35,7 @@ $theme-ButtonHover:      color.mix($theme-Text, $theme-Heading, 20%);
     $Surface: $theme-Surface,
     $Highlight: $theme-Highlight,
     $ButtonBackground: $theme-ButtonBackground,
+    $ButtonHover: $theme-ButtonHover,
     $ButtonText: $theme-ButtonText,
-    $ButtonHover: $theme-ButtonHover
+    $ButtonBorder: $theme-ButtonBorder
 );

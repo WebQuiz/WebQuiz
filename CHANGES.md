@@ -29,7 +29,12 @@ This file is part of the WebQuiz system.
 - adds compact reader settings for colours, text size, line spacing and spacious
   layouts, remembered across quizzes; `thememenu=false` hides only the colour control
 - adds the `contrast` and `darkcontrast` themes
-- refines six colour themes using published Radix palettes, retaining distinct
+- adds `mulberry` (stone, rose and burgundy), `apricot` (dark petrol and apricot)
+  and `charcoal` (dark grey with lime outlines) from supplied colour references;
+  old documents and settings using `earthy` now warn and select `default`
+- brightens the default canvas to a custom pale cream inspired by paperbark,
+  retaining its brown text, ivory panel and filled brown actions
+- refines colour themes using published Radix palettes, retaining distinct
   hue families and readable action controls
 - provides direct image comparison and update commands, opens labelled visual
   diffs, and reuses fresh captures instead of rebuilding every example

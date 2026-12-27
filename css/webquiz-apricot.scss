@@ -1,0 +1,32 @@
+/*!
+ * -----------------------------------------------------------------------
+ *   webquiz-apricot.css | colour specifications for apricot theme
+ * -----------------------------------------------------------------------
+ *
+ *   Copyright (C) Andrew Mathas, University of Sydney
+ *
+ *   Distributed under the terms of the GNU General Public License (GPL)
+ *               http://www.gnu.org/licenses/
+ *
+ *   This file is part of the WebQuiz system.
+ *
+ *   <Andrew.Mathas@sydney.edu.au>
+ * ----------------------------------------------------------------------
+ */
+
+// Palette selected from supplied colour reference image 10.
+// Original swatches: #2C3531, #116466, #D9B08C, #FFCB9A, #D1E8E2.
+// The teal panel is deepened for readable body and answer-status text.
+@use "sass:color";
+@use "webquiz" as * with (
+    $Text: #d1e8e2,
+    $BackGround: color.mix(#000000, #116466, 35%),
+    $Heading: #ffcb9a,
+    $Surface: #2c3531,
+    $Highlight: #116466,
+    $ButtonBackground: #ffcb9a,
+    $ButtonText: #2c3531,
+    $ButtonHover: #d9b08c,
+    $ButtonBorder: #ffcb9a,
+    $ControlBorder: #d1e8e2
+);
