@@ -159,16 +159,26 @@ reuse a published tag for incompatible assets: CDN caches can retain its old
 contents. The generator and browser runtime must support the same quiz data
 format. For development, use an explicit `webquiz-url` pointing at the checkout;
 for an offline or restricted network, host the assets locally and also provide
-local copies of MathJax and mathjs as needed (MathJax has a URL setting;
-mathjs currently uses a fixed CDN URL). The default CDN setup requires internet
+local copies of MathJax and mathjs as needed (both have URL settings in the
+rc-file). The default CDN setup requires internet
 access and permits those third parties to serve scripts on the quiz page.
 
-MathJax and its fonts use exact tested version pins, currently 4.1.3. Upstream
-updates do not change published quizzes automatically. Run
+MathJax and its fonts use exact tested version pins, currently 4.1.3; mathjs is
+pinned to 15.3.0. Mathjs evaluates browser-marked `number`, `significant`,
+`complex` and `expression` answers; MathJax displays mathematical notation.
+Upstream updates do not change published quizzes automatically. Run
 `./check_release --check-dependencies` to compare the pins with npm's latest
 stable releases; full online release checks include this check and require an
 upgrade review when a pin is stale. The offline bundle uses the same renderer
-and fonts.
+and fonts, and the same mathjs version.
+
+Numerical marking runs in a background Web Worker with a deadline, keeping
+expensive calculations away from the page's interface. Numeric quizzes include
+a small content-addressed `math-worker-*.js` resource beside their data file;
+upload it with the other generated resources. Offline bundles and SCORM include
+it automatically. A timeout leaves the answer editable and shows a grading
+warning. Custom mathjs URLs must provide a classic browser script that works
+inside a worker.
 
 To follow source edits in a local preview, use `webquiz --preview --watch quiz.tex`.
 For a self-contained upload, use `webquiz --bundle --local-assets quiz.tex`;
@@ -487,6 +497,7 @@ workflows are described in [tools/README.md](tools/README.md).
 | --- | --- |
 | [`__init__.py`](tools/__init__.py) | Marks the maintainer helpers as a Python package. |
 | [`check_browsers.py`](tools/check_browsers.py) | Runs the real Chrome checks with a shared worker limit and separate logs. |
+| [`webquiz_process.py`](tools/webquiz_process.py) | Coordinates owned browser/image workers, cancellation, deadlines and child-process cleanup using public Python APIs. |
 | [`check_images.py`](tools/check_images.py) | Builds manual screenshots, compares reviewed references and writes image diffs. |
 | [`check_tests.py`](tools/check_tests.py) | Discovers regression tests, groups them and schedules units using saved timing hints. |
 | [`webquiz_assets.py`](tools/webquiz_assets.py) | Builds and validates the minified JavaScript and matching source map. |
@@ -914,6 +925,9 @@ Every selected test runs on each invocation. Saved durations in the ignored
 `tests/.check-test-logs/timings.json` guide the dynamic worker queue; they do not
 cache test results. Cold native runs still compile real fixtures. Failures retain
 the group's detailed output under `tests/.check-test-logs/`.
+Ctrl-C stops queued work and terminates the runner's active worker processes
+and their compiler children. Interrupted runs return status 130 and retain
+partial diagnostics; they are never reported as a successful check.
 
 For a smaller development loop, select a module with unittest:
 
@@ -972,14 +986,33 @@ These checks use XML fixtures and require `uv` and Chrome, without native
 TeX compilation. `uv` manages each script's Selenium dependency. Initial dependency,
 driver and verified asset downloads may need internet access. The grouped suite
 covers interface/accessibility, start pages, reloads, external marking, numerical
-dependencies, offline MathJax, author workflows and SCORM. Its logs, screenshots
+dependency failures, real mathjs grading, offline MathJax, author workflows and
+SCORM. Its logs, screenshots
 and JSON reports live under `tests/.check-test-logs/browsers/` unless the direct
 helper's `--output` selects another directory. Live CDN and upstream-version
 verification are separate release checks, independent of `--tests`.
 
+The default browser suite also scans every colour theme and French/Arabic pages
+with checksum-pinned axe-core. Native Firefox, Edge and Safari checks are
+available explicitly:
+
+```sh
+python3 -B tools/check_browsers.py --only firefox --only edge --jobs 2
+python3 -B tools/check_browsers.py --only safari --jobs 1
+```
+
+Selected browsers must be installed; Safari needs macOS and remote automation
+enabled. See [browser and screen-reader checks](tests/ACCESSIBILITY.md) for native
+browser setup, public fixtures and human VoiceOver/NVDA test steps. Automated
+checks retain violations and items needing human review; they do not certify
+screen-reader usability.
+
 [Platform CI](.github/workflows/checks.yml) runs selected CLI and Chrome checks on
 Windows, macOS and Linux, and native `test_latex_additions.py` checks on macOS and
 Linux. It does not replace the complete local regression run.
+It also runs the fast grouped-runner/maintenance tests on Python 3.12, including
+a native Windows console cancellation fixture, and selects Firefox on Linux,
+Edge on Windows, Safari on macOS and the full Chrome accessibility scan.
 
 Manual screenshots are rebuilt and compared separately with
 `./check_release --images`. `--diff-images` reuses fresh captures and rebuilds

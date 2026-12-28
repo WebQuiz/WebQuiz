@@ -81,8 +81,10 @@ def pinned_versions(root=ROOT):
     pins = {'mathjax': _version(_constant(config, 'MATHJAX_VERSION'), 'MATHJAX_VERSION')}
     font_version = _version(_constant(config, 'MATHJAX_FONT_VERSION'), 'MATHJAX_FONT_VERSION')
     pins['@mathjax/mathjax-newcm-font'] = font_version
+    pins['mathjs'] = _version(_constant(config, 'MATHJS_VERSION'), 'MATHJS_VERSION')
     urls = [('mathjax', 'DEFAULT_MATHJAX_URL', '/mathjax@'),
-            ('@mathjax/mathjax-newcm-font', 'DEFAULT_MATHJAX_FONT_URL', '/@mathjax/mathjax-newcm-font@')]
+            ('@mathjax/mathjax-newcm-font', 'DEFAULT_MATHJAX_FONT_URL', '/@mathjax/mathjax-newcm-font@'),
+            ('mathjs', 'DEFAULT_MATHJS_URL', '/mathjs@')]
     for package, name, marker in urls:
         url = _constant(config, name)
         if not isinstance(url, str):
@@ -94,7 +96,8 @@ def pinned_versions(root=ROOT):
                 or tail.split('/')[0] != pins[package] or '..' in parts.path.split('/')):
             raise ValueError(name + ' must use the exact ' + package + ' ' + pins[package] + ' HTTPS URL')
     packages = _constant(offline, 'PACKAGES', {
-        'MATHJAX_VERSION': pins['mathjax'], 'MATHJAX_FONT_VERSION': font_version})
+        'MATHJAX_VERSION': pins['mathjax'], 'MATHJAX_FONT_VERSION': font_version,
+        'MATHJS_VERSION': pins['mathjs']})
     if not isinstance(packages, dict):
         raise ValueError('Offline PACKAGES must be a mapping')
     for package, version in pins.items():

@@ -82,6 +82,11 @@ theme light         = Hell
 theme dark          = Dunkel
 theme contrast      = Hoher Kontrast
 
+another tab          = Dieses Quiz wird in einem anderen Tab bearbeitet. Arbeiten Sie dort weiter oder schließen Sie ihn und laden Sie diesen Tab neu. Sie können die hier angezeigten Antworten herunterladen.
+reload quiz          = Quiz neu laden
+answer too long      = Diese Antwort ist zu lang. Verwenden Sie höchstens {limit} Zeichen und versuchen Sie es erneut.
+responses too large  = Ihre Antworten sind zu umfangreich zum Senden. Kürzen Sie sie und versuchen Sie es erneut.
+
 # WebQuizBodyEnd
 
 storage unavailable = Ihr Fortschritt kann in diesem Browser nicht gespeichert werden. Lassen Sie diese Seite geöffnet und laden Sie Ihre Antworten vor dem Schließen herunter.

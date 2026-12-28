@@ -28,6 +28,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -42,6 +43,7 @@ DEFAULT_WORKERS = 8
 sys.path.insert(0, str(ROOT))
 from tools import webquiz_build as docs
 from tools import webquiz_assets as assets
+from tools.webquiz_process import run_foreground
 METADATA_KEYS = {'program', 'version', 'authors', 'author_email', 'email', 'description',
                  'license', 'url', 'copyright', 'release_date'}
 
@@ -75,6 +77,7 @@ STATIC_FILES = (
     ('javascript/webquiz.js', 'scripts/www/javascript/webquiz.js'),
     ('javascript/webquiz.min.js', 'scripts/www/javascript/webquiz.min.js'),
     ('javascript/webquiz.min.js.map', 'scripts/www/javascript/webquiz.min.js.map'),
+    ('webquiz/webquiz-math-worker.js', 'scripts/www/javascript/webquiz-math-worker.js'),
     ('doc/examples/README-www-examples', 'scripts/www/README'),
     ('doc/README-doc', 'doc/README'),
     ('doc/examples/README-examples', 'doc/examples/README'),
@@ -254,14 +257,50 @@ def run_tests(directory=ROOT, jobs=None):
         command = [sys.executable, str(ROOT/'tools/check_tests.py'),
                    '--root', str(directory), '--report', str(report_path)]
         command += ['--jobs', str(jobs)]
-        result = subprocess.run(command, cwd=directory,
-                                env={**os.environ, 'PYTHONDONTWRITEBYTECODE':'1'})
+        creationflags = subprocess.CREATE_NEW_PROCESS_GROUP if os.name == 'nt' else 0
+        with subprocess.Popen(command, cwd=directory, creationflags=creationflags,
+                              env={**os.environ, 'PYTHONDONTWRITEBYTECODE':'1'}) as process:
+            try:
+                returncode = process.wait()
+            except KeyboardInterrupt:
+                # Keep the temporary report alive while the child stops its
+                # owned workers. Also support an interrupt sent only to us.
+                previous = signal.signal(signal.SIGINT, signal.SIG_IGN)
+                try:
+                    if process.poll() is None:
+                        try:
+                            process.send_signal(signal.CTRL_BREAK_EVENT if os.name == 'nt' else signal.SIGINT)
+                        except OSError:
+                            pass
+                        try:
+                            process.wait(timeout=5)
+                        except subprocess.TimeoutExpired:
+                            if os.name == 'nt':
+                                taskkill = str(Path(os.environ.get('SystemRoot', 'C:/Windows')) / 'System32/taskkill.exe')
+                                try:
+                                    subprocess.run([taskkill, '/PID', str(process.pid), '/T', '/F'],
+                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3)
+                                except (OSError, subprocess.TimeoutExpired):
+                                    pass
+                            process.terminate()
+                            try:
+                                process.wait(timeout=1)
+                            except subprocess.TimeoutExpired:
+                                process.kill()
+                                process.wait(timeout=1)
+                finally:
+                    signal.signal(signal.SIGINT, previous)
+                raise
+        if returncode in (130, -signal.SIGINT):
+            raise KeyboardInterrupt
         if not report_path.is_file():
             raise ValueError('test runner did not produce a result')
         summary = __import__('json').loads(report_path.read_text())
+    if summary.get('interrupted'):
+        raise KeyboardInterrupt
     if not summary['tests']:
         raise ValueError('no tests discovered')
-    if result.returncode:
+    if returncode:
         raise ValueError(f"{summary['failures']} failing tests; see groups above")
     return f"{summary['tests']} tests in {summary['groups']} groups; OK"
 
@@ -276,12 +315,21 @@ def run_checked(command, directory=ROOT):
 
 def check_manual_images(directory=ROOT, jobs=None):
     jobs = DEFAULT_WORKERS if jobs is None else jobs
-    result = subprocess.run([sys.executable, 'tools/check_images.py', '--check-only', '--summary', '--workers', str(jobs)],
-                            cwd=directory, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    command = docs.image_command(Path(directory).resolve(),
+        ['--check-only', '--summary', '--workers', str(jobs)])
+    try:
+        result = run_foreground(command,
+            cwd=directory, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    except KeyboardInterrupt as error:
+        if output := (getattr(error, 'stdout', '') or '').strip():
+            report('warning', 'Manual images interrupted', details=output)
+        raise
+    if result.returncode in (130, -signal.SIGINT):
+        raise KeyboardInterrupt
     output = (result.stdout or '').strip()
     summary = re.search(r'(all \d+ passed|\d+ of \d+ failed)', output)
     message = summary[0] if summary else output or 'image check did not produce a result'
-    if result.returncode:
+    if result.returncode or not summary or not summary[0].startswith('all '):
         raise ValueError(message)
     return message
 
@@ -610,7 +658,7 @@ def check_release(directory=ROOT, skip_tests=False, skip_cdn=False, jobs=None):
     if skip_cdn:
         report('skip', 'Online dependency version check skipped (--skip-cdn)')
     else:
-        check('Pinned MathJax and fonts', lambda: check_dependency_versions(directory))
+        check('Pinned mathematics libraries', lambda: check_dependency_versions(directory))
 
 
     if skip_tests:
@@ -758,7 +806,7 @@ def main(argv=None):
                 parser.add_argument('-f', '--force', action='store_true', help='package despite failed checks')
                 parser.add_argument('-s', '--skip-tests', action='store_true')
                 parser.add_argument('--check-cdn', action='store_true', help='only verify published assets and run a Chrome quiz check; do not package')
-                parser.add_argument('--check-dependencies', action='store_true', help='only check exact MathJax/font pins against the latest stable upstream releases')
+                parser.add_argument('--check-dependencies', action='store_true', help='only check exact MathJax, font and mathjs pins against the latest stable upstream releases')
                 parser.add_argument('--cdn-url', metavar='URL', help='preview assets from this URL (requires --check-cdn; accepts a commit URL)')
                 parser.add_argument('--skip-cdn', action='store_true', help='skip online checks for an offline --check-only run')
                 parser.add_argument('-m', '--manual', action='store_true',
@@ -844,7 +892,7 @@ def main(argv=None):
                             options.minify, options.skip_cdn)):
                         parser.error('--check-dependencies cannot be combined with other release actions')
                     report('heading', 'Dependency versions')
-                    report('success', 'Pinned MathJax and fonts', details=check_dependency_versions(ROOT))
+                    report('success', 'Pinned mathematics libraries', details=check_dependency_versions(ROOT))
                     return 0
                 if maintenance and (options.check_only or options.force or options.skip_tests or options.skip_cdn):
                     parser.error('maintenance builds cannot be combined with release-check or packaging options')
@@ -911,6 +959,10 @@ def main(argv=None):
                     return 0 if release(check_only=options.check_only, force=options.force,
                                         skip_tests=options.skip_tests, minify=options.minify,
                                         skip_cdn=options.skip_cdn, **test_options) else 1
+        except KeyboardInterrupt:
+            report('heading', 'Test outcome')
+            report('warning', 'Interrupted; remaining checks were not run.')
+            return 130
         except (ImportError, OSError, ValueError, RuntimeError, zipfile.BadZipFile, subprocess.SubprocessError) as error:
             if command == 'release' and any((options.manual, options.pdf, options.generated, options.themes, options.tests,
                                            options.images, options.check_images, options.list_images, options.browsers,

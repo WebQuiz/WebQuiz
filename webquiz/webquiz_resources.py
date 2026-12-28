@@ -20,9 +20,19 @@ PUBLIC_EXTENSIONS = {'.svg', '.png', '.jpg', '.jpeg', '.gif', '.webp', '.css', '
                      '.woff', '.woff2', '.ttf', '.otf', '.ico'}
 
 
+def css_url(match):
+    return match[5] if match[4] else next((value for value in match.groups()[:3]
+                                         if value is not None), '')
+
+
+def css_urls(text):
+    """Collect the same quoted/unquoted CSS URLs that relocation rewrites."""
+    return [css_url(match) for match in CSS_URL.finditer(text)]
+
+
 def rewrite_css(text, replace):
     def change(match):
-        url = match[5] if match[4] else next((v for v in match.groups()[:3] if v is not None), '')
+        url = css_url(match)
         rewritten = replace(url)
         if rewritten == url:
             return match[0]

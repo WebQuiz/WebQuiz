@@ -34,7 +34,6 @@ Copyright (C) Andrew Mathas, University of Sydney. Distributed under the GPL.
 """
 
 import argparse
-from concurrent.futures import ProcessPoolExecutor, as_completed
 from contextlib import ExitStack, contextmanager, nullcontext
 import copy
 import fnmatch
@@ -59,6 +58,9 @@ import numpy
 from PIL import Image, ImageChops, ImageDraw, ImageFont
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from tools.webquiz_process import interrupt_handlers, run_tasks
+
 EXAMPLES_DIR = ROOT / 'doc/examples'
 sys.path.insert(0, str(ROOT / 'webquiz'))
 EXAMPLES_URL = "http://localhost/WebQuiz/doc/examples"
@@ -168,7 +170,8 @@ class ImageResult(tuple):
 
 def run_command(command):
     """Stop on command failures and retain diagnostics for the caller."""
-    return subprocess.run(command, check=True, capture_output=True, text=True)
+    return subprocess.run(command, check=True, capture_output=True, text=True,
+        creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == 'nt' else 0)
 
 
 def report_image(name, passed, issue='', quiet=False, stream=None):
@@ -341,11 +344,12 @@ def wait_for_rendering(driver, timeout):
                 .then(() => requestAnimationFrame(() => requestAnimationFrame(() => done(null))))
                 .catch(error => done(String(error)));
         };
-        if (window.MathJax?.startup?.promise) {
-            MathJax.startup.promise.then(() => MathJax.typesetPromise()).then(finish)
-                .catch(error => done(String(error)));
-        } else if (window.MathJax?.Hub) MathJax.Hub.Queue(finish);
-        else finish();
+        Promise.resolve(window.webQuizWhenIdle?.()).then(() => {
+            if (window.MathJax?.startup?.promise) {
+                return MathJax.startup.promise.then(() => MathJax.typesetPromise()).then(finish);
+            } else if (window.MathJax?.Hub) MathJax.Hub.Queue(finish);
+            else finish();
+        }).catch(error => done(String(error)));
     """)
     if result:
         raise RuntimeError(result)
@@ -378,7 +382,8 @@ class Convert:
                 qnum = int(number)
                 self.js += f'document.forms["Q{qnum}Form"].elements.response.value={json.dumps(value)};'
                 if check:
-                    self.js += f'gotoQuestion({qnum});checkAnswer({qnum});'
+                    self.js += (f'gotoQuestion({qnum});await Promise.resolve(checkAnswer({qnum}));'
+                                'await Promise.resolve(window.webQuizWhenIdle?.());')
         if self.question is not None:
             for entry in self.question.split('|'):
                 number, choices = entry.split(':', 1)
@@ -389,7 +394,8 @@ class Convert:
                 for choice in choices.split(','):
                     self.js += f'document.forms["Q{qnum}Form"].querySelectorAll("input[type=radio],input[type=checkbox]")[{int(choice)-1}].checked=true;'
                 if check:
-                    self.js += f'gotoQuestion({qnum});checkAnswer({qnum});'
+                    self.js += (f'gotoQuestion({qnum});await Promise.resolve(checkAnswer({qnum}));'
+                                'await Promise.resolve(window.webQuizWhenIdle?.());')
         self.js += self.js_end
 
     def cache_path(self, options):
@@ -405,7 +411,7 @@ class Convert:
         dependencies = {directory / (self.page + '.tex')}
         for folder, patterns in [('javascript', ('*.js',)),
                                  ('css', ('*.css', '*.scss')),
-                                 ('webquiz', ('*.py',)), ('latex', ('webquiz*',))]:
+                                 ('webquiz', ('*.py', '*.js')), ('latex', ('webquiz*',))]:
             for pattern in patterns:
                 dependencies.update((ROOT / folder).glob(pattern))
         # These are shared local inputs copied into each isolated compilation.
@@ -527,7 +533,15 @@ class Convert:
                     }
                 """)
             if self.js:
-                driver.execute_script(self.js)
+                if self.Question is not None or self.question is not None:
+                    result = driver.execute_async_script(
+                        'const done = arguments[arguments.length - 1];\n'
+                        '(async () => {\n' + self.js + '\n})().then(() => done(null), '
+                        'error => done(String(error)));')
+                    if result:
+                        raise RuntimeError('Capture actions failed: ' + str(result))
+                else:
+                    driver.execute_script(self.js)
             driver.execute_script(RESTING_CARD_FOCUS)
             wait_for_rendering(driver, options.timeout)
             if self.delay:
@@ -1033,8 +1047,12 @@ def run_group(pages, options):
                 if directory is not None and not options.fast:
                     publish_quiz(page, directory, options.examples_dir)
                 results.append(ImageResult(page.page_out, ok, getattr(page, "issue", ""), page.diff_path))
+                if progress := getattr(options, "report_progress", None):
+                    progress([results[-1]])
             except Exception as error:
                 results.append((page.page_out, False, failure_issue(page, error, options)))
+                if progress := getattr(options, "report_progress", None):
+                    progress([results[-1]])
     except KeyboardInterrupt as error:
         # Preserve results already checked within a multi-image source group.
         # KeyboardInterrupt remains cancellation, rather than an image failure.
@@ -1065,46 +1083,23 @@ def run_group(pages, options):
     return results
 
 
+def _run_group_task(task, progress):
+    group, options = task
+    options = copy.copy(options)
+    options.report_progress = progress
+    return run_group(group, options)
+
+
 def collect_groups(groups, options, show):
-    """Run source groups and cancel queued work promptly on interruption.
-
-    Python 3.14 can terminate running workers through its public API. Older
-    supported Pythons cancel queued work but may wait at interpreter exit for
-    an in-flight task to finish; never inspect private executor internals.
-    """
-    pool = None
-    pending = {}
-    interrupted = False
-    try:
-        if options.workers == 1 or len(groups) == 1:
-            for group in groups:
-                show(run_group(group, options))
-        else:
-            pool = ProcessPoolExecutor(max_workers=min(options.workers, len(groups)))
-            for group in groups:
-                pending[pool.submit(run_group, group, options)] = group
-            for future in as_completed(pending):
-                try:
-                    show(future.result())
-                except Exception as error:
-                    show([(page.page_out, False, str(error)) for page in pending[future]])
-    except KeyboardInterrupt:
-        interrupted = True
-        for future in pending:
-            future.cancel()
-        if pool is not None:
-            terminate = getattr(pool, 'terminate_workers', None)
-            if callable(terminate):
-                terminate()
-            else:
-                pool.shutdown(wait=False, cancel_futures=True)
-        raise
-    finally:
-        if pool is not None and not interrupted:
-            pool.shutdown(wait=True)
+    """Dispatch source groups without preloading work or private executor APIs."""
+    def failed(index, detail):
+        show([(page.page_out, False, detail) for page in groups[index]])
+    run_tasks(_run_group_task, [(group, options) for group in groups], options.workers,
+              lambda index, result: show(result),
+              on_progress=lambda index, result: show(result), on_error=failed)
 
 
-def main(argv=None):
+def _main(argv=None):
     parser = make_parser()
     options = parser.parse_args(argv)
     explicit_quiet = options.quiet
@@ -1171,6 +1166,16 @@ def main(argv=None):
     if options.summary:
         report_image('Manual images', not failed, f'{failures} of {len(jobs)} failed' if failed else f'all {len(jobs)} passed')
     return 1 if failed else 0
+
+
+def main(argv=None):
+    # Windows console breaks are cancellation during setup as well as dispatch.
+    with interrupt_handlers():
+        try:
+            return _main(argv)
+        except KeyboardInterrupt:
+            report_image('Manual images', False, 'interrupted before image dispatch completed')
+            return 130
 
 
 if __name__ == '__main__':

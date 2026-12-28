@@ -1,4 +1,4 @@
-"""Pinned MathJax release checks; fixtures and mocked npm replies only."""
+"""Pinned mathematics-library checks; fixtures and mocked npm replies only."""
 from contextlib import redirect_stderr, redirect_stdout
 import importlib.util
 import io
@@ -25,27 +25,31 @@ class DependencyVersionsTests(unittest.TestCase):
         self.config = self.root / 'webquiz/webquiz_config.py'
         self.config.write_text("""MATHJAX_VERSION = '4.1.3'
 MATHJAX_FONT_VERSION = '4.1.3'
+MATHJS_VERSION = '15.3.0'
 DEFAULT_MATHJAX_URL = f'https://cdn.jsdelivr.net/npm/mathjax@{MATHJAX_VERSION}/mml-chtml.js'
 DEFAULT_MATHJAX_FONT_URL = f'https://cdn.jsdelivr.net/npm/@mathjax/mathjax-newcm-font@{MATHJAX_FONT_VERSION}'
+DEFAULT_MATHJS_URL = f'https://cdn.jsdelivr.net/npm/mathjs@{MATHJS_VERSION}/lib/browser/math.js'
 raise RuntimeError('The release checker must not execute checkout code')
 """)
         self.offline = self.root / 'webquiz/webquiz_offline.py'
         self.offline.write_text("""PACKAGES = {
     'mathjax': ('4.1.3', 'verified-checksum'),
     '@mathjax/mathjax-newcm-font': ('4.1.3', 'verified-font-checksum'),
-    'mathjs': ('5.4.0', 'another-checksum'),
+    'mathjs': ('15.3.0', 'another-checksum'),
 }
 """)
 
     def test_exact_pins_are_read_without_executing_checkout_code(self):
         self.assertEqual(dependencies.pinned_versions(self.root), {
-            'mathjax': '4.1.3', '@mathjax/mathjax-newcm-font': '4.1.3'})
-        with patch.object(dependencies, 'latest_version', return_value='4.1.3') as latest:
+            'mathjax': '4.1.3', '@mathjax/mathjax-newcm-font': '4.1.3', 'mathjs': '15.3.0'})
+        pins = dependencies.pinned_versions(self.root)
+        with patch.object(dependencies, 'latest_version', side_effect=lambda package, **_: pins[package]) as latest:
             summary = dependencies.check_versions(self.root)
         self.assertIn('match npm latest stable releases', summary)
-        self.assertEqual(latest.call_count, 2)
+        self.assertEqual(latest.call_count, 3)
+        self.assertIn('mathjs 15.3.0', summary)
 
-    def test_checkout_online_and_offline_mathjax_pins_are_consistent(self):
+    def test_checkout_online_and_offline_mathematics_pins_are_consistent(self):
         pins = dependencies.pinned_versions(ROOT)
         with patch.object(dependencies, 'latest_version', side_effect=lambda package, **_: pins[package]):
             self.assertIn('match npm latest stable releases', dependencies.check_versions(ROOT))
@@ -61,6 +65,31 @@ raise RuntimeError('The release checker must not execute checkout code')
         with patch.object(dependencies, 'latest_version', return_value='4.1.2'):
             with self.assertRaisesRegex(ValueError, 'pin differs from the upstream latest tag'):
                 dependencies.check_versions(self.root)
+
+    def test_new_mathjs_release_is_reported_without_updating_files(self):
+        before = self.config.read_bytes(), self.offline.read_bytes()
+        pins = dependencies.pinned_versions(self.root)
+        with patch.object(dependencies, 'latest_version', side_effect=lambda package, **_: '15.4.0' if package == 'mathjs' else pins[package]):
+            with self.assertRaisesRegex(ValueError, 'mathjs: pinned 15.3.0, latest 15.4.0.*Review and test'):
+                dependencies.check_versions(self.root)
+        self.assertEqual(before, (self.config.read_bytes(), self.offline.read_bytes()))
+
+    def test_floating_mathjs_url_and_mismatched_offline_pin_fail_before_network(self):
+        original = self.config.read_text()
+        for change, diagnostic in (("'15.3.0'", 'MATHJS_VERSION'), ('@{MATHJS_VERSION}/', 'DEFAULT_MATHJS_URL')):
+            with self.subTest(change=change):
+                replacement = "'latest'" if change.startswith("'") else '@latest/'
+                self.config.write_text(original.replace(change, replacement))
+                with patch.object(dependencies, 'latest_version') as latest:
+                    with self.assertRaisesRegex(ValueError, diagnostic):
+                        dependencies.check_versions(self.root)
+                latest.assert_not_called()
+        self.config.write_text(original)
+        self.offline.write_text(self.offline.read_text().replace("'mathjs': ('15.3.0'", "'mathjs': ('15.2.0'"))
+        with patch.object(dependencies, 'latest_version') as latest:
+            with self.assertRaisesRegex(ValueError, 'Offline mathjs version differs'):
+                dependencies.check_versions(self.root)
+        latest.assert_not_called()
 
     def test_floating_urls_and_inconsistent_offline_pins_fail_before_network(self):
         original = self.config.read_text()

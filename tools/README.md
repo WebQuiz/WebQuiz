@@ -22,7 +22,11 @@ references and writes image diffs; its cache and logs also stay there.
 `webquiz_cdn.py` verifies published assets and
 exercises them in Chrome; it runs as a uv script with its own dependencies.
 `check_tests.py` discovers all tests and reports thematic groups, saving full
-failure logs under `tests/.check-test-logs/`. The `--images` and `--check-images`
+failure logs under `tests/.check-test-logs/`.
+`webquiz_process.py` owns browser/image worker processes and stops active and
+queued work with bounded child-process cleanup on supported Python versions.
+Browser runs retain completed `results.json` rows plus an explicit interrupted
+`summary.json`. The `--images` and `--check-images`
 shortcuts print comparison counts; the image namespace exposes per-image results
 and all backend reporting
 options. Theme builds require Dart Sass 1.79 or newer.
@@ -130,6 +134,9 @@ runs. Every selected test still runs. The JSON report includes group elapsed
 times, worker counts, skipped tests, unit durations and worker active totals.
 Console output remains grouped, and failure logs include output from all
 workers and their child processes.
+Ctrl-C stops dispatch and cleans up the runner's workers and owned compiler
+children. Interrupted runs return 130; their JSON reports identify unfinished
+tests and retain completed results and partial failure logs.
 
 `webquiz_pages.py` builds the interactive manual in `build/pages`, using
 fresh TeX4ht output and copies of the matching JavaScript source, minified runtime, source map and compiled themes.
@@ -187,12 +194,13 @@ saved progress against the minified runtime.
 The default MathJax and mathjs URLs are pinned in
 `webquiz/webquiz_config.py`. Their URLs can be overridden through the
 `mathjax` and `mathjs` rc settings. MathJax 4.1.3 and its matching New Computer
-Modern fonts are pinned online and in local bundles. The runtime waits for modern
+Modern fonts are pinned online and in local bundles, as is mathjs 15.3.0.
+The runtime waits for modern
 MathJax startup and queues promise-based typesetting; custom MathJax 2 URLs retain
 their legacy interface support.
 
-Run `./check_release --check-dependencies` to compare the exact renderer/font pins
-with npm's latest stable tags. Full online release checks include this gate;
+Run `./check_release --check-dependencies` to compare the exact renderer, font
+and mathjs pins with npm's latest stable tags. Full online release checks include this gate;
 `--check-only --skip-cdn` skips it. A newer release is a prompt to review and test
 an upgrade, and does not change runtime URLs. Registry failures are reported
 separately from stale pins. Existing `--force` can override failed packaging checks.
@@ -207,6 +215,7 @@ uv run --script tests/browser_encryption.py --output /tmp/webquiz-encryption
 uv run --script tests/browser_reload.py --output /tmp/webquiz-reload
 uv run --script tests/browser_dependencies.py --output /tmp/webquiz-dependencies
 uv run --script tests/browser_mathjax.py --output /tmp/webquiz-mathjax
+uv run --script tests/browser_mathjs.py --output /tmp/webquiz-mathjs
 uv run --script tests/browser_start_page.py --output /tmp/webquiz-start-page
 uv run --script tests/browser_external.py --output /tmp/webquiz-external
 ./check_release --images
@@ -216,10 +225,12 @@ The encryption check exercises native Web Crypto, a separate script origin,
 moved quiz pages and rejected tampering. It also checks the message shown on an
 insecure HTTP page.
 
-Also check a live numeric quiz using the candidate mathjs script and navigate
-between discussion headings containing mathematics. The offline runtime tests
-use a controlled evaluator, so they cannot establish compatibility with a new
-upstream library by themselves. Review screenshots before replacing references.
+The mathjs check uses the verified browser bundle with external requests blocked.
+It exercises all four numerical comparisons, rejects expressions that change
+mathjs configuration, and checks that subsequent grading still works. The Node
+runtime tests use a controlled evaluator, so they cannot establish compatibility
+with a new upstream library by themselves. Also navigate between discussion
+headings containing mathematics and review screenshots before replacing references.
 
 ## Recording larger cohorts
 
@@ -239,7 +250,7 @@ policies as needed.
 ## Automated platform and browser checks
 
 `./check_release --browsers` runs the real Chrome interface, start-page,
-revision-reload, external-marking, numerical-dependency, offline MathJax,
+revision-reload, external-marking, numerical-dependency, real mathjs, offline MathJax,
 author-workflow and SCORM checks. Full release checks run this group
 automatically; `--tests` selects the ordinary regression suite.
 The browser scripts run in parallel with up to eight workers by default.

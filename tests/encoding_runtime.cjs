@@ -7,6 +7,8 @@ const crypto = require('node:crypto').webcrypto;
 const flush = () => new Promise(setImmediate);
 const input = JSON.parse(fs.readFileSync(0, 'utf8'));
 const runtime = fs.readFileSync(process.argv[2], 'utf8');
+const path = require('node:path');
+const workerRuntime = fs.readFileSync(path.resolve(path.dirname(process.argv[2]), '../webquiz/webquiz-math-worker.js'), 'utf8');
 // Expected data is only used to construct the simulated page. The runtime
 // still fetches and authenticates the actual encrypted Python fixture.
 const specs = input.fixtureSpecifications;
@@ -167,14 +169,35 @@ async function load(overrides = {}) {
                     releaseDecryption = () => crypto.subtle.decrypt(...args).then(resolve, reject);
                 })},
         } : crypto;
+    const workers = [];
+    class FixtureWorker {
+        constructor() {
+            this.terminated = false; this.held = [];
+            const worker = this;
+            const scope = {importScripts() { scope.math = page.math; },
+                postMessage(data) { Promise.resolve().then(() => { if (!worker.terminated) worker.onmessage?.({data}); }); }};
+            scope.self = scope; this.scope = scope; workers.push(this);
+            vm.runInNewContext(workerRuntime, scope);
+        }
+        postMessage(data) {
+            if (data.type === 'grade' && input.workerBehavior === 'manual') { this.held.push(data); return; }
+            if (data.type === 'init' && input.mathFailure === 'pending-error') {
+                mathScriptListeners.error = () => this.onmessage?.({data:{id:data.id,ok:false,error:'unavailable'}});
+                return;
+            }
+            Promise.resolve().then(() => { if (!this.terminated) this.scope.onmessage({data}); });
+        }
+        release(index=0) { const data=this.held[index]; this.scope.onmessage({data}); }
+        terminate() { this.terminated = true; }
+    }
     const page = vm.createContext({
-        Date: QuizDate, TextEncoder, TextDecoder, Uint8Array, atob, btoa, AbortController,
+        Date: QuizDate, TextEncoder, TextDecoder, Uint8Array, atob, btoa, AbortController, URL, Worker: FixtureWorker,
         crypto: browserCrypto, isSecureContext: input.cryptoFailure !== 'insecure',
         Math: input.randomZero ? Object.assign(Object.create(Math), {random: () => 0}) : Math,
         math: input.mathFailure && input.mathFailure !== 'lost' ?
             (input.mathFailure === 'broken' ? {evaluate() {throw new Error('Broken library');},complex() {throw new Error('Broken library');}} : undefined) : mathLibrary,
         MathJax: {Hub: {Queue: action => typeset.push(action)}},
-        document: {forms, readyState: input.mathFailure === 'pending-error' ? 'interactive' : 'complete', documentElement: {dataset: {}, dir: input.rtl ? 'rtl' : 'ltr'}, body: {appendChild: node => {
+        document: {forms, baseURI:'https://fixture.test/unicode.html', readyState: input.mathFailure === 'pending-error' ? 'interactive' : 'complete', documentElement: {dataset: {}, dir: input.rtl ? 'rtl' : 'ltr'}, body: {appendChild: node => {
                        if (node.className === 'warning') warnings.push(node);
                        if (node.id) nodes.set(node.id, node);
                    }}, getElementById: id => nodes.get(id) || null,
@@ -187,7 +210,7 @@ async function load(overrides = {}) {
         console: {log: (...args) => logs.push(args), error: (...args) => logs.push(args),
                   warn: (...args) => logs.push(args)},
         alert: message => alerts.push(message), confirm: () => input.confirm !== false,
-        setTimeout: (fn, delay) => {const list=delay===1000?timers:requestTimers;return {list,index:list.push(fn)-1};},
+        setTimeout: (fn, delay) => {fn.deadlineMs=delay;const list=delay===1000?timers:requestTimers;return {list,index:list.push(fn)-1};},
         clearTimeout: id => { if(id)id.list[id.index]=null; },
         addEventListener: (event, fn) => { events[event] = fn; },
         removeEventListener: event => { delete events[event]; },
@@ -222,7 +245,10 @@ async function load(overrides = {}) {
             else page[key].setItem = () => { throw new Error('Quota exceeded'); };
         }
     }
-    let mathScriptListeners;
+    let mathScriptListeners = {};
+    element('webquiz-mathjs').src='https://fixture.test/mathjs.js';
+    element('webquiz-mathjs').dataset={};
+    element('webquiz-runtime').src='https://fixture.test/javascript/webquiz.min.js';
     if (input.mathFailure === 'pending-error') {
         const script=element('webquiz-mathjs');script.dataset={};mathScriptListeners={};
         script.addEventListener=(event,handler)=>{mathScriptListeners[event]=handler;};
@@ -292,7 +318,7 @@ async function load(overrides = {}) {
         assert.equal(vm.runInContext('typeof ' + name, page), 'undefined');
     }
     assert.deepEqual(JSON.parse(vm.runInContext('JSON.stringify(WQ)', page)), {});
-    return {page, forms, element, alerts, logs, timers, requestTimers, requests, mathLibrary, nodes, typeset, warnings, events, questionContainer, scrolls, historyChanges, focusCalls, reloads: () => reloads};
+    return {page, workers, forms, element, alerts, logs, timers, requestTimers, requests, mathLibrary, nodes, typeset, warnings, events, questionContainer, scrolls, historyChanges, focusCalls, reloads: () => reloads};
 }
 const saved = () => decode((specs.store === 'sessionStorage' ? sessionData : localData).get(input.pagePath ? input.pagePath + ':unicode' : input.mode === 'start_again' ? ':unicode' : 'unicode'));
 function marker(browser, q, name) {
@@ -365,6 +391,156 @@ function marker(browser, q, name) {
         assert.equal(browser.focusCalls.length, 0, 'Restoring an attempt must not steal focus');
         process.stdout.write('{}');
         return;
+    }
+    if (input.mode === 'history_focus') {
+        browser.page.gotoQuestion(2);
+        browser.events.popstate({state:1});
+        assert.equal(browser.focusCalls.at(-1).id,'question1');
+        assert.equal(saved().currentQ,1);
+        process.stdout.write('{}');return;
+    }
+    if (input.mode === 'worker_timeout') {
+        const field=browser.forms.Q1Form.elements[0];field.value='2';browser.forms.Q1Form.input();
+        const checking=browser.page.checkAnswer(1);await flush();
+        assert.equal(browser.workers[0].held.length,1);
+        browser.requestTimers.find(fn=>fn&&fn.deadlineMs===1500)();
+        assert.equal(await checking,false);
+        await browser.page.webQuizWhenIdle();
+        assert.equal(saved().attempts[1],0);assert.equal(saved().correct[1],false);
+        assert.equal(field.disabled,false);assert.equal(browser.workers[0].terminated,true);
+        assert.equal(browser.nodes.get('quiz-grading-warning').style.display,'block');
+        const retry=browser.page.checkAnswer(1);await flush();
+        browser.workers[1].release();await retry;
+        assert.equal(saved().correct[1],true);
+        process.stdout.write('{}');return;
+    }
+    if (input.mode === 'worker_submission') {
+        browser.forms[0].elements[0].value='Student';browser.page.startQuiz('name');
+        const field=browser.forms.Q1Form.elements[0];field.value='2';browser.forms.Q1Form.input();
+        const submission=browser.page.submitQuiz();await flush();
+        assert.equal(saved().completed,false);assert.equal(field.disabled,false);
+        browser.requestTimers.find(fn=>fn&&fn.deadlineMs===1500)();
+        assert.equal(await submission,false);assert.equal(posts.length,0);
+        assert.equal(saved().completed,false);assert.equal(field.disabled,false);
+        const retry=browser.page.submitQuiz();await flush();browser.workers[1].release();
+        assert.equal(await retry,true);assert.equal(posts.length,1);assert.equal(saved().completed,true);
+        process.stdout.write('{}');return;
+    }
+    if (input.mode === 'worker_deadline') {
+        browser.forms[0].elements[0].value='Student';browser.page.startQuiz('name');
+        const field=browser.forms.Q1Form.elements[0];field.value='2';browser.forms.Q1Form.input();
+        const checking=browser.page.checkAnswer(1);await flush();
+        field.value='3';browser.forms.Q1Form.input();
+        now=new Date(saved().finishingTime).getTime()+1;
+        const finishing=browser.timers.find(Boolean)();await flush();
+        assert.equal(browser.workers[0].held.length,1);
+        browser.workers[0].release(0);await checking;await flush();
+        assert.equal(browser.workers[0].held.length,2);
+        browser.workers[0].release(1);assert.equal(await finishing,true);
+        await browser.page.webQuizWhenIdle();
+        assert.equal(saved().completed,true);assert.equal(saved().student[1],'3');
+        assert.equal(saved().correct[1],false);assert.equal(JSON.parse(posts[0].body).values[1],0);
+        process.stdout.write('{}');return;
+    }
+    if (input.mode === 'worker_feedback_order') {
+        browser.forms.Q1Form.elements[0].value='wrong';browser.forms.Q1Form.input();
+        const earlier=browser.page.checkAnswer(1);await flush();
+        browser.page.gotoQuestion(2);
+        browser.forms.Q2Form.elements[0].value='second';browser.forms.Q2Form.input();
+        browser.page.checkAnswer(2);
+        const latest=browser.element('feedback2').innerHTML;assert.notEqual(latest,'');
+        browser.workers[0].release();await earlier;
+        assert.equal(browser.element('feedback2').innerHTML,latest);
+        assert.equal(saved().currentFeedbackTag,'q2true');assert.equal(saved().attempts[1],1);
+        process.stdout.write('{}');return;
+    }
+    if (input.mode === 'worker_queue_deadline') {
+        browser.forms[0].elements[0].value='Student';browser.page.startQuiz('name');
+        for(let q=1;q<=3;q++){browser.forms['Q'+q+'Form'].elements[0].value='2';browser.forms['Q'+q+'Form'].input();}
+        const submission=browser.page.submitQuiz();await flush();
+        const activeTimers=()=>browser.requestTimers.filter(fn=>fn&&fn.deadlineMs===1500);
+        assert.equal(browser.workers[0].held.length,1);assert.equal(activeTimers().length,1);
+        const first=activeTimers()[0];now+=2000; // Time spent queued must not use the next job's budget.
+        browser.workers[0].release(0);await flush();
+        assert.equal(browser.workers[0].held.length,2);assert.equal(activeTimers().length,1);
+        assert.notEqual(activeTimers()[0],first,'Each dispatched job gets a fresh deadline');
+        activeTimers()[0]();assert.equal(await submission,false);await browser.page.webQuizWhenIdle();
+        assert.equal(browser.workers.length,1,'Queued old-generation jobs must not restart workers');
+        assert.equal(browser.workers[0].held.length,2,'Queued third job must be aborted without dispatch');
+        assert.equal(saved().completed,false);assert.equal(posts.length,0);
+        const retry=browser.page.submitQuiz();await flush();
+        for(let i=0;i<3;i++){browser.workers[1].release(i);await flush();}
+        assert.equal(await retry,true);assert.equal(posts.length,1);
+        process.stdout.write('{}');return;
+    }
+    if (input.mode === 'worker_stale') {
+        const field=browser.forms.Q1Form.elements[0];field.value='wrong';browser.forms.Q1Form.input();
+        const stale=browser.page.checkAnswer(1);await flush();
+        field.value='2';browser.forms.Q1Form.input();
+        const fresh=browser.page.checkAnswer(1);const duplicate=browser.page.checkAnswer(1);
+        assert.equal(fresh,duplicate);await flush();
+        assert.equal(browser.workers[0].held.length,1);
+        let idle=false;const waiting=browser.page.webQuizWhenIdle().then(()=>{idle=true;});await flush();
+        assert.equal(idle,false,'Idle must include superseded worker checks');
+        browser.workers[0].release(0);await stale;await flush();
+        assert.equal(browser.workers[0].held.length,2);
+        browser.workers[0].release(1);await fresh;await waiting;
+        assert.equal(saved().correct[1],true);assert.equal(saved().attempts[1],0);
+        process.stdout.write('{}');return;
+    }
+    if (input.mode === 'deadline_crossing_submission') {
+        browser.forms[0].elements[0].value='Student';browser.page.startQuiz('name');
+        const field=browser.forms.Q1Form.elements[0];
+        field.value='saved before submission';browser.forms.Q1Form.input();
+        field.value='response being submitted';
+        const deadline=new Date(saved().finishingTime).getTime();
+        now=deadline-1;
+        const select=browser.page.document.querySelector;
+        let crossed=false;
+        browser.page.document.querySelector=selector=>{
+            // Advance after preparation chooses live answers, before completion.
+            if(!crossed&&selector==='meta[name="webquiz-max-answer-chars"]') {
+                now=deadline+1;crossed=true;
+            }
+            return select(selector);
+        };
+        assert.equal(await browser.page.submitQuiz(),true);
+        assert.equal(crossed,true);
+        assert.equal(JSON.parse(posts[0].body).answers[0],'response being submitted');
+        assert.equal(saved().student[1],JSON.parse(posts[0].body).answers[0]);
+        assert.equal(saved().completed,true);
+        process.stdout.write('{}');return;
+    }
+    if (input.mode === 'timed_response_limits') {
+        browser.forms[0].elements[0].value='Student';browser.page.startQuiz('name');
+        for(let q=1;q<=4;q++) {
+            browser.forms['Q'+q+'Form'].elements[0].value='😀'.repeat(65536);
+            browser.forms['Q'+q+'Form'].input();
+        }
+        assert.equal(saved().student[4]??null,null,'An oversized request must not replace the last valid timed snapshot');
+        now += specs.timeLimit*60000+1;
+        await browser.timers.find(Boolean)();
+        assert.equal(posts.length,1);assert.equal(saved().completed,true);
+        assert.ok(new TextEncoder().encode(posts[0].body).length<=1048576);
+        assert.equal(JSON.parse(posts[0].body).answers[3],null);
+        process.stdout.write('{}');return;
+    }
+    if (input.mode === 'response_limits') {
+        browser.forms[0].elements[0].value='Student';browser.page.startQuiz('name');
+        browser.forms.Q1Form.elements[0].value='x'.repeat(65537);
+        assert.equal(await browser.page.submitQuiz(),false);
+        assert.equal(posts.length,0);assert.equal(saved().completed,false);
+        assert.equal(browser.forms.Q1Form.elements[0].disabled,false);
+        for(let q=1;q<=4;q++)browser.forms['Q'+q+'Form'].elements[0].value='😀'.repeat(65536);
+        assert.equal(await browser.page.submitQuiz(),false);
+        assert.equal(posts.length,0);assert.equal(saved().completed,false);
+        assert.equal(browser.forms.Q1Form.elements[0].disabled,false);
+        for(let q=2;q<=4;q++)browser.forms['Q'+q+'Form'].elements[0].value='short';
+        assert.equal(await browser.page.submitQuiz(),true);
+        assert.equal(posts.length,1);assert.equal(saved().completed,true);
+        assert.equal([...JSON.parse(posts[0].body).answers[0]].length,65536);
+        assert.equal(browser.forms.Q1Form.elements[0].disabled,true);
+        process.stdout.write('{}');return;
     }
     if (input.mode === 'dropdown_actions') {
         const icon = browser.element('quizzes-menu-icon'), menu = browser.element('quiz-index-menu');
@@ -557,14 +733,14 @@ function marker(browser, q, name) {
         process.stdout.write('{}');return;
     }
     if (input.mode === 'lost_math') {
-        const before=saved();browser.page.math=input.throwAfterLoad ? {evaluate(){throw new Error('Library failed after loading');}} : undefined;
-        browser.forms.Q1Form.elements[0].value=input.answer;browser.page.checkAnswer(1);
+        const before=saved();browser.page.math=input.throwAfterLoad ? {evaluate(){throw new Error('Worker library failed');}} : undefined;browser.workers[0].scope.math=browser.page.math;
+        browser.forms.Q1Form.elements[0].value=input.answer;await browser.page.checkAnswer(1);
         assert.deepEqual(saved().attempts,before.attempts);
         assert.deepEqual(saved().correct,before.correct);
         assert.equal(await browser.page.submitQuiz(),false);
         assert.equal(saved().completed,false);
         assert.equal(browser.nodes.get('quiz-grading-warning').textContent,specs.words.mathLoadFailed);
-        browser.page.math=browser.mathLibrary;browser.page.checkAnswer(1);
+        browser.page.math=browser.mathLibrary;await browser.page.checkAnswer(1);
         assert.equal(saved().correct[1],true);
         assert.equal(browser.nodes.get('quiz-grading-warning').style.display,'none');
         process.stdout.write('{}');return;
@@ -640,7 +816,7 @@ function marker(browser, q, name) {
     if (input.mode === 'numeric') {
         for (const [answer, correct] of input.responses) {
             browser.forms.Q1Form.elements[0].value = answer;
-            browser.page.checkAnswer(1);
+            await browser.page.checkAnswer(1);
             assert.equal(saved().correct[1], correct, answer);
         }
         process.stdout.write('{}');
@@ -858,7 +1034,7 @@ function marker(browser, q, name) {
     if (input.mode === 'integer') {
         for (const [value, correct] of input.responses) {
             browser.forms.Q1Form.elements[0].value = value;
-            browser.page.checkAnswer(1);
+            await browser.page.checkAnswer(1);
             assert.equal(saved().correct[1], correct, value);
         }
         let clicked = 0, prevented = 0;

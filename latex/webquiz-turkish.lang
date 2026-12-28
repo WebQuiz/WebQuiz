@@ -82,6 +82,11 @@ theme light         = Açık
 theme dark          = Koyu
 theme contrast      = Yüksek karşıtlık
 
+another tab          = Bu sınav başka bir sekmede düzenleniyor. Orada devam edin veya o sekmeyi kapatıp bu sekmeyi yeniden yükleyin. Burada gösterilen yanıtları indirebilirsiniz.
+reload quiz          = Sınavı yeniden yükle
+answer too long      = Bu yanıt çok uzun. En fazla {limit} karakter kullanıp tekrar deneyin.
+responses too large  = Yanıtlarınız gönderilemeyecek kadar büyük. Kısaltıp tekrar deneyin.
+
 # WebQuizBodyEnd
 
 storage unavailable = İlerlemeniz bu tarayıcıda kaydedilemiyor. Bu sayfayı açık tutun ve kapatmadan önce yanıtlarınızı indirin.

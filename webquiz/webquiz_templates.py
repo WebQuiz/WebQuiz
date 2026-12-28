@@ -17,6 +17,7 @@ r'''
 # -*- encoding: utf-8 -*-
 
 from webquiz_config import DEFAULT_MATHJS_URL
+from webquiz_grading import MAX_TEXT, MAX_REQUEST_BYTES
 
 ## The quiz web pages are built using the following "template" strings
 
@@ -29,6 +30,8 @@ html_meta = r'''<meta http-equiv="Content-Type" content="text/html; charset=utf-
   <meta name="organization" content="{department}, {institution}">
   <meta name="Copyright" content="WebQuiz: {copyright}">
   <meta name="keywords" content="WebQuiz, TeX4ht, make4ht, latex, python, quiz, mathematics">
+  <meta name="webquiz-max-answer-chars" content="__MAX_ANSWER_CHARS__">
+  <meta name="webquiz-max-request-bytes" content="__MAX_REQUEST_BYTES__">
   <link rel="icon" href="https://avatars.githubusercontent.com/u/66367670?s=96&v=4">
   {theme_script}
   {reader_script}
@@ -38,6 +41,7 @@ html_meta = r'''<meta http-equiv="Content-Type" content="text/html; charset=utf-
   {mathjax_config}
   <script id="webquiz-mathjax" async src="{mathjax}" onload="this.dataset.webquizLoad='loaded'" onerror="this.dataset.webquizLoad='failed'"></script>
 '''
+html_meta = html_meta.replace('__MAX_ANSWER_CHARS__', str(MAX_TEXT)).replace('__MAX_REQUEST_BYTES__', str(MAX_REQUEST_BYTES))
 
 # Version 4 loads font data and web fonts separately from its main component.
 # Pin their root too, so CDN pages and offline bundles use matching assets.
@@ -70,8 +74,7 @@ reader_script = r'''<script>
   </script>'''
 
 # javascript for setting up the questions
-mathjs=r'''  <script id="webquiz-mathjs" async src="{url}"
-    onload="this.dataset.webquizLoad='loaded'" onerror="this.dataset.webquizLoad='failed'"></script>'''
+mathjs=r'''  <script id="webquiz-mathjs" type="application/x-webquiz-mathjs" src="{url}"></script>'''
 mathjs_template = mathjs
 mathjs = mathjs_template.format(url=DEFAULT_MATHJS_URL)
 
@@ -110,6 +113,7 @@ webquiz_init = r'''<script type="module">
       window.webQuizInit.encryptionVersion === 1 &&
       window.webQuizInit.revisionVersion === 2 &&
       window.webQuizInit.interfaceVersion === 2 &&
+      (!document.querySelector('meta[name="webquiz-math-worker"]') || window.webQuizInit.mathWorkerVersion === 1) &&
       (!loadMessages.externalMarking || window.webQuizInit.externalMarkingVersion === 1) &&
       (!loadMessages.startPage || window.webQuizInit.startPageVersion === 1) &&
       (!loadMessages.markingMode || window.webQuizInit.markingModeVersion === 2)) {{
@@ -142,7 +146,7 @@ webquiz_init = r'''<script type="module">
 breadcrumb_line_text = '            <li>{text}</li>\n'
 breadcrumb_line_url  = '            <li><a href="{url}">{text}</a></li>\n'
 breadcrumb_quizindex  = r'''              <li><a href="{quizzes_url}">{quizzes}</a>
-                  <button type="button" aria-label="{quizzes}" aria-expanded="false" onclick="toggleQuizIndexMenu();" id="quizzes-menu-icon"></button>
+                  <button type="button" aria-label="{quizzes}" aria-expanded="false" aria-controls="quiz-index-menu" onclick="toggleQuizIndexMenu();" id="quizzes-menu-icon"></button>
                   <ul id="quiz-index-menu" onclick="toggleQuizIndexMenu();"></ul>
               </li>
 '''
@@ -231,11 +235,12 @@ starting_page = '''
   <div id="starting-page" >
      <div class="assessment-notice" role="note">{assessment_notice}</div>
      <form onSubmit="return startQuiz({your_name_js});">
-        <label>{student_id} <input disabled data-webquiz-pending type="text" size="30" autocomplete="name" dir="auto"></label>
+        <label>{student_id} <input disabled data-webquiz-pending type="text" size="30" maxlength="__MAX_INPUT_UNITS__" autocomplete="name" dir="auto"></label>
      <div class="start-button"><input disabled data-webquiz-pending type="submit" value="{start_quiz}"  title="{start_quiz}" name="next"> <a href="about:blank">{leave_quiz}</a></div>
      </form>
   </div>
 '''
+starting_page = starting_page.replace('__MAX_INPUT_UNITS__', str(MAX_TEXT * 2))
 
 marking_key = '''
       <table id="marking-key">
@@ -316,7 +321,10 @@ next_question='<input disabled data-webquiz-pending data-webquiz-next data-next-
 check_answer='<input disabled data-webquiz-pending type="button" value="{check_answer}" name="answer" class="input-button" onClick="checkAnswer({qnum});">'
 
 # Questions and feedback:
-input_answer = '{answer}&nbsp;<input type="text" name="response" aria-label="{answer_label}" dir="{answer_direction}" size="{size}">{after_text}'
+input_answer = '{answer}&nbsp;<input type="text" name="response" aria-label="{answer_label}" dir="{answer_direction}" size="{size}" maxlength="__MAX_INPUT_UNITS__">{after_text}'
+# HTML measures UTF-16 units; leave room for MAX_TEXT astral code points.
+# The runtime enforces the exact code-point and UTF-8 body limits before submit.
+input_answer = input_answer.replace('__MAX_INPUT_UNITS__', str(MAX_TEXT * 2))
 choice_answer = '<table class="question-choices" role="presentation">{choices}</table>{after_text}'
 input_single = '\n<input type="hidden" name="Q{qnum}hidden">'
 

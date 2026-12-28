@@ -45,7 +45,7 @@ initialise.encryptionVersion=input.version;
 initialise.interfaceVersion=2;
 initialise.revisionVersion=input.revision;
 const page={window:{webQuizInit:initialise},webQuizInit:initialise,document:{
- querySelector:selector=>selector.startsWith('meta[')?({content:input.key}):null,createElement:()=>({setAttribute(){}}),
+ querySelector:selector=>selector==='meta[name="webquiz-data-key"]'?({content:input.key}):null,createElement:()=>({setAttribute(){}}),
  documentElement:{dataset:{}},head:{appendChild(){}},
  body:{appendChild(node){warnings.push(node.textContent);}}
 }};

@@ -594,6 +594,8 @@ def run(output):
             finally:
                 for gate in Handler.gates.values():gate.set()
                 driver.quit()
+    from browser_audit_fixes import run as check_audit_fixes
+    reports.extend(check_audit_fixes(output/'audit-fixes'))
     return reports
 
 

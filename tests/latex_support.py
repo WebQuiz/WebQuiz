@@ -51,6 +51,7 @@ def first_tex_error(log):
 
 class LatexTestCase(unittest.TestCase):
     """Run real tools against the checkout, keeping all generated files temporary."""
+    command_timeout = 60
     @classmethod
     def setUpClass(cls):
         missing = [name for name in ('latex', 'pdflatex', 'make4ht', 'kpsewhich')
@@ -75,7 +76,7 @@ class LatexTestCase(unittest.TestCase):
     def run_command(self, command):
         try:
             return subprocess.run(command, cwd=self.directory, env=self.env, text=True,
-                                  errors='replace', capture_output=True, timeout=60)
+                                  errors='replace', capture_output=True, timeout=self.command_timeout)
         except subprocess.TimeoutExpired as error:
             self.fail(f'{command[0]} timed out after {error.timeout} seconds')
 

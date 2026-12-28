@@ -82,6 +82,11 @@ theme light         = Ljust
 theme dark          = Mörkt
 theme contrast      = Hög kontrast
 
+another tab          = Det här quizet redigeras i en annan flik. Fortsätt där eller stäng den och ladda om den här fliken. Du kan ladda ner svaren som visas här.
+reload quiz          = Ladda om quizet
+answer too long      = Det här svaret är för långt. Använd högst {limit} tecken och försök igen.
+responses too large  = Dina svar är för stora för att skickas. Korta ner dem och försök igen.
+
 # WebQuizBodyEnd
 
 storage unavailable = Dina framsteg kan inte sparas i den här webbläsaren. Håll sidan öppen och ladda ner dina svar innan du stänger den.

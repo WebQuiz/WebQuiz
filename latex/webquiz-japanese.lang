@@ -82,6 +82,11 @@ theme light         = ライト
 theme dark          = ダーク
 theme contrast      = ハイコントラスト
 
+another tab          = このクイズは別のタブで編集中です。そのタブで続けるか、そのタブを閉じてからこのタブを再読み込みしてください。ここに表示されている解答はダウンロードできます。
+reload quiz          = クイズを再読み込み
+answer too long      = この解答は長すぎます。{limit}文字以内に短くして、もう一度試してください。
+responses too large  = 解答のデータが大きすぎて送信できません。短くして、もう一度試してください。
+
 # WebQuizBodyEnd
 
 storage unavailable = このブラウザーでは進行状況を保存できません。このページを開いたままにし、閉じる前に解答をダウンロードしてください。

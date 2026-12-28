@@ -106,7 +106,7 @@ class AuthorAdditionTests(unittest.TestCase):
     def test_local_library_cache_checks_integrity_and_never_extracts_paths(self):
         archive=io.BytesIO()
         with tarfile.open(fileobj=archive,mode='w:gz') as tar:
-            for name,data in [('package/dist/math.min.js',b'library'),('package/LICENSE',b'Licence')]:
+            for name,data in [('package/lib/browser/math.js',b'library'),('package/LICENSE',b'Licence')]:
                 info=tarfile.TarInfo(name);info.size=len(data);tar.addfile(info,io.BytesIO(data))
         raw=archive.getvalue()
         import base64

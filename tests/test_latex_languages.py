@@ -21,6 +21,10 @@ LANGUAGES = tuple(sorted((ROOT / 'latex').glob('webquiz-*.lang')))
 WORDS = {
     'storageRequired': 'storage required',
     'storageUnavailable': 'storage unavailable',
+    'anotherTab': 'another tab',
+    'reloadQuiz': 'reload quiz',
+    'answerTooLong': 'answer too long',
+    'responsesTooLarge': 'responses too large',
     'noMore': 'no more',
     'progress': 'progress',
     'question': 'question',
@@ -89,6 +93,10 @@ class NativeLanguageTests(LatexTestCase):
         selected = option or language
         name = 'language-' + selected.lower() + ('-uppercase' if option else '')
         expected = translations(path)
+        for key in ('another tab', 'reload quiz', 'answer too long', 'responses too large'):
+            self.assertIn(key, expected, path.name + ': missing declared translation ' + key)
+            self.assertTrue(expected[key], path.name + ': empty translation ' + key)
+        self.assertIn('{limit}', expected['answer too long'])
         self.write_document(name, r'''
 \begin{question}
 Compute $1+1$, then write the French word for coffee.

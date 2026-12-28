@@ -17,7 +17,7 @@ from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import shlex
 import subprocess
@@ -26,6 +26,8 @@ from urllib.parse import quote, unquote, urlsplit
 from html import escape
 import webbrowser
 import zipfile
+
+from webquiz_resources import css_urls
 
 # An upload/preview must never collect a source, answer key, result or build log.
 PUBLIC_SUFFIXES = frozenset(('.html', '.htm', '.js', '.css', '.svg', '.png', '.jpg',
@@ -78,7 +80,61 @@ class ResourceLinks(HTMLParser):
             self.styles.append(text)
 
 
-CSS_LINKS = re.compile(r'''url\(\s*["']?([^\s"')]+)["']?\s*\)|@import\s+["']([^"']+)["']''', re.I)
+PUBLIC_MANIFEST = '.webquiz-public'
+
+
+def public_manifest_path(html_path):
+    return Path(html_path).with_suffix('') / PUBLIC_MANIFEST
+
+
+def publication_manifest(html_path, outputs):
+    """Describe only this transaction's public files, never a directory listing."""
+    html_path = Path(html_path)
+    root = Path(os.path.abspath(html_path.parent))
+    files = {Path(os.path.abspath(path)).relative_to(root).as_posix():
+             hashlib.sha256(contents).hexdigest()
+             for path, contents in outputs.items() if path.suffix.lower() in PUBLIC_SUFFIXES}
+    return json.dumps(dict(format='webquiz-public-files', version=1,
+                           page=html_path.name, files=files), sort_keys=True).encode('utf-8')
+
+
+def read_public_manifest(build, page, revision):
+    """Load the exact fresh public snapshot, retaining the preview allowlist."""
+    root = build.html_path.parent.resolve()
+    manifest_path = public_manifest_path(build.html_path)
+    if not manifest_path.resolve().is_relative_to(root):
+        raise ValueError('Public resource manifest is outside the quiz directory')
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+    except (OSError, ValueError) as error:
+        raise ValueError('Cannot read the rebuilt public resource manifest') from error
+    if (not isinstance(manifest, dict) or
+            set(manifest) != {'format', 'version', 'page', 'files'} or
+            manifest['format'] != 'webquiz-public-files' or type(manifest['version']) is not int or
+            manifest['version'] != 1 or manifest['page'] != build.html_path.name or
+            not isinstance(manifest['files'], dict)):
+        raise ValueError('Invalid public resource manifest')
+    declared = manifest['files']
+    data_name = build.html_path.stem + '/wq-' + revision + '.js'
+    if build.html_path.name not in declared or data_name not in declared:
+        raise ValueError('Public resource manifest does not match the rebuilt page')
+    outputs = {}
+    for name, digest in declared.items():
+        if not isinstance(name, str) or not isinstance(digest, str) or not re.fullmatch('[0-9a-f]{64}', digest):
+            raise ValueError('Invalid public resource manifest entry')
+        relative = PurePosixPath(name)
+        if (relative.is_absolute() or relative.as_posix() != name or '\\' in name or
+                any(part.startswith('.') for part in relative.parts)):
+            raise ValueError('Non-public path in public resource manifest: ' + repr(name))
+        path = root / name
+        resolved = path.resolve()
+        if not resolved.is_relative_to(root) or resolved.suffix.lower() not in PUBLIC_SUFFIXES:
+            raise ValueError('Non-public resource in public resource manifest: ' + repr(name))
+        contents = page if path == build.html_path else path.read_bytes()
+        if hashlib.sha256(contents).hexdigest() != digest:
+            raise ValueError('Public resource changed after the rebuilt manifest: ' + name)
+        outputs[path] = contents
+    return outputs
 
 
 def public_files(build, *, preview_assets=False, local_assets=False):
@@ -165,7 +221,7 @@ def public_files(build, *, preview_assets=False, local_assets=False):
             else:
                 links, css = [], text
             # Parse styles, not question text or script strings containing url().
-            links.extend(a or b for a, b in CSS_LINKS.findall(css))
+            links.extend(css_urls(css))
             for url in links:
                 parts = urlsplit(url.strip())
                 if parts.scheme or parts.netloc or not parts.path:
@@ -323,19 +379,28 @@ def preview_files(build):
         current.webquiz_url = unescape(runtime[1])
     if theme:
         current.quiz.theme = theme[1]
-    data = build.html_path.parent / build.quiz_name / ('wq-' + version[1] + '.js')
-    current.public_outputs = {build.html_path: page, data: data.read_bytes()}
-    return public_files(current, preview_assets=True)
+    current.public_outputs = read_public_manifest(build, page, version[1])
+    files = public_files(current, preview_assets=True)
+    # Keep known generated paths across index additions/removals in this session.
+    generated = set(getattr(build, 'generated_outputs', build.public_outputs))
+    build.generated_outputs = generated | set(current.public_outputs) | {public_manifest_path(build.html_path)}
+    build.public_outputs = current.public_outputs
+    build.webquiz_url = current.webquiz_url
+    build.quiz = current.quiz
+    return files
 
 
 def watch_inputs(build, command):
     """Conservatively watch author inputs, excluding published/build products."""
     root = build.source_path.parent
     paths = {build.source_path}
+    generated = {Path(path).absolute() for path in getattr(
+        build, 'generated_outputs', getattr(build, 'public_outputs', {}))}
     extensions = PUBLIC_SUFFIXES | {'.tex', '.xml', '.sty', '.cls', '.cfg', '.bib', '.rc'}
     for path in root.rglob('*'):
         relative = path.relative_to(root)
-        if (build.html_path.parent != root and path.resolve().is_relative_to(build.html_path.parent.resolve()) or
+        if (path.absolute() in generated or
+                build.html_path.parent != root and path.resolve().is_relative_to(build.html_path.parent.resolve()) or
                 any(part.startswith('.') for part in relative.parts) or
                 relative.parts[0] in (build.quiz_name, '__webquiz_assets__', 'build') or
                 path.suffix.lower() not in extensions or

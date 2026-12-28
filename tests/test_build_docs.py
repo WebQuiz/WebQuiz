@@ -265,17 +265,17 @@ class DocumentationEntryPointTests(unittest.TestCase):
         images.assert_called_once_with(self.root, ['--force', '--diff', '--quiet', '--workers', '8'])
 
     def test_interrupted_image_subprocess_returns_cancellation_status(self):
-        with patch.object(docs.subprocess, 'run', side_effect=KeyboardInterrupt), \
+        with patch.object(docs, 'run_foreground', side_effect=KeyboardInterrupt), \
              redirect_stderr(io.StringIO()) as output:
             self.assertEqual(docs.build_images(self.root, ['--diff']), 130)
         self.assertIn('Image check interrupted.', output.getvalue())
 
     def test_image_child_sigint_uses_the_same_cancellation_status(self):
         result = subprocess.CompletedProcess([], -2)
-        with patch.object(docs.subprocess, 'run', return_value=result) as run:
+        with patch.object(docs, 'run_foreground', return_value=result) as run:
             self.assertEqual(docs.build_images(self.root, ['--diff', 'name with spaces']), 130)
         run.assert_called_once_with(
-            ['uv', 'run', '--script', str(self.root / 'tools/check_images.py'),
+            ['uv', 'run', '--no-project', '--script', str(self.root / 'tools/check_images.py'),
              '--diff', 'name with spaces'], cwd=self.root, check=False)
 
     def test_interrupted_images_prevent_later_documentation_builds(self):
@@ -283,6 +283,57 @@ class DocumentationEntryPointTests(unittest.TestCase):
              patch.object(docs, 'build_pdf') as pdf:
             self.assertEqual(docs.main(['--images', '--pdf', '--online-manual'], root=self.root), 130)
         pdf.assert_not_called()
+
+    @unittest.skipUnless(os.name in ('posix', 'nt'), 'Native process signalling required')
+    def test_parent_only_image_wrapper_interrupt_cleans_children_before_later_docs(self):
+        from process_cancellation import check_cancelled
+        check_cancelled(self, self.root, 'images', foreground='docs')
+
+    @unittest.skipUnless(os.name in ('posix', 'nt'), 'Native process signalling required')
+    def test_parent_only_cached_image_wrapper_interrupt_stops_following_release_stages(self):
+        from process_cancellation import check_cancelled
+        check_cancelled(self, self.root, 'images', foreground='setup')
+
+    @unittest.skipUnless(os.name in ('posix', 'nt'), 'Native process signalling required')
+    def test_foreground_deadline_fallback_kills_only_owned_native_trees(self):
+        from process_cancellation import check_cancelled
+        check_cancelled(self, self.root, 'images', foreground='fallback')
+
+    def test_foreground_output_modes_and_nonzero_status_match_subprocess_run(self):
+        from tools.webquiz_process import run_foreground
+        command = [sys.executable, '-c', "import sys;print('out');print('err',file=sys.stderr);raise SystemExit(3)"]
+        reference = subprocess.run(command, capture_output=True)
+        result = run_foreground(command, capture_output=True, text=True)
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (3, 'out\n', 'err\n'))
+        result = run_foreground(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self.assertEqual(result.returncode, 3)
+        self.assertIn(reference.stdout, result.stdout)
+        self.assertIn(reference.stderr, result.stdout)
+        self.assertIsNone(result.stderr)
+        with self.assertRaises(subprocess.CalledProcessError) as raised:
+            run_foreground(command, capture_output=True, check=True)
+        self.assertEqual(raised.exception.returncode, 3)
+        self.assertEqual(raised.exception.stdout, reference.stdout)
+
+    def test_foreground_text_normalises_raw_newlines_but_binary_is_unchanged(self):
+        from tools.webquiz_process import run_foreground
+        command = [sys.executable, '-c', r"import sys;sys.stdout.buffer.write(b'one\r\ntwo\rthree\n');sys.stderr.buffer.write(b'a\r\nb\rc\n')"]
+        binary = subprocess.run(command, capture_output=True)
+        result = run_foreground(command, capture_output=True)
+        self.assertEqual((result.stdout, result.stderr), (binary.stdout, binary.stderr))
+        self.assertEqual(result.stdout, b'one\r\ntwo\rthree\n')
+        reference = subprocess.run(command, capture_output=True, text=True)
+        result = run_foreground(command, capture_output=True, text=True)
+        self.assertEqual((result.stdout, result.stderr), (reference.stdout, reference.stderr))
+        self.assertEqual((result.stdout, result.stderr), ('one\ntwo\nthree\n', 'a\nb\nc\n'))
+
+    def test_foreground_rejects_unbounded_grace_before_starting_children(self):
+        from tools.webquiz_process import run_foreground
+        for grace in (-1, float('inf'), float('nan')):
+            with self.subTest(grace=grace), patch('tools.webquiz_process.subprocess.Popen') as process:
+                with self.assertRaises(ValueError):
+                    run_foreground(['not-started'], grace=grace)
+                process.assert_not_called()
 
     def test_setup_docs_forwards_arguments_and_exit_status(self):
         for status in (0, 1, 130):

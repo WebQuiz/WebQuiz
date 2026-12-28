@@ -206,6 +206,7 @@ def browser_probe(root, url, timeout=45):
                                               # Calculations are not numeric answers.
                                               (3, '1+1', 'cross'), (3, '2', 'tick')]:
                     driver.execute_script('gotoQuestion(arguments[0]); document.forms["Q"+arguments[0]+"Form"].elements.response.value=arguments[1]; checkAnswer(arguments[0]);', qnum, answer)
+                    driver.execute_async_script('const done=arguments[arguments.length-1]; Promise.resolve(window.webQuizWhenIdle?.()).then(()=>done(),e=>done(String(e)));')
                     if not driver.execute_script('return document.getElementById("button"+arguments[0]).classList.contains(arguments[1])', qnum, marker):
                         raise RuntimeError(f'Published runtime failed question {qnum} ({marker})')
                     if qnum == 1 and not driver.execute_script('return document.getElementById("feedback1").textContent.includes("Très bien")'):

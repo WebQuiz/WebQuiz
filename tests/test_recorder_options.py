@@ -259,6 +259,78 @@ class RecorderOptionsTests(unittest.TestCase):
                 self.assertIn(b'400 Bad Request', self.cgi(raw=body).stdout)
         self.assertFalse((self.api/'results').exists())
 
+    def test_malformed_legacy_field_types_return_json_400_without_changing_results(self):
+        self.success(self.cgi())
+        directory = self.api / 'results'
+        before = {path.relative_to(directory): path.read_bytes()
+                  for path in directory.rglob('*') if path.is_file()}
+        legacy = dict(mode='store', quiz='quiz', quiz_version=VERSION,
+                      attempt_id='attempt-0002', ID='Alice',
+                      headers='Student,Q1,Total', results='Alice,1,1')
+        for field in ('headers', 'results', 'ID'):
+            for invalid in (None, {}, [], 1, 1.5, True):
+                with self.subTest(field=field, invalid=invalid):
+                    result = self.cgi({**legacy, field: invalid})
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stderr, b'')
+                    self.assertTrue(result.stdout.startswith(b'Status: 400 Bad Request\n'))
+                    self.assertEqual(json.loads(result.stdout.split(b'\n\n', 1)[1]),
+                                     dict(status='error', message='Invalid quiz results'))
+                    self.assertEqual({path.relative_to(directory): path.read_bytes()
+                        for path in directory.rglob('*') if path.is_file()}, before)
+        self.success(self.cgi(legacy))
+        with (directory / 'quiz.csv').open(newline='', encoding='utf-8') as source:
+            self.assertEqual(list(csv.reader(source)),
+                             [self.value['columns'], ['Alice', '1', '1'], ['Alice', '1', '1']])
+
+    def test_request_budget_counts_the_whole_utf8_body_and_accepts_its_exact_limit(self):
+        body = json.dumps(self.value, ensure_ascii=False).encode('utf-8')
+        padded = body + b' ' * (grading.MAX_REQUEST_BYTES - len(body))
+        self.assertEqual(len(padded), grading.MAX_REQUEST_BYTES)
+        self.success(self.cgi(raw=padded))
+        directory = self.api / 'results'
+        before = {path.relative_to(directory): path.read_bytes()
+                  for path in directory.rglob('*') if path.is_file()}
+        result = self.cgi(raw=padded + b' ')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(b'Status: 400 Bad Request', result.stdout)
+        self.assertEqual(result.stderr, b'')
+        self.assertEqual({path.relative_to(directory): path.read_bytes()
+            for path in directory.rglob('*') if path.is_file()}, before)
+
+    def test_answer_budget_counts_unicode_code_points_and_keeps_the_receiver_bound(self):
+        self.grade()
+        self.value['answers'] = ['🧪' * grading.MAX_TEXT]
+        body = json.dumps(self.value, ensure_ascii=False).encode('utf-8')
+        self.assertLess(len(body), grading.MAX_REQUEST_BYTES)
+        self.success(self.cgi(raw=body))
+        directory = self.api / 'results'
+        before = {path.relative_to(directory): path.read_bytes()
+                  for path in directory.rglob('*') if path.is_file()}
+        self.value['answers'][0] += '🧪'
+        result = self.cgi()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(b'Status: 400 Bad Request', result.stdout)
+        self.assertEqual(result.stderr, b'')
+        self.assertEqual({path.relative_to(directory): path.read_bytes()
+            for path in directory.rglob('*') if path.is_file()}, before)
+
+    def test_student_label_budget_uses_the_shared_code_point_limit(self):
+        self.grade()
+        self.value['ID'] = '🧪' * grading.MAX_TEXT
+        self.success(self.cgi())
+        directory = self.api / 'results'
+        before = {path.relative_to(directory): path.read_bytes()
+                  for path in directory.rglob('*') if path.is_file()}
+        self.value['ID'] += '🧪'
+        self.value['attempt_id'] = 'attempt-0002'
+        result = self.cgi()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(b'Status: 400 Bad Request', result.stdout)
+        self.assertEqual(result.stderr, b'')
+        self.assertEqual({path.relative_to(directory): path.read_bytes()
+            for path in directory.rglob('*') if path.is_file()}, before)
+
     def test_incomplete_and_oversized_requests_are_rejected_without_recording(self):
         self.assertIn(b'400 Bad Request', self.cgi(raw=b'{',
             environment={'CONTENT_LENGTH': '100'}).stdout)

@@ -104,6 +104,53 @@ class EncodingTests(unittest.TestCase):
         script = self.generate([dict(type='input', comparison='string', answer='école')])
         self.browser(script, 'scoped_session', answer='école', pagePath='/first/unicode.html')
 
+    def test_history_navigation_focuses_the_selected_question(self):
+        script = self.generate([dict(type='input', comparison='string', answer='x') for _ in range(2)])
+        self.browser(script, 'history_focus')
+
+    def test_response_limits_reject_before_completion_and_count_unicode_code_points(self):
+        script = self.generate([dict(type='input', comparison='string', answer='x') for _ in range(4)],
+            marking_mode='grade', marking_api='/mark', submit_button=True)
+        self.browser(script, 'response_limits')
+
+    def test_timed_response_limit_keeps_a_submittable_deadline_snapshot(self):
+        script = self.generate([dict(type='input', comparison='string', answer='x') for _ in range(4)],
+            marking_mode='grade', marking_api='/mark', submit_button=True, time_limit=1)
+        self.browser(script, 'timed_response_limits')
+
+    def test_deadline_crossing_during_submission_keeps_payload_and_saved_answers_consistent(self):
+        script = self.generate([dict(type='input', comparison='string', answer='x')],
+            marking_mode='grade', marking_api='/mark', submit_button=True, time_limit=1)
+        for runtime in (ROOT/'javascript/webquiz.js', ROOT/'javascript/webquiz.min.js'):
+            with self.subTest(runtime=runtime.name):
+                self.browser(script, 'deadline_crossing_submission', runtime=runtime)
+
+    def test_worker_timeouts_preserve_editable_ungraded_answers_and_allow_retry(self):
+        script=self.generate([dict(type='input',comparison='number',answer='2')])
+        self.browser(script,'worker_timeout',workerBehavior='manual')
+
+    def test_worker_stale_replies_and_duplicate_checks_are_safe(self):
+        script=self.generate([dict(type='input',comparison='number',answer='2')])
+        self.browser(script,'worker_stale',workerBehavior='manual')
+
+    def test_worker_queue_starts_each_deadline_only_on_dispatch_and_aborts_old_jobs(self):
+        script=self.generate([dict(type='input',comparison='number',answer='2') for _ in range(3)],
+                             marking_api='/record',submit_button=True)
+        self.browser(script,'worker_queue_deadline',workerBehavior='manual')
+
+    def test_late_numeric_reply_preserves_newer_text_question_feedback(self):
+        script=self.generate([dict(type='input',comparison='number',answer='2'),
+                              dict(type='input',comparison='string',answer='second')])
+        self.browser(script,'worker_feedback_order',workerBehavior='manual')
+
+    def test_worker_submission_timeout_does_not_complete_or_post(self):
+        script=self.generate([dict(type='input',comparison='number',answer='2')],marking_api='/record',submit_button=True)
+        self.browser(script,'worker_submission',workerBehavior='manual')
+
+    def test_worker_check_cannot_override_the_final_deadline_snapshot(self):
+        script=self.generate([dict(type='input',comparison='number',answer='2')],marking_api='/record',submit_button=True,time_limit=1)
+        self.browser(script,'worker_deadline',workerBehavior='manual')
+
     def test_integer_comparison_rejects_truncation_and_preserves_large_integers(self):
         for answer, responses in [('18', [('18', True), ('  +0018 ', True), ('18abc', False),
                                          ('18.9', False), ('18/1', False), ('0x12', False)]),

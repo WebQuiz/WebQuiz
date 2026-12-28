@@ -17,4 +17,4 @@
 - parameterised questions with a clear authoring syntax
 - optional question weights and partial credit
 - institution-provided authentication, when there is a concrete user requirement
-- native browser and assistive-technology coverage beyond Chrome
+- record and repeat human VoiceOver/NVDA checks and real LMS assessment workflows

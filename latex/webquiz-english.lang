@@ -85,6 +85,11 @@ theme light         = Light
 theme dark          = Dark
 theme contrast      = High contrast
 
+another tab          = This quiz is being edited in another tab. Continue there, or close it and reload this tab. You can download the answers shown here.
+reload quiz          = Reload quiz
+answer too long      = This answer is too long. Use at most {limit} characters, then try again.
+responses too large  = Your responses are too large to submit. Shorten them, then try again.
+
 # WebQuizBodyEnd
 
 storage unavailable = Progress cannot be saved in this browser. Keep this page open and download your answers before closing it.

@@ -346,6 +346,11 @@ class MakeWebQuiz(object):
             outputs[Path(self.quiz_name) / ('wq-' + Path(self.quiz_name).name + '.js')] = data
         html_file = Path(self.quiz_name + '.html')
         outputs[html_file] = page.encode('utf-8', errors='replace')
+        manifest_file = webquiz_author.public_manifest_path(html_file)
+        if manifest_file in outputs:
+            raise ValueError('Quiz output conflicts with its public resource manifest')
+        outputs[manifest_file] = webquiz_author.publication_manifest(
+            html_file, {path: contents for path, contents in outputs.items() if path not in private})
         # Keep URL paths relative to the HTML. Output directories affect only
         # filesystem publication, including the stylesheet and quiz index.
         destinations = {path: path if path in private else self.web_directory / path
@@ -357,6 +362,7 @@ class MakeWebQuiz(object):
         immutable = {destinations[path] for path in immutable if path in destinations}
         private = {destinations[path] for path in private}
         html_file = destinations[html_file]
+        manifest_file = destinations[manifest_file]
         obsolete = [path for path in obsolete_specifications(self.web_directory / self.quiz_name, specifications_path.name) if path not in outputs] if specifications_path else []
         staged, backups, replaced = {}, {}, []
         retained_backups = set()
@@ -448,7 +454,8 @@ class MakeWebQuiz(object):
         # a resource directory which may contain obsolete or private files.
         self.html_path = html_file.resolve()
         self.public_outputs = {path.absolute(): contents for path, contents in outputs.items()
-                               if path not in private}
+                               if path not in private and path != manifest_file}
+        self.generated_outputs = {path.absolute() for path in outputs}
 
     def webquiz_debug(self, msg):
         r'''
@@ -699,6 +706,17 @@ class MakeWebQuiz(object):
             from webquiz_config import DEFAULT_MATHJS_URL
             url = self.settings['mathjs'] if 'mathjs' in self.settings.keys() else DEFAULT_MATHJS_URL
             self.header += webquiz_templates.mathjs_template.format(url=escape(url, quote=True))
+            # A worker must share the page's origin even with a CDN runtime.
+            here = Path(__file__).resolve().parent
+            worker = next((path for path in (here / 'webquiz-math-worker.js',
+                here / 'www/javascript/webquiz-math-worker.js') if path.is_file()), None)
+            if worker is None:
+                self.webquiz_error('The numerical grading worker is missing; reinstall the complete WebQuiz package')
+            contents = worker.read_bytes()
+            path = Path(self.quiz_name) / ('math-worker-' + hashlib.sha256(contents).hexdigest() + '.js')
+            self.pending_outputs[path] = contents
+            self.immutable_outputs.add(path)
+            self.header += '  <meta name="webquiz-math-worker" content="' + escape(path.as_posix(), quote=True) + '">\n'
 
     def add_side_menu(self):
         """ construct the left hand quiz menu """
@@ -808,6 +826,14 @@ class MakeWebQuiz(object):
                     'markingFailed': self.language['marking_failed'],
                     'mathLoadFailed': self.language['math_load_failed'],
                     'cryptoUnavailable': self.language['crypto_unavailable'],
+                    'anotherTab': self.language.get('another_tab',
+                        'This quiz is being edited in another tab. Continue there, or close it and reload this tab. You can download the answers shown here.'),
+                    'reloadQuiz': self.language.get('reload_quiz',
+                        'Reload quiz'),
+                    'answerTooLong': self.language.get('answer_too_long',
+                        'This answer is too long. Use at most {limit} characters, then try again.'),
+                    'responsesTooLarge': self.language.get('responses_too_large',
+                        'Your responses are too large to submit. Shorten them, then try again.'),
                     'requestTimedOut': self.language['request_timed_out'],
                 },
                 # Question and discussion numbers in the HTML start at one.
@@ -932,6 +958,14 @@ class MakeWebQuiz(object):
                 'quizLoadFailed': self.language['quiz_load_failed'],
                 'runtimeLoadFailed': self.language['runtime_load_failed'],
                 'cryptoUnavailable': self.language['crypto_unavailable'],
+                'anotherTab': self.language.get('another_tab',
+                    'This quiz is being edited in another tab. Continue there, or close it and reload this tab. You can download the answers shown here.'),
+                'reloadQuiz': self.language.get('reload_quiz',
+                    'Reload quiz'),
+                'answerTooLong': self.language.get('answer_too_long',
+                    'This answer is too long. Use at most {limit} characters, then try again.'),
+                'responsesTooLarge': self.language.get('responses_too_large',
+                    'Your responses are too large to submit. Shorten them, then try again.'),
                 'externalMarking': external,
                 'markingMode': self.quiz.marking_mode if self.quiz.marking_api else None,
                 'startPage': self.quiz.submit_button,

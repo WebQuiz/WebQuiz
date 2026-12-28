@@ -708,6 +708,19 @@
     library that the quiz page loads in the student's browser. If it
     cannot be loaded, \WebQuiz reports the problem rather than marking
     the affected answers as incorrect.
+    The tested version is mathjs~15.3.0. The \LaTeXCode|expression|
+    comparison accepts calculations of up to 2048 characters; the same
+    limit applies to calculations in model answers for \LaTeXCode|number|
+    and \LaTeXCode|significant|. Functions that change the library's
+    configuration are unavailable.
+    Numerical marking runs in a background worker with a time limit, so an
+    expensive calculation can be stopped while the page remains responsive.
+    If marking times out, the answer remains editable and the page reports
+    a grading problem. Numerical quizzes include a small
+    \BashCode|math-worker-*.js| resource in their quiz folder; upload it with
+    the other generated files. Local bundles and SCORM include it automatically.
+    A custom mathjs URL must supply a classic browser script that can run
+    in a worker, without depending on the page's document.
     \index{mathjs}\index{answer comparison!dependency errors}
 
     \CrossIndex*{answer}{complex}
@@ -752,8 +765,9 @@
       \ScreenShot[0.64]{A question with a numeric answer}{answer-number}
       The answer is given in the \LaTeX{} file as $3/4$, so both
       \BashCode|3/4| and the equivalent decimal \BashCode|0.75| are
-      accepted. This comparison does not
-      round or allow a tolerance: $\mathtt{0.971}$ is not the same as
+      accepted. This comparison uses only a small floating-point tolerance,
+      without rounding to the model answer's significant figures:
+      $\mathtt{0.971}$ is not the same as
       $\mathtt{0.97}$. Use the significant-figures comparison
       below when the precision of the model answer should decide whether
       two numbers agree.
@@ -2791,6 +2805,12 @@
       \BashCode|alternatives| list, supplied by \LaTeXCode|\accept|.
 
       \subsubsection{Acknowledgements, retries and assessment limits}
+      The supplied receiver accepts at most 65,536 Unicode characters
+      per answer and a total request of at most 1\,MiB in UTF-8. The
+      quiz checks these limits before completing the attempt. If a
+      response is too large, the student can shorten it and try again.
+      A timed quiz retains its valid responses when the timer expires.
+
       Students can finish a quiz even if a problem with the marking
       service stops the results being saved. In this case the page
       offers Retry and Download my answers. The completed attempt stays
@@ -3176,6 +3196,16 @@
           deadline. Saving a draft does not check it or count as an
           attempt.
 
+          For ordinary quizzes with local storage, only one tab can edit
+          the same quiz at a time. A second tab displays a notice and allows the student
+          to download the answers shown there. Continue in the first
+          tab, or close it and reload the second tab to resume editing.
+          Browsers without the Web Locks API detect conflicting saves
+          when possible; use a single tab in these older browsers.
+          Session storage keeps each tab's progress separate.
+          SCORM quizzes instead use the learning management system's
+          handling of attempts.
+
           A practice quiz displays a warning and offers an answer download
           if browser storage is unavailable. A quiz with a Start page, a
           timer or a marking API checks storage before the attempt begins;
@@ -3248,6 +3278,18 @@
           stable upstream versions before reviewing and testing an upgrade;
           published pages do not switch versions automatically.
           \CrossIndex{webquizrc}{mathjax}
+
+        \item[mathjs]\CrossIndex{webquizrc}{mathjs}\index{mathjs}
+          The browser uses mathjs to check \LaTeXCode|number|,
+          \LaTeXCode|significant|, \LaTeXCode|complex| and
+          \LaTeXCode|expression| answers. Its default URL is
+          \begin{bashcode}
+             https://cdn.jsdelivr.net/npm/mathjs@15.3.0/lib/browser/math.js
+          \end{bashcode}
+          Use this setting to host the library on your own web server.
+          Local bundles include the same tested version. The
+          \BashCode|--check-dependencies| check also flags newer stable
+          mathjs releases for review; it does not update the pin.
 
         \item[web-directory]\CrossIndex{webquizrc}{web-directory}
           Sets the output directory for the public HTML and resources;

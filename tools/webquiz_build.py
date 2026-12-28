@@ -32,6 +32,9 @@ from pathlib import Path
 from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from tools.webquiz_process import run_foreground
 BADGES_BEGIN = "<!-- BEGIN WEBQUIZ BADGES -->"
 BADGES_END = "<!-- END WEBQUIZ BADGES -->"
 MANUAL_URL = "https://webquiz.github.io/WebQuiz/webquiz-online-manual.html"
@@ -247,6 +250,7 @@ def image_command(root, arguments):
     return [
         "uv",
         "run",
+        "--no-project",
         "--script",
         str(Path(root) / "tools/check_images.py"),
         *arguments,
@@ -257,7 +261,7 @@ def build_images(root=ROOT, arguments=()):
     # A subprocess preserves the uv environment, process-pool pickling, and lazy
     # Selenium imports. The standalone entry point remains useful for debugging.
     try:
-        status = subprocess.run(
+        status = run_foreground(
             image_command(root, arguments), cwd=root, check=False
         ).returncode
         return 130 if status in (130, -2) else status

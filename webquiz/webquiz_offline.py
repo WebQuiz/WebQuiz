@@ -20,7 +20,7 @@ from urllib.request import urlopen
 PACKAGES = {
     'mathjax': ('4.1.3', 'BN/8Pkgn7G1pIDYJqd9md+JHsE/jydSYbyOZnSdSA0WziuVO8mRxdYiWFumkVVly/8U+hm9DpIIoWuvySverzw=='),
     '@mathjax/mathjax-newcm-font': ('4.1.3', 'gzAB3dFHilHX1l5x2xUqRL+1jDQt3Fyza1DkEMVXWC4E8SvsGdlgEza47HYi2WhVcgfkvf4zgUGzuhbq3Pjlew=='),
-    'mathjs': ('5.4.0', 'dhoFsi9SUR5IwUlDRq1KyP/2MhYo5yL8nROx7w0wlHF/yc7h5gAR4P7GRVt5mBBPliRYTLc63wsFVOigJ3YSEg=='),
+    'mathjs': ('15.3.0', 'btNnlM9hAaxg02qO6om/PxVHLHmI9r3xGoORaUQmMIxJ6JbmG54UFnZYh//ThofM/pHvbqDA+f5LaA6QSNO1hg=='),
 }
 MAX_DOWNLOAD = 128 * 1024 * 1024
 MAX_UNPACKED = 256 * 1024 * 1024
@@ -81,8 +81,10 @@ def library_files(name, cache=None):
                            or license_file)
                 target = '__webquiz_assets__/mathjax-newcm-font/' + relative.as_posix()
             else:
-                include = str(relative) == 'dist/math.min.js' or license_file
-                target = '__webquiz_assets__/mathjs/' + relative.name
+                include = str(relative) in ('lib/browser/math.js',
+                    'lib/browser/math.js.LICENSE.txt', 'LICENSE', 'NOTICE')
+                filename = 'math.min.js' if str(relative) == 'lib/browser/math.js' else relative.name
+                target = '__webquiz_assets__/mathjs/' + filename
             if not include:
                 continue
             total += member.size

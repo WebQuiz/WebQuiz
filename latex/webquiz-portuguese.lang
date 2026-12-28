@@ -82,6 +82,11 @@ theme light         = Claro
 theme dark          = Escuro
 theme contrast      = Alto contraste
 
+another tab          = Este questionário está a ser editado noutro separador. Continue lá ou feche-o e recarregue este separador. Pode descarregar as respostas apresentadas aqui.
+reload quiz          = Recarregar questionário
+answer too long      = Esta resposta é demasiado longa. Use no máximo {limit} caracteres e tente novamente.
+responses too large  = As suas respostas são demasiado grandes para enviar. Encurte-as e tente novamente.
+
 # WebQuizBodyEnd
 
 storage unavailable = Não é possível guardar o seu progresso neste navegador. Mantenha esta página aberta e descarregue as suas respostas antes de a fechar.

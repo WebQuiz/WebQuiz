@@ -1,143 +1,123 @@
-"""Bounded real-browser subprocess scheduling without launching Chrome."""
+"""Real-browser scheduling and cancellation without launching Chrome."""
 from contextlib import redirect_stderr
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
-import threading
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT))
 from tools import check_browsers as browsers
-
 
 class BrowserCheckTests(unittest.TestCase):
     def setUp(self):
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.output = Path(temporary.name) / 'reports'
-        reporter = patch('setup.report')
-        self.report = reporter.start()
-        self.addCleanup(reporter.stop)
+        temporary=tempfile.TemporaryDirectory();self.addCleanup(temporary.cleanup)
+        self.directory=Path(temporary.name);self.output=self.directory/'reports'
+        reporter=patch('setup.report');self.report=reporter.start();self.addCleanup(reporter.stop)
+
+    def command(self,root,name,destination,cache):
+        return [sys.executable,'-u','-c',"import sys;print('stdout:'+sys.argv[1]);print('stderr:'+sys.argv[1],file=sys.stderr)",name]
 
     def test_default_and_explicit_limits_run_concurrently_with_separate_logs(self):
-        names = list(browsers.CHECKS)
-        for requested, expected in ((None, 8), (3, 3)):
+        names=list(browsers.DEFAULT_CHECKS)
+        program=self.directory/'checks.py'
+        program.write_text('''import os,sys,time
+from pathlib import Path
+folder,name,expected=Path(sys.argv[1]),sys.argv[2],int(sys.argv[3])
+(folder/(name+'.worker')).write_text(str(os.getppid()))
+(folder/(name+'.started')).touch()
+deadline=time.monotonic()+10
+while len(list(folder.glob('*.started')))<expected:
+ if time.monotonic()>deadline:raise RuntimeError('insufficient concurrency')
+ time.sleep(.01)
+print('stdout:'+name,flush=True)
+print('stderr:'+name,file=sys.stderr,flush=True)
+''')
+        for requested,expected in ((None,8),(3,3)):
             with self.subTest(jobs=requested):
-                lock = threading.Lock()
-                barrier = threading.Barrier(expected)
-                active = maximum = started = 0
-                calls = []
-
-                def run(command, **kwargs):
-                    nonlocal active, maximum, started
-                    destination = Path(command[command.index('--output') + 1])
-                    with lock:
-                        active += 1
-                        started += 1
-                        position = started
-                        maximum = max(maximum, active)
-                        calls.append((command, kwargs, destination))
-                    try:
-                        if position <= expected:
-                            barrier.wait(timeout=5)
-                        return subprocess.CompletedProcess(command, 0,
-                            'stdout:' + destination.name, '\nstderr:' + destination.name)
-                    finally:
-                        with lock:
-                            active -= 1
-
-                with patch.object(browsers.subprocess, 'run', side_effect=run):
-                    rows = browsers.run(ROOT, self.output, names, Path('/cached-assets'), jobs=requested)
-                self.assertEqual(maximum, expected)
-                self.assertEqual([row['name'] for row in rows], names)
+                output=self.output/str(expected);output.mkdir(parents=True)
+                def command(root,name,destination,cache):
+                    return [sys.executable,'-u',str(program),str(output),name,str(expected)]
+                with patch.object(browsers,'browser_command',side_effect=command):
+                    rows=browsers.run(ROOT,output,names,jobs=requested)
+                self.assertEqual([row['name'] for row in rows],names)
                 self.assertTrue(all(row['passed'] for row in rows))
-                self.assertEqual(json.loads((self.output/'results.json').read_text()), rows)
-                self.assertEqual(len({destination for _, _, destination in calls}), len(names))
-                for command, kwargs, destination in calls:
-                    self.assertEqual(destination.parent, self.output)
-                    self.assertEqual((destination/'run.log').read_text(),
-                                     'stdout:' + destination.name + '\nstderr:' + destination.name)
-                    self.assertEqual(kwargs['cwd'], ROOT)
-                    self.assertTrue(kwargs['capture_output'])
-                    self.assertEqual(kwargs['timeout'], 240)
-                    self.assertEqual('--asset-cache' in command,
-                                     destination.name in ('author-workflows', 'mathjax'))
+                self.assertEqual(len({path.read_text() for path in output.glob('*.worker')}),expected)
+                self.assertEqual(json.loads((output/'results.json').read_text()),rows)
+                self.assertFalse(json.loads((output/'summary.json').read_text())['interrupted'])
+                for name in names:
+                    log=(output/name/'run.log').read_text()
+                    self.assertIn('stdout:'+name,log);self.assertIn('stderr:'+name,log)
 
     def test_serial_uses_selected_order_and_deduplicates_checks(self):
-        names = ['mathjax', 'reload', 'mathjax', 'interface']
-        calls = []
+        with patch.object(browsers,'browser_command',side_effect=self.command):
+            rows=browsers.run(ROOT,self.output,['mathjax','reload','mathjax','interface'],jobs=1)
+        self.assertEqual([row['name'] for row in rows],['mathjax','reload','interface'])
+        self.assertTrue(all(row['passed'] for row in rows))
 
-        def run(command, **kwargs):
-            calls.append(Path(command[command.index('--output') + 1]).name)
-            return subprocess.CompletedProcess(command, 0, '', '')
-
-        with patch.object(browsers.subprocess, 'run', side_effect=run), \
-             patch.object(browsers, 'ThreadPoolExecutor', side_effect=AssertionError('serial executor')):
-            rows = browsers.run(ROOT, self.output, names, jobs=1)
-        self.assertEqual(calls, ['mathjax', 'reload', 'interface'])
-        self.assertEqual([row['name'] for row in rows], calls)
-
-    def test_results_and_reports_keep_selection_order_when_completion_order_differs(self):
-        second_finished = threading.Event()
-
-        def run(command, **kwargs):
-            name = Path(command[command.index('--output') + 1]).name
-            if name == 'reload':
-                self.assertTrue(second_finished.wait(timeout=5))
-            else:
-                second_finished.set()
-            return subprocess.CompletedProcess(command, 0, name, '')
-
-        with patch.object(browsers.subprocess, 'run', side_effect=run):
-            rows = browsers.run(ROOT, self.output, ['reload', 'start-page'], jobs=2)
-        self.assertEqual([row['name'] for row in rows], ['reload', 'start-page'])
-        self.assertEqual([call.args[1] for call in self.report.call_args_list],
-                         ['Browser reload', 'Browser start-page'])
-
-    def test_failure_timeout_and_launch_error_retain_logs_and_do_not_cancel_checks(self):
-        names = ['reload', 'start-page', 'mathjax', 'interface']
-
-        def run(command, **kwargs):
-            name = Path(command[command.index('--output') + 1]).name
-            if name == 'start-page':
-                raise subprocess.TimeoutExpired(command, 240)
-            if name == 'mathjax':
-                raise OSError('Browser unavailable')
-            return subprocess.CompletedProcess(command, int(name == 'reload'), 'stdout', 'stderr')
-
-        with patch.object(browsers.subprocess, 'run', side_effect=run) as run:
-            rows = browsers.run(ROOT, self.output, names, jobs=2)
-        self.assertEqual(run.call_count, 4)
-        self.assertEqual([row['passed'] for row in rows], [False, False, False, True])
-        self.assertEqual((self.output/'reload/run.log').read_text(), 'stdoutstderr')
-        self.assertIn('timed out', (self.output/'start-page/run.log').read_text())
-        self.assertIn('Browser unavailable', (self.output/'mathjax/run.log').read_text())
+    def test_failure_and_launch_error_keep_logs_without_cancelling_later_checks(self):
+        def command(root,name,destination,cache):
+            if name=='start-page':return [str(self.directory/'missing-program')]
+            if name=='reload':return [sys.executable,'-u','-c',"print('failure detail');raise SystemExit(1)"]
+            return self.command(root,name,destination,cache)
+        names=['reload','start-page','mathjax','interface']
+        with patch.object(browsers,'browser_command',side_effect=command):
+            rows=browsers.run(ROOT,self.output,names,jobs=2)
+        self.assertEqual([row['passed'] for row in rows],[False,False,True,True])
+        self.assertIn('failure detail',(self.output/'reload/run.log').read_text())
         self.assertTrue((self.output/'interface/run.log').is_file())
 
-    def test_cli_forwards_defaults_selection_cache_and_explicit_workers(self):
-        for flags, expected in (([], 8), (['--jobs', '3'], 3), (['-j', '1'], 1)):
-            with self.subTest(flags=flags), patch.object(browsers, 'run', return_value=[{'passed': True}]) as run:
-                self.assertEqual(browsers.main(['--only', 'reload', '--asset-cache', '/cache', *flags]), 0)
-                run.assert_called_once_with(output=None, names=['reload'], asset_cache=Path('/cache'), jobs=expected)
-        with patch.object(browsers, 'run', return_value=[{'passed': False}]):
-            self.assertEqual(browsers.main([]), 1)
+    def test_timeout_cleans_owned_command_and_keeps_partial_log(self):
+        process=Mock();process.__enter__=Mock(return_value=process);process.__exit__=Mock(return_value=False)
+        process.wait.side_effect=[subprocess.TimeoutExpired(['probe'],240),0];process.pid=12345
+        with patch.object(browsers.subprocess,'Popen',return_value=process),patch.object(browsers,'stop_processes') as cleanup:
+            row=browsers.run_check(('reload',ROOT,self.output,['probe']),lambda result:None)
+        cleanup.assert_called_once_with([12345],include_roots=True)
+        self.assertFalse(row['passed']);self.assertIn('timed out',(self.output/'run.log').read_text())
+
+    def test_platform_dispatch_and_default_selection_are_explicit(self):
+        self.assertIn('accessibility',browsers.DEFAULT_CHECKS)
+        for name in ('firefox','edge','safari'):self.assertNotIn(name,browsers.DEFAULT_CHECKS)
+        for name,expected in [('accessibility','chrome'),('firefox','firefox'),('edge','edge'),('safari','safari')]:
+            command=browsers.browser_command(ROOT,name,self.output,Path('/cache'))
+            self.assertEqual(command[command.index('--browser')+1],expected)
+            self.assertEqual(command[command.index('--asset-cache')+1],'/cache')
+            self.assertIn(str(ROOT/'tests/browser_platforms.py'),command)
+
+    def test_cli_forwards_selection_cache_workers_and_cancellation_status(self):
+        for flags,expected in (([],8),(['--jobs','3'],3),(['-j','1'],1)):
+            with self.subTest(flags=flags),patch.object(browsers,'run',return_value=[{'passed':True}]) as run:
+                self.assertEqual(browsers.main(['--only','reload','--asset-cache','/cache',*flags]),0)
+                run.assert_called_once_with(output=None,names=['reload'],asset_cache=Path('/cache'),jobs=expected)
+        with patch.object(browsers,'run',side_effect=KeyboardInterrupt):self.assertEqual(browsers.main([]),130)
+        with patch.object(browsers,'run',return_value=[{'passed':False}]):self.assertEqual(browsers.main([]),1)
 
     def test_invalid_workers_rejected_before_output_mutations(self):
-        for value in (0, -1):
+        for value in (0,-1):
             with self.subTest(jobs=value):
-                with self.assertRaises(ValueError):
-                    browsers.run(ROOT, self.output, jobs=value)
+                with self.assertRaises(ValueError):browsers.run(ROOT,self.output,jobs=value)
                 self.assertFalse(self.output.exists())
-                with patch.object(browsers, 'run') as run, redirect_stderr(io.StringIO()), \
-                     self.assertRaises(SystemExit):
-                    browsers.main(['--jobs', str(value)])
+                with patch.object(browsers,'run') as run,redirect_stderr(io.StringIO()),self.assertRaises(SystemExit):browsers.main(['--jobs',str(value)])
                 run.assert_not_called()
 
+    @unittest.skipUnless(os.name in ('posix','nt'),'Native process signalling required')
+    def test_real_parent_only_cancellation_preserves_partial_logs_and_stops_native_trees(self):
+        from process_cancellation import check_cancelled
+        check_cancelled(self,ROOT,'browser')
 
-if __name__ == '__main__':
-    unittest.main()
+    @unittest.skipUnless(os.name in ('posix','nt'),'Native process signalling required')
+    def test_real_serial_cancellation_stops_native_tree(self):
+        from process_cancellation import check_cancelled
+        check_cancelled(self,ROOT,'browser',workers=1)
+
+    @unittest.skipUnless(os.name=='posix','POSIX process-group signals required')
+    def test_real_whole_group_cancellation_leaves_unrelated_sentinel(self):
+        from process_cancellation import check_cancelled
+        check_cancelled(self,ROOT,'browser',whole_group=True)
+
+if __name__=='__main__':unittest.main()

@@ -112,6 +112,7 @@ def main():
                     identifier.send_keys('Student')
                     driver.find_element(By.CSS_SELECTOR,'#starting-page input[type=submit]').click()
                     wait.until(lambda d:d.execute_script("return getComputedStyle(document.getElementById('starting-page')).display==='none'"))
+                    assert driver.execute_script("return document.activeElement.id") == 'question-1'
                     assert driver.execute_script("const n=document.getElementById('question-navigation');return n?getComputedStyle(n).display:'absent'") == ('absent' if case.get('one_page') else 'contents')
                     assert driver.execute_script("return [...document.querySelectorAll('.question input')].every(c=>!c.disabled)")
                     if not driver.find_element(By.ID,'side-menu').is_displayed():

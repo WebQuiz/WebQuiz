@@ -21,7 +21,7 @@ from selenium.webdriver.support.ui import WebDriverWait
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'webquiz'))
 from webquiz_config import DEFAULT_MATHJS_URL as MATHJS_URL
-# Exercise the real 30-second dependency deadline, allowing browser/CI grace.
+# Allow browser/CI grace around the real worker initialization deadline.
 BROWSER_WAIT_SECONDS = 45
 
 

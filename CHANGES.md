@@ -15,6 +15,33 @@ This file is part of the WebQuiz system.
 
 # WebQuiz Changes
 
+## Version 6.0.0-rc.9:
+
+- runs numerical marking in a same-origin background worker with bounded
+  evaluation, editable timeout recovery and stale-answer protection; includes
+  the worker in standalone, offline, Python and SCORM distributions
+- makes browser/image cancellation and child-process cleanup consistent across
+  supported Python versions, retaining partial results and status 130
+- adds fast runner/maintenance checks to platform CI, a real Windows console
+  cancellation fixture, native Firefox/Edge/Safari probes, pinned axe-core scans
+  and reproducible human VoiceOver/NVDA exercises
+- updates mathjs to 15.3.0 in online pages and verified local assets, checks its
+  latest stable release alongside MathJax and fonts, and adds real-library grading
+  checks; numerical evaluation uses an isolated instance with configuration-changing
+  functions disabled
+- prevents concurrent tabs from overwriting locally saved attempts and adds
+  translated recovery notices in every supported language
+- keeps long quiz menus within the viewport, supports Escape to close them, and
+  restores keyboard focus after starting a quiz or navigating browser history
+- preserves feedback-only images during watched rebuilds, avoids rebuild loops
+  from generated quiz indexes, and includes quoted CSS resource paths with spaces
+- stops queued regression work and owned compiler processes promptly on Ctrl-C,
+  retains partial diagnostics, and reports interruption as status 130
+- runs screenshot helpers in their declared uv environment, including cached checks
+- aligns browser and receiver response limits and outer-whitespace handling,
+  checks submission size before completion, and returns structured errors for
+  malformed historical result files
+
 ## Version 6.0.0-r8:
 
 - adds `mulberry` (stone, rose and burgundy), `apricot` (dark petrol and apricot)

@@ -61,10 +61,28 @@ BINARY = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
           ast.Div: operator.truediv, ast.Mod: _modulo}
 MAX_QUESTIONS = 1000
 MAX_CHOICES = 1000
+# Per-answer characters are Unicode code points; the wire budget is UTF-8 bytes.
 MAX_TEXT = 65536
+MAX_REQUEST_BYTES = 1024 * 1024
 EXPRESSIONS = ('number', 'significant', 'expression')  # model answers may be calculations
 COMPARISONS = {'string', 'lowercase', 'normalised', 'integer', 'complex', *EXPRESSIONS}
 TEXT_QUOTES = str.maketrans({'\u2018': "'", '\u2019': "'", '\u201c': '"', '\u201d': '"'})
+
+
+# ECMAScript WhiteSpace and LineTerminator code points used by String.trim().
+# Python's default strip() also removes U+0085 and U+001C..U+001F but omits
+# U+FEFF, so it cannot define the shared browser/server text-answer policy.
+ECMASCRIPT_WHITESPACE = ''.join(map(chr, (
+    0x0009, 0x000B, 0x000C, 0x0020, 0x00A0, 0x1680,
+    0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005, 0x2006, 0x2007,
+    0x2008, 0x2009, 0x200A, 0x202F, 0x205F, 0x3000, 0xFEFF,
+    0x000A, 0x000D, 0x2028, 0x2029,
+)))
+
+
+def trim_text(value):
+    """Trim text answers using the same outer whitespace as JavaScript."""
+    return value.strip(ECMASCRIPT_WHITESPACE)
 
 
 def normalise_text(value):
@@ -262,11 +280,11 @@ def compare_answer(response, question):
         return False
     comparison = question['comparison']
     if comparison == 'string':
-        return response.strip() == expected.strip()
+        return trim_text(response) == trim_text(expected)
     if comparison == 'lowercase':
-        return response.strip().lower() == expected.strip().lower()
+        return trim_text(response).lower() == trim_text(expected).lower()
     if comparison == 'normalised':
-        return normalise_text(response).strip() == normalise_text(expected).strip()
+        return trim_text(normalise_text(response)) == trim_text(normalise_text(expected))
     if comparison == 'integer':
         actual, model = response.strip(), expected.strip()
         if not INTEGER.fullmatch(actual) or not INTEGER.fullmatch(model):

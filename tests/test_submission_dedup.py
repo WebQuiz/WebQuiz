@@ -22,6 +22,9 @@ SPEC.loader.exec_module(recorder)
 
 PROCESS = r'''
 import importlib.util,json,sys
+from pathlib import Path
+# Match direct script execution: recorder dependencies live beside its source.
+sys.path.insert(0,str(Path(sys.argv[1]).resolve().parent))
 spec=importlib.util.spec_from_file_location('recorder',sys.argv[1])
 m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
 print(json.dumps(m.record_results(json.loads(sys.argv[3]),sys.argv[2])))

@@ -83,6 +83,11 @@ theme light         = Světlý
 theme dark          = Tmavý
 theme contrast      = Vysoký kontrast
 
+another tab          = Tento kvíz se upravuje na jiné kartě. Pokračujte tam, nebo ji zavřete a znovu načtěte tuto kartu. Zde zobrazené odpovědi si můžete stáhnout.
+reload quiz          = Znovu načíst kvíz
+answer too long      = Tato odpověď je příliš dlouhá. Použijte nejvýše {limit} znaků a zkuste to znovu.
+responses too large  = Vaše odpovědi jsou příliš velké k odeslání. Zkraťte je a zkuste to znovu.
+
 # WebQuizBodyEnd
 
 storage unavailable = V tomto prohlížeči nelze uložit váš postup. Nechte tuto stránku otevřenou a před zavřením si stáhněte odpovědi.

@@ -82,6 +82,11 @@ theme light         = Licht
 theme dark          = Donker
 theme contrast      = Hoog contrast
 
+another tab          = Deze quiz wordt in een ander tabblad bewerkt. Ga daar verder of sluit dat tabblad en laad dit opnieuw. U kunt de hier getoonde antwoorden downloaden.
+reload quiz          = Quiz opnieuw laden
+answer too long      = Dit antwoord is te lang. Gebruik maximaal {limit} tekens en probeer het opnieuw.
+responses too large  = Uw antwoorden zijn te groot om te verzenden. Kort ze in en probeer het opnieuw.
+
 # WebQuizBodyEnd
 
 storage unavailable = Uw voortgang kan niet in deze browser worden opgeslagen. Houd deze pagina open en download uw antwoorden voordat u deze sluit.

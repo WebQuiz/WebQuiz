@@ -5,6 +5,7 @@ import csv
 import io
 import json
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -57,6 +58,43 @@ class ExternalRecordingTests(unittest.TestCase):
     def rows(self):
         with (self.results / 'quiz.csv').open(encoding='utf-8', newline='') as source:
             return list(csv.reader(source))
+
+    @unittest.skipUnless(shutil.which('node'), 'Node.js is needed to compare ECMAScript whitespace')
+    def test_text_answer_whitespace_matches_ecmascript_instead_of_python_strip(self):
+        points = [0x0009, 0x000A, 0x000B, 0x000C, 0x000D, 0x0020, 0x00A0, 0x1680,
+                  *range(0x2000, 0x200B), 0x2028, 0x2029, 0x202F, 0x205F, 0x3000, 0xFEFF,
+                  0x0085, 0x001C, 0x001D, 0x001E, 0x001F, 0x180E, 0x200B]
+        script = ("const fs=require('node:fs');"
+                  "const points=JSON.parse(fs.readFileSync(0,'utf8'));"
+                  "console.log(JSON.stringify(points.map(p=>String.fromCodePoint(p).trim()==='')));")
+        result = subprocess.run(['node', '-e', script], input=json.dumps(points),
+                                text=True, capture_output=True, check=True, timeout=10)
+        browser_trims = json.loads(result.stdout)
+        for comparison in ('string', 'lowercase', 'normalised'):
+            for point, trimmed in zip(points, browser_trims):
+                character = chr(point)
+                with self.subTest(comparison=comparison, code_point=hex(point)):
+                    self.assertEqual(grading.compare_answer(character + 'yes' + character,
+                                                           model('yes', comparison)), trimmed)
+                    self.assertEqual(grading.compare_answer('yes',
+                        model(character + 'yes' + character, comparison)), trimmed)
+                    self.assertTrue(grading.compare_answer(character + 'yes' + character,
+                        model(character + 'yes' + character, comparison)))
+
+    def test_recorded_text_grades_preserve_the_browser_whitespace_policy(self):
+        self.key['questions'] = [model('école', comparison)
+                                for comparison in ('string', 'lowercase', 'normalised')]
+        self.write_key()
+        for index, (point, mark) in enumerate(((0xFEFF, '1'), (0x00A0, '1'),
+                                             (0x0085, '0'), (0x001C, '0'))):
+            with self.subTest(code_point=hex(point)):
+                character = chr(point)
+                value = {**self.value, 'attempt_id': 'whitespace-' + str(index),
+                         'answers': [character + 'école' + character] * 3}
+                self.assertTrue(self.record(value))
+                row = self.rows()[-1]
+                self.assertEqual(row[4::2], [mark] * 3)
+                self.assertEqual(row[-1], str(3 * int(mark)))
 
     def test_private_key_marks_unicode_and_preserves_raw_responses(self):
         self.assertTrue(self.record())

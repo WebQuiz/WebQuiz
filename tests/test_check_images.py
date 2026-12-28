@@ -110,6 +110,15 @@ class CheckImagesTests(unittest.TestCase):
         self.options = check_images.make_parser().parse_args([])
         self.options.quiet = True
         self.options.examples_dir = Path.cwd()
+        # Unit capture fixtures run inline; real subprocess tests below exercise
+        # the actual spawned dispatcher and cancellation/tree cleanup.
+        def inline(function, items, workers, on_result, *, on_progress=None, on_error=None):
+            for index, item in enumerate(items):
+                progress = lambda result: on_progress(index, result) if on_progress else None
+                on_result(index, function(item, progress))
+        runner = patch.object(check_images, 'run_tasks', side_effect=inline)
+        runner.start()
+        self.addCleanup(runner.stop)
 
     def image(self, path, colour='white', size=(100, 100)):
         Image.new('RGB', size, colour).save(path)
@@ -324,6 +333,30 @@ class CheckImagesTests(unittest.TestCase):
                 os.utime(script, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
                 self.assertNotEqual(page.capture_fingerprint(self.options), fingerprint)
 
+    def test_worker_only_change_invalidates_capture_without_touching_reference(self):
+        self.image('quiz.png', 'blue')
+        original_reference = self.image('quiz-good.png', 'blue').read_bytes()
+        page = check_images.Convert('quiz')
+        with tempfile.TemporaryDirectory(prefix='webquiz-worker-source-') as temporary:
+            package = Path(temporary)
+            worker = package / 'webquiz/webquiz-math-worker.js'
+            worker.parent.mkdir()
+            worker.write_text('// Worker version A.\n')
+            with patch.object(check_images, 'ROOT', package):
+                page.record_capture(self.options, page.capture_fingerprint(self.options))
+                receipt = page.cache_path(self.options).read_bytes()
+                self.assertEqual(page.freshness_issue(self.options), '')
+                stamp = worker.stat()
+                worker.write_text('// Worker version B.\n')
+                os.utime(worker, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+                self.assertIn('stale image', page.freshness_issue(self.options))
+                self.options.check_only = True
+                driver = Mock()
+                self.assertFalse(page.write_image(self.options, driver))
+                driver.assert_not_called()
+                self.assertEqual(page.cache_path(self.options).read_bytes(), receipt)
+                self.assertEqual(Path('quiz-good.png').read_bytes(), original_reference)
+
     def test_image_preferences_keep_eight_workers_and_diff_flags_out_of_capture_fingerprint(self):
         self.assertEqual(check_images.make_parser().parse_args([]).workers, 8)
         page = check_images.Convert('quiz')
@@ -441,7 +474,7 @@ class CheckImagesTests(unittest.TestCase):
         driver = FakeDriver()
         page = check_images.Convert('quiz', Question='1:answer', delay=0)
         page.selenium(Path('full.png'), self.options, driver)
-        scripts = [event[1] for event in driver.events if event[0] == 'js']
+        scripts = [event[1] for event in driver.events if event[0] in ('js', 'render')]
         self.assertIn('dataset.webquizStatus', scripts[0])
         self.assertIn("state === 'webquiz_failed'", scripts[0])
         start = next(i for i, script in enumerate(scripts) if "startQuiz(" in script)
@@ -454,6 +487,24 @@ class CheckImagesTests(unittest.TestCase):
         self.assertFalse(timed.start)
         start = next(page for page in check_images.pages if page.page == 'start-page')
         self.assertFalse(start.start)
+
+    def test_generated_action_uses_async_completion_and_failure_is_not_captured(self):
+        page = check_images.Convert('quiz', Question='1:answer', delay=0)
+        driver = FakeDriver()
+        page.selenium(Path('completed.png'), self.options, driver)
+        actions = next(event[1] for event in driver.events
+                       if event[0] == 'render' and 'checkAnswer(1)' in event[1])
+        self.assertIn(page.js, actions)
+        self.assertIn('then(() => done(null)', actions)
+        action_index = driver.events.index(('render', actions))
+        self.assertGreater(driver.events.index(('js', check_images.RESTING_CARD_FOCUS)), action_index)
+        original = driver.execute_async_script
+        def fail_actions(script):
+            return 'delayed action failed' if 'checkAnswer(1)' in script else original(script)
+        driver.execute_async_script = fail_actions
+        with self.assertRaisesRegex(RuntimeError, 'Capture actions failed: delayed action failed'):
+            page.selenium(Path('failed.png'), self.options, driver)
+        self.assertFalse(Path('failed.png').exists())
 
     def test_capture_waits_for_authored_index_before_opening_menu(self):
         Path('quizindex.js').write_text('WQ.quizIndex = [["Quiz", "quiz.html"]];')
@@ -769,6 +820,8 @@ vm.runInNewContext(source, {document: {activeElement: null}});
         script = project / 'tools/check_images.py'
         script.parent.mkdir()
         shutil.copyfile(ROOT / 'tools/check_images.py', script)
+        shutil.copyfile(ROOT / 'tools/webquiz_process.py', script.parent/'webquiz_process.py')
+        (script.parent/'__init__.py').touch()
         (examples / 'answer-string.tex').touch()
         reference = self.image(examples / 'answer-string-good.png', 'blue').read_bytes()
         for directory in [project, project / 'doc', examples, project / 'tools', Path.cwd()]:
@@ -903,140 +956,31 @@ vm.runInNewContext(source, {document: {activeElement: null}});
         self.assertEqual(Path.cwd(), previous)
         self.assertEqual(dict(os.environ), environment)
 
-    def test_parallel_interruption_cancels_queued_jobs_without_waiting_for_them(self):
-        jobs = [check_images.Convert(name) for name in ('answer', 'choice-single', 'french')]
-        futures = [Mock() for _ in jobs]
-        futures[0].result.return_value = [('answer', True, '')]
-        pool = Mock()
-        pool.submit.side_effect = futures
-        def interrupted(future_map):
-            yield futures[0]
-            raise KeyboardInterrupt()
-        with patch.object(check_images, 'expand_pages', return_value=jobs), \
-             patch.object(check_images, 'ProcessPoolExecutor', return_value=pool), \
-             patch.object(check_images, 'as_completed', side_effect=interrupted), \
-             redirect_stdout(io.StringIO()) as output:
-            self.assertEqual(check_images.main(['--examples-dir', '.', '--check-only', '--workers', '2',
-                                               '--quiet', '--summary']), 130)
-        self.assertIn('interrupted: 1 completed (0 failed); 2 unfinished', output.getvalue())
-        for future in futures:
-            future.cancel.assert_called_once_with()
-        futures[1].result.assert_not_called()
-        futures[2].result.assert_not_called()
-        pool.terminate_workers.assert_called_once_with()
-        pool.shutdown.assert_not_called()
-
-    def test_parallel_interruption_uses_public_shutdown_on_older_python(self):
+    def test_coordinator_keeps_progress_when_dispatch_is_interrupted(self):
         jobs = [check_images.Convert(name) for name in ('answer', 'choice-single')]
-        futures = [Mock(), Mock()]
-        pool = SimpleNamespace(submit=Mock(side_effect=futures), shutdown=Mock())
+        def interrupted(function, items, workers, on_result, *, on_progress, on_error):
+            on_progress(0, [check_images.ImageResult('answer', True, '')])
+            raise KeyboardInterrupt
         with patch.object(check_images, 'expand_pages', return_value=jobs), \
-             patch.object(check_images, 'ProcessPoolExecutor', return_value=pool), \
-             patch.object(check_images, 'as_completed', side_effect=KeyboardInterrupt()), \
+             patch.object(check_images, 'run_tasks', side_effect=interrupted), \
              redirect_stdout(io.StringIO()) as output:
-            self.assertEqual(check_images.main(['--examples-dir', '.', '--check-only', '--workers', '2']), 130)
-        self.assertIn('0 completed (0 failed); 2 unfinished', output.getvalue())
-        pool.shutdown.assert_called_once_with(wait=False, cancel_futures=True)
-        for future in futures:
-            future.cancel.assert_called_once_with()
+            self.assertEqual(check_images.main(['--examples-dir', '.', '--check-only', '--workers', '2', '--summary']), 130)
+        self.assertIn('interrupted: 1 completed (0 failed); 1 unfinished', output.getvalue())
 
-    @unittest.skipUnless(os.name == 'posix', 'POSIX SIGINT delivery is required')
-    def test_real_cli_sigint_returns_130_without_a_traceback_or_false_image_total(self):
-        ready = Path('interrupt-ready').resolve()
-        script = '''import importlib.util,pathlib,sys,time
-spec=importlib.util.spec_from_file_location('interrupt_images',sys.argv[1])
-module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
-module.expand_pages=lambda *args:[module.Convert('answer'),module.Convert('choice-single')]
-def blocked(group,options):
-    pathlib.Path(sys.argv[2]).touch()
-    time.sleep(60)
-module.run_group=blocked
-sys.exit(module.main(['--examples-dir','.', '--check-only','--workers','1','--quiet','--summary']))
-'''
-        process = subprocess.Popen([sys.executable, '-B', '-c', script,
-            str(ROOT / 'tools/check_images.py'), str(ready)], stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE, text=True, env={**os.environ, 'PYTHONDONTWRITEBYTECODE': '1'})
-        try:
-            deadline = time.monotonic() + 10
-            while not ready.exists() and process.poll() is None and time.monotonic() < deadline:
-                time.sleep(0.01)
-            self.assertTrue(ready.exists(), 'controlled image CLI did not become ready')
-            process.send_signal(signal.SIGINT)
-            output, error = process.communicate(timeout=10)
-        finally:
-            if process.poll() is None:
-                process.kill()
-                process.communicate(timeout=5)
-        self.assertEqual(process.returncode, 130, error)
-        self.assertIn('interrupted: 0 completed (0 failed); 2 unfinished', output)
-        self.assertNotIn('Traceback', error)
-        self.assertNotIn('of 2 failed', output)
+    @unittest.skipUnless(os.name in ('posix', 'nt'), 'Native process signalling required')
+    def test_real_serial_cli_cancellation_stops_owned_native_children(self):
+        from process_cancellation import check_cancelled
+        check_cancelled(self, ROOT, 'images', workers=1)
 
-    @unittest.skipUnless(os.name == 'posix' and hasattr(ProcessPoolExecutor, 'terminate_workers'),
-                         'POSIX signals and Python 3.14 public worker termination are required')
-    def test_real_parallel_cli_sigint_stops_workers_waiting_in_as_completed(self):
-        ready = Path('parallel-interrupt-ready').resolve()
-        ready.mkdir()
-        helper = Path('parallel_interrupt_helper.py').resolve()
-        # Definitions are at module scope so spawn/forkserver workers can
-        # unpickle both the submitted function and the Convert instances.
-        helper.write_text('''import importlib.util,os,pathlib,sys,time
-root=pathlib.Path(sys.argv[1])
-ready=pathlib.Path(sys.argv[2])
-spec=importlib.util.spec_from_file_location('parallel_interrupt_images',root/'tools/check_images.py')
-images=importlib.util.module_from_spec(spec)
-sys.modules[spec.name]=images
-spec.loader.exec_module(images)
-def blocked(group,options):
-    (ready/('worker-'+str(os.getpid())+'.ready')).write_text(str(os.getpid()))
-    time.sleep(60)
-    return [(page.page_out,True,'') for page in group]
-if __name__=='__main__':
-    images.run_group=blocked
-    images.expand_pages=lambda *args:[images.Convert('answer'),images.Convert('choice-single')]
-    sys.exit(images.main(['--examples-dir','.', '--check-only','--workers','2','--quiet','--summary']))
-''', encoding='utf-8')
-        process = subprocess.Popen([sys.executable, '-B', str(helper), str(ROOT), str(ready)],
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True,
-            env={**os.environ, 'PYTHONDONTWRITEBYTECODE': '1'})
-        worker_pids = []
-        def alive(pid):
-            try:
-                os.kill(pid, 0)
-            except ProcessLookupError:
-                return False
-            return True
-        try:
-            deadline = time.monotonic() + 10
-            while len(list(ready.glob('worker-*.ready'))) < 2 and process.poll() is None and time.monotonic() < deadline:
-                time.sleep(0.01)
-            markers = list(ready.glob('worker-*.ready'))
-            self.assertEqual(len(markers), 2, 'both controlled pool workers must become ready')
-            worker_pids = [int(marker.read_text()) for marker in markers]
-            self.assertEqual(len(set(worker_pids)), 2)
-            # Signal only the coordinator. Its public cancellation path must
-            # stop the workers without help from terminal process-group signals.
-            process.send_signal(signal.SIGINT)
-            output, error = process.communicate(timeout=10)
-            self.assertEqual(process.returncode, 130, error)
-            self.assertIn('interrupted: 0 completed (0 failed); 2 unfinished', output)
-            self.assertNotIn('Traceback', error)
-            self.assertNotIn('of 2 failed', output)
-            deadline = time.monotonic() + 3
-            while any(alive(pid) for pid in worker_pids) and time.monotonic() < deadline:
-                time.sleep(0.01)
-            self.assertFalse([pid for pid in worker_pids if alive(pid)], 'cancelled workers remained alive')
-        finally:
-            remaining = [int(marker.read_text()) for marker in ready.glob('worker-*.ready')]
-            if process.poll() is None or any(alive(pid) for pid in remaining):
-                # This test owns its new session; never signal the caller's
-                # process group or any pre-existing Chrome/TeX process.
-                try:
-                    os.killpg(process.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-            if process.poll() is None:
-                process.communicate(timeout=5)
+    @unittest.skipUnless(os.name in ('posix', 'nt'), 'Native process signalling required')
+    def test_real_parallel_cli_cancellation_stops_active_and_detached_children(self):
+        from process_cancellation import check_cancelled
+        check_cancelled(self, ROOT, 'images')
+
+    @unittest.skipUnless(os.name == 'posix', 'POSIX process-group signals required')
+    def test_whole_group_image_cancellation_keeps_completed_results(self):
+        from process_cancellation import check_cancelled
+        check_cancelled(self, ROOT, 'images', whole_group=True)
 
     def test_source_aliases_share_a_group_but_not_other_sources(self):
         jobs = [check_images.Convert('simple', page_out='simple-html'),
@@ -1054,6 +998,28 @@ if __name__=='__main__':
         self.assertIn('Math.random =', script)
         self.assertIn('CaptureDate.now', script)
         self.assertTrue(any(name == 'js' and 'contentDocument' in script for name, script in driver.events))
+
+    def test_capture_waits_for_pending_quiz_actions_before_math_and_paint(self):
+        driver = FakeDriver()
+        check_images.wait_for_rendering(driver, 2)
+        script = next(value for name, value in driver.events if name == 'render')
+        result = subprocess.run(['node', '-e', r"""
+const fs=require('node:fs'), assert=require('node:assert/strict');
+const script=fs.readFileSync(0,'utf8');
+let release, rendered=false, finished=false;
+const idle=new Promise(resolve=>release=resolve);
+global.window={webQuizWhenIdle:()=>idle,MathJax:{startup:{promise:Promise.resolve()},typesetPromise:()=>{rendered=true;return Promise.resolve();}}};
+global.MathJax=window.MathJax;
+global.document={images:[]};
+global.requestAnimationFrame=callback=>queueMicrotask(callback);
+new Function(script)(error=>{assert.equal(error,null);finished=true;});
+(async()=>{
+ await Promise.resolve();assert.equal(rendered,false);assert.equal(finished,false);
+ release();await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(rendered,true);assert.equal(finished,true);
+})().catch(error=>{console.error(error);process.exitCode=1;});
+"""], input=script, text=True, capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_capture_resets_scoped_storage_and_repeats_the_random_sequence(self):
         driver = FakeDriver()
@@ -1167,6 +1133,37 @@ assert.deepEqual(capture(), capture());
         random = next(page for page in check_images.pages if page.page == 'random')
         self.assertIn('WQ.setQuestionOrder([4,3,2,1])', random.js)
         self.assertNotIn('questionOrder=', random.js)
+
+    def test_generated_actions_wait_for_delayed_checks_before_next_navigation(self):
+        page = check_images.Convert('quiz', Question='1:first|2:second',
+            question='3:1|4:2:', js='events.push("before");', js_end='events.push("after");')
+        result = subprocess.run(['node', '-e', r'''
+const fs=require('node:fs'), assert=require('node:assert/strict');
+const actions=fs.readFileSync(0,'utf8'), events=[], pending=new Set();
+global.window=global;
+global.events=events;
+global.document={forms:Object.fromEntries([1,2,3,4].map(q=>['Q'+q+'Form',{
+ elements:{response:{value:''}},choices:[{checked:false},{checked:false}],
+ querySelectorAll(){return this.choices;}
+}]))};
+global.gotoQuestion=q=>{assert.equal(pending.size,0,'Navigation outran a pending check');events.push('goto'+q);};
+global.checkAnswer=q=>{
+ events.push('check'+q);
+ if(q===3){events.push('done3');return true;}
+ const promise=new Promise(resolve=>setTimeout(()=>{events.push('done'+q);pending.delete(promise);resolve(true);},5));
+ pending.add(promise);return promise;
+};
+global.webQuizWhenIdle=()=>Promise.all([...pending]).then(()=>events.push('idle'));
+const AsyncFunction=Object.getPrototypeOf(async function(){}).constructor;
+new AsyncFunction(actions)().then(()=>{
+ assert.deepEqual(events,['before','goto1','check1','done1','idle','goto2','check2','done2','idle','goto3','check3','done3','idle','after']);
+ assert.equal(document.forms.Q1Form.elements.response.value,'first');
+ assert.equal(document.forms.Q2Form.elements.response.value,'second');
+ assert.equal(document.forms.Q3Form.choices[0].checked,true);
+ assert.equal(document.forms.Q4Form.choices[1].checked,true);
+}).catch(error=>{console.error(error);process.exitCode=1;});
+'''], input=page.js, text=True, capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
 
     def test_registry_covers_maintained_quiz_examples(self):

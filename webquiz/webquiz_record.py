@@ -30,6 +30,8 @@ import stat
 import sys
 import tempfile
 
+from webquiz_grading import MAX_REQUEST_BYTES, MAX_TEXT
+
 
 _ATTEMPT_ID = re.compile(r'[A-Za-z0-9._-]{8,128}\Z')
 _DIGEST = re.compile(r'[0-9a-f]{64}\Z')
@@ -531,7 +533,7 @@ def _external_row(payload, config, *, mark):
     student = payload.get('ID')
     attempt = payload.get('attempt_id')
     if (not isinstance(version, str) or not _DIGEST.fullmatch(version) or
-            not isinstance(student, str) or not student.strip() or len(student) > 65536 or
+            not isinstance(student, str) or not student.strip() or len(student) > MAX_TEXT or
             not isinstance(attempt, str) or not _ATTEMPT_ID.fullmatch(attempt)):
         raise ValueError('Invalid graded quiz submission')
     answers = grading.validate_responses(payload.get('answers'), config['questions'])
@@ -563,6 +565,8 @@ def _legacy_row(payload):
     if 'columns' in payload and 'values' in payload:
         headers, row = payload['columns'], payload['values']
     else:
+        if any(not isinstance(payload.get(field), str) for field in ('headers', 'results', 'ID')):
+            raise ValueError('Invalid legacy quiz results')
         headers = next(csv.reader([payload['headers']], skipinitialspace=True))
         scores = payload['results'].rsplit(',', len(headers) - 1)[1:]
         row = [payload['ID'], *[int(score.strip()) for score in scores]]
@@ -622,7 +626,7 @@ def record_results(payload, directory=None, *, api_directory=None, marking_mode=
     if config is not None and not external and len(headers) != len(config['questions']) + 2:
         raise ValueError('Quiz scores do not match the configured questions')
     if config is not None and not external:
-        if len(row[0]) > 65536:
+        if len(row[0]) > MAX_TEXT:
             raise ValueError('Invalid student identifier')
         row = list(row)
         if row[0].lstrip().startswith(('=', '+', '-', '@')) or row[0].startswith(('\t', '\r', '\n')):
@@ -709,7 +713,7 @@ def main(argv=None):
         if media_type != 'application/json':
             raise ValueError('An application/json request is required')
         content_length = int(os.environ.get('CONTENT_LENGTH', 0))
-        if not 0 < content_length <= 1024 * 1024:
+        if not 0 < content_length <= MAX_REQUEST_BYTES:
             raise ValueError('Invalid content length')
         raw_data = sys.stdin.buffer.read(content_length)
         if len(raw_data) != content_length:

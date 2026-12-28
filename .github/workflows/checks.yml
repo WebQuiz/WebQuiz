@@ -33,10 +33,12 @@ jobs:
         with:
           node-version: '22'
       - uses: astral-sh/setup-uv@v7
+      - name: Check grouped workers and maintenance command routing
+        run: uv run --no-project --python 3.12 --with numpy --with pillow python -X utf8 -B tests/ci_runner_checks.py --output build/runner-checks
       - name: Check native paths, settings and upload bundles
         run: python -B -m unittest discover -s tests -p test_platform_workflows.py -v
       - name: Check the browser interface, start page and reloads
-        run: python -B tools/check_browsers.py --only interface --only start-page --only reload --only dependencies --only mathjax --output build/browser-checks
+        run: python -B tools/check_browsers.py --only interface --only start-page --only reload --only dependencies --only mathjax --only mathjs --output build/browser-checks
       - name: Check watched builds and recovery
         run: uv run --script tests/browser_author.py --watch-only --output build/browser-checks/watch
       - name: Retain failure diagnostics
@@ -44,8 +46,48 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: browser-${{ matrix.os }}
-          path: build/browser-checks
+          path: |
+            build/browser-checks
+            build/runner-checks
           if-no-files-found: ignore
+          include-hidden-files: true
+  native-browsers:
+    name: Native ${{ matrix.browser }} and accessibility
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            browser: firefox
+          - os: windows-latest
+            browser: edge
+          - os: macos-latest
+            browser: safari
+          - os: ubuntu-latest
+            browser: accessibility
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@v7
+      - name: Enable native Safari automation
+        if: matrix.browser == 'safari'
+        run: sudo safaridriver --enable
+      - name: Check native browser and accessible quiz states
+        run: python -B tools/check_browsers.py --only ${{ matrix.browser }} --jobs 1 --output build/native-browser-checks
+      - name: Retain browser and accessibility diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-${{ matrix.browser }}
+          path: build/native-browser-checks
+          if-no-files-found: ignore
+          include-hidden-files: true
   latex:
     name: LaTeX conversion (${{ matrix.os }})
     strategy:

@@ -240,6 +240,8 @@ Choose the even numbers.
         self.assertTrue(list((self.directory / 'tikz-preamble').glob('*.svg')))
 
     def test_online_manual_tikz_graphics_print_and_convert_with_feedback(self):
+        # Five generated TikZ diagrams need extra time with eight busy workers.
+        self.command_timeout = 120
         self.install_source(ROOT / 'doc/webquiz-online-manual.tex')
         result = self.compile('pdflatex', 'webquiz-online-manual')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

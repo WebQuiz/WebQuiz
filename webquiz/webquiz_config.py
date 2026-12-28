@@ -27,9 +27,10 @@ import warnings
 # described in tools/README.md; changing the major version changes its API.
 MATHJAX_VERSION = '4.1.3'
 MATHJAX_FONT_VERSION = '4.1.3'
+MATHJS_VERSION = '15.3.0'
 DEFAULT_MATHJAX_URL = f'https://cdn.jsdelivr.net/npm/mathjax@{MATHJAX_VERSION}/mml-chtml.js'
 DEFAULT_MATHJAX_FONT_URL = f'https://cdn.jsdelivr.net/npm/@mathjax/mathjax-newcm-font@{MATHJAX_FONT_VERSION}'
-DEFAULT_MATHJS_URL = 'https://cdnjs.cloudflare.com/ajax/libs/mathjs/5.4.0/math.min.js'
+DEFAULT_MATHJS_URL = f'https://cdn.jsdelivr.net/npm/mathjs@{MATHJS_VERSION}/lib/browser/math.js'
 
 
 # The compiled css/webquiz-*.css files; tests/test_themes.py keeps these in step.

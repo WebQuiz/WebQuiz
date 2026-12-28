@@ -13,7 +13,7 @@
 include CHANGES.md CONTRIBUTORS.md LICENCE MANIFEST.in README.md pyproject.toml
 include check_release
 recursive-include tools *.py *.md
-recursive-include webquiz *.py webquiz.dtd README-scripts
+recursive-include webquiz *.py webquiz.dtd webquiz-math-worker.js README-scripts
 exclude webquiz/mathquiz_sms.py
 recursive-include doc *.tex *.png *.md README-doc
 include doc/.latexmkrc
@@ -22,3 +22,4 @@ recursive-include latex pgfsys*.def *.cfg *.cls *.lang *.code.tex webquiz.ini
 recursive-include css *.scss README
 include javascript/webquiz.js javascript/webquiz.min.js javascript/webquiz.min.js.map
 recursive-include tests *.py *.cjs *.tex README tester
+recursive-include tests *.md

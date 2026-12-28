@@ -57,6 +57,13 @@ let WQ = (function() {
         quizIndex: [],
         quizIndexCreated: false,
         sideMenuOpen: true,
+        answerRevisions: [],
+        pendingChecks: [],
+        feedbackRequest: 0,
+        readOnly: false,
+        writerBase: null,
+        writerRelease: null,
+        writerLocked: false,
     };
 
     // atob/btoa convert binary strings, not Unicode text. Convert between
@@ -170,6 +177,10 @@ let WQ = (function() {
 const Words = {
     storageUnavailable: 'Progress cannot be saved in this browser. Keep this page open and download your answers before closing it.',
     storageRequired: 'This quiz needs browser storage. Allow this site to save data, then reload before starting.',
+    anotherTab: 'This quiz is being edited in another tab. Continue there, or close it and reload this tab. You can download the answers shown here.',
+    reloadQuiz: 'Reload quiz',
+    answerTooLong: 'This answer is too long. Use at most {limit} characters, then try again.',
+    responsesTooLarge: 'Your responses are too large to submit. Shorten them, then try again.',
     progress: 'Answered {answered}/{total}',
     question: 'Question', answered: 'answered', firstTry: 'right first attempt',
     startAgain: 'Start again', confirmStartAgain: 'Start again? Your answers to this quiz will be cleared from this browser.',
@@ -225,40 +236,104 @@ function requestData(url, options, reader) {
 
 const mathComparisons = ['number', 'significant', 'expression', 'complex'];
 
+const MATH_WORKER_INIT_MS = 15000, MATH_WORKER_EVALUATION_MS = 1500;
+let mathWorker = null, mathWorkerReady = null, mathWorkerSequence = 0, mathWorkerActive = null;
+const mathWorkerQueue = [];
+const mathWorkerRequests = new Map();
+const checksInFlight = new Set();
+const isPromise = value => value && typeof value.then === 'function';
+function stopMathWorker() {
+    const worker = mathWorker;
+    mathWorker = null; mathWorkerReady = null; mathWorkerActive = null;
+    mathWorkerQueue.length = 0;
+    if (worker) worker.terminate();
+    for (const request of mathWorkerRequests.values()) {
+        clearTimeout(request.timer);
+        request.reject(new GradingUnavailable(Words.mathLoadFailed));
+    }
+    mathWorkerRequests.clear();
+}
+function dispatchMathWorker() {
+    if (!mathWorker || mathWorkerActive || !mathWorkerQueue.length) return;
+    const request = mathWorkerQueue.shift();
+    mathWorkerActive = request;
+    request.timer = setTimeout(() => {
+        if (mathWorkerActive === request) stopMathWorker();
+    }, request.timeout);
+    try { mathWorker.postMessage({id: request.id, type: request.type, ...request.data}); }
+    catch (error) { stopMathWorker(); }
+}
+function postMathWorker(type, data, timeout, generation = mathWorker) {
+    return new Promise((resolve, reject) => {
+        if (!mathWorker || generation !== mathWorker) {
+            reject(new GradingUnavailable(Words.mathLoadFailed)); return;
+        }
+        const id = ++mathWorkerSequence;
+        const request = {id, type, data, timeout, resolve, reject, timer: null};
+        mathWorkerRequests.set(id, request);
+        mathWorkerQueue.push(request);
+        dispatchMathWorker();
+    });
+}
+function mathWorkerURLs() {
+    const library = document.getElementById('webquiz-mathjs');
+    const runtime = document.getElementById('webquiz-runtime');
+    const base = document.baseURI || window.location?.href;
+    const local = document.querySelector('meta[name="webquiz-math-worker"]')?.content;
+    if (typeof Worker !== 'function' || !library || !base) throw new GradingUnavailable(Words.mathLoadFailed);
+    const worker = new URL(local || 'webquiz-math-worker.js', local ? base : runtime?.src || base);
+    if (worker.origin !== new URL(base).origin) throw new GradingUnavailable(Words.mathLoadFailed);
+    return {worker: worker.href, library: new URL(library.src, base).href};
+}
+function ensureMathWorker() {
+    if (mathWorkerReady) return mathWorkerReady;
+    let urls, created;
+    try { urls = mathWorkerURLs(); created = new Worker(urls.worker); }
+    catch (error) { return Promise.reject(new GradingUnavailable(Words.mathLoadFailed)); }
+    mathWorker = created;
+    created.onmessage = event => {
+        if (mathWorker !== created) return;
+        const response = event.data, request = response && mathWorkerRequests.get(response.id);
+        if (!request || request !== mathWorkerActive) return;
+        if (response.ok !== true) { stopMathWorker(); return; }
+        clearTimeout(request.timer); mathWorkerRequests.delete(response.id);
+        mathWorkerActive = null;
+        request.resolve(response);
+        dispatchMathWorker();
+    };
+    created.onerror = event => { event.preventDefault?.(); if (mathWorker === created) stopMathWorker(); };
+    const questions = WQ.questions.slice(1).filter(q => q.type === 'input' && mathComparisons.includes(q.comparison))
+        .map(q => ({comparison: q.comparison, models: [q.answer, ...(q.alternatives || [])]}));
+    mathWorkerReady = postMathWorker('init', {libraryURL: urls.library, questions}, MATH_WORKER_INIT_MS)
+        .then(response => {
+            document.getElementById('webquiz-mathjs').dataset.webquizMathVersion = response.version;
+            return created;
+        }).catch(error => { if (mathWorker === created) stopMathWorker(); throw error; });
+    return mathWorkerReady;
+}
 function comparisonAvailable(comparison) {
     if (!mathComparisons.includes(comparison)) return true;
-    return typeof math !== 'undefined' && math !== null &&
-        (comparison === 'complex' ? typeof math.complex === 'function' :
-         typeof (math.evaluate || math.eval) === 'function');
+    try { mathWorkerURLs(); return true; } catch (error) { return false; }
+}
+async function requireGradingDependencies() {
+    if (WQ.externalMarking || !WQ.questions.slice(1).some(q => q.type === 'input' && mathComparisons.includes(q.comparison))) return;
+    await ensureMathWorker();
+}
+function numericalGrade(question, answer) {
+    return ensureMathWorker().then(generation => postMathWorker('grade', {
+        comparison: question.comparison, answer, models: [question.answer, ...(question.alternatives || [])],
+    }, MATH_WORKER_EVALUATION_MS, generation)).then(result => {
+        if (typeof result.correct !== 'boolean') throw new GradingUnavailable(Words.mathLoadFailed);
+        return result.correct;
+    });
 }
 
-async function requireGradingDependencies() {
-    if (WQ.externalMarking) return;
-    const questions = WQ.questions.slice(1).filter(q => q.type === 'input' &&
-        mathComparisons.includes(q.comparison));
-    if (questions.every(q => comparisonAvailable(q.comparison))) return;
-    const script = document.getElementById('webquiz-mathjs');
-    if (script && !['loaded', 'failed'].includes(script.dataset.webquizLoad) &&
-        document.readyState !== 'complete') {
-        let onLoad, onError;
-        const cleanup = () => {
-            script.removeEventListener('load', onLoad);
-            script.removeEventListener('error', onError);
-        };
-        try {
-            await withRequestDeadline(() => new Promise((resolve, reject) => {
-                onLoad = resolve; onError = reject;
-                script.addEventListener('load', onLoad, {once: true});
-                script.addEventListener('error', onError, {once: true});
-            }), cleanup);
-        } catch (error) {
-            throw new GradingUnavailable(Words.mathLoadFailed);
-        } finally {
-            cleanup();
-        }
-    }
-    if (!questions.every(q => comparisonAvailable(q.comparison))) {
-        throw new GradingUnavailable(Words.mathLoadFailed);
+async function webQuizWhenIdle() {
+    while (true) {
+        const pending = [...checksInFlight];
+        if (WQ.submitting) pending.push(WQ.submitting);
+        if (!pending.length) return;
+        await Promise.allSettled(pending);
     }
 }
 
@@ -437,6 +512,20 @@ function toggleQuizIndexMenu() {
     }
     const icon = document.getElementById('quizzes-menu-icon');
     if (icon) icon.setAttribute('aria-expanded', String(WQ.quizIndexMenu.style.display === 'block'));
+    positionQuizIndexMenu();
+}
+
+// Clamp the disclosure, including when its breadcrumb is near an edge.
+function positionQuizIndexMenu() {
+    const menu = WQ.quizIndexMenu;
+    if (!menu || menu.style.display !== 'block' || !menu.getBoundingClientRect) return;
+    menu.style.transform = '';
+    const bounds = menu.getBoundingClientRect();
+    const viewport = document.documentElement.clientWidth || window.innerWidth;
+    const margin = 12;
+    let shift = Math.min(0, viewport - margin - bounds.right);
+    if (bounds.left + shift < margin) shift += margin - bounds.left - shift;
+    if (shift) menu.style.transform = 'translateX(' + shift + 'px)';
 }
 
 // show or hide the sidemenu
@@ -529,7 +618,7 @@ function setAttemptControlsEnabled(enabled) {
     const submitRow = document.getElementById('quiz-timer-submit');
     if (submitRow) {
         submitRow.style.display = enabled || WQ.timeLimit > 0 ? 'flex' : 'none';
-        for (const control of submitRow.querySelectorAll('input')) control.disabled = !enabled || !!WQ.submitting;
+        for (const control of submitRow.querySelectorAll('input')) control.disabled = !enabled || WQ.readOnly || !!WQ.submitting;
     }
     const navigation = document.getElementById('question-navigation');
     if (navigation) {
@@ -562,7 +651,7 @@ function setAttemptControlsEnabled(enabled) {
         if (form) for (const control of form.elements) {
             if (!originalDisabled.has(control)) originalDisabled.set(control,
                 control.hasAttribute?.('data-webquiz-pending') ? false : !!control.disabled);
-            const completedAnswer = WQ.completed &&
+            const completedAnswer = (WQ.completed || WQ.readOnly) &&
                 (!['button', 'submit'].includes(control.type) || control.name === 'answer');
             control.disabled = !enabled || completedAnswer || originalDisabled.get(control);
         }
@@ -684,7 +773,8 @@ function showCompletedFeedback() {
     if (!WQ.feedback || WQ.externalMarking || !WQ.completed) return;
     hideFeedback();
     for (let q = 1; q <= WQ.qTotal; q++) {
-        const tag = gradeQuestion(q, true)?.tag;
+        const tag = WQ.questions[q].type === 'input'
+            ? 'q' + q + (WQ.correct[q] ? 'true' : 'false') : gradeQuestion(q, true)?.tag;
         if (tag) showFeedback(tag);
         // Release this container so that the next question does not clear it.
         WQ.currentFeedback = null;
@@ -832,12 +922,17 @@ function gotoSourceQuestion(qnum) {
     }
     // Move keyboard/screen-reader focus into the newly chosen content. Initial
     // loading/restoration uses gotoQuestionHelper and leaves focus untouched.
+    focusQuestion(qnum);
+    history.pushState(qnum, '', '');
+    saveQuizData();
+}
+
+function focusQuestion(qnum) {
+    const target = document.getElementById('question' + qnum);
     if (target && typeof target.focus === 'function') {
         target.setAttribute('tabindex', '-1');
         target.focus({preventScroll: true});
     }
-    history.pushState(qnum, '', '');
-    saveQuizData();
 }
 
 function isQuestionNumber(qnum) {
@@ -859,101 +954,17 @@ function gotoQuestionHelper(qnum) {
     return true;
 }
 
-// Decimal-string rounding avoids binary rounding surprises at decimal midpoints.
-function significantKey(value, figures) {
-    if (value === 0) return '0';
-    const [mantissa, power] = Math.abs(value).toExponential().split('e');
-    let digits = mantissa.replace('.', ''), exponent = Number(power);
-    if (digits.length > figures) {
-        const roundUp = digits[figures] >= '5';
-        digits = digits.slice(0, figures);
-        if (roundUp) digits = String(BigInt(digits) + 1n);
-        if (digits.length > figures) { exponent++; digits = digits.slice(0, figures); }
-    }
-    return (value < 0 ? '-' : '') + digits.padEnd(figures, '0') + 'e' + exponent;
-}
-
-// Calculations such as 0.1+0.2 differ from their exact values in the last few
-// digits. Ignore that rounding noise, but keep whole numbers exact.
-function sameNumber(a, b) {
-    if (a === b) return true;
-    if (Number.isSafeInteger(a) && Number.isSafeInteger(b)) return false;
-    return Math.abs(a - b) <= (b === 0 ? 1e-15 : 1e-12 * Math.abs(b));
-}
-
-function evaluateNumber(expression) {
-    const value = (math.evaluate || math.eval)(String(expression));
-    return typeof value === 'number' && Number.isFinite(value) ? value : NaN;
-}
-
-// Students must type a number, so that a quiz is not a calculator. A fraction
-// is a number too, but only when the author also wrote the answer as one.
-function typedNumber(ans, val) {
-    const text = String(ans).trim();
-    const number = /^([+-]?)\s*((?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)$/.exec(text);
-    const fraction = /^([+-]?)\s*(\d+)\s*\/\s*(\d+)$/;
-    const parts = fraction.test(String(val).trim()) ? fraction.exec(text) : null;
-    const value = number ? Number(number[2]) : parts ? Number(parts[2]) / Number(parts[3]) : NaN;
-    return Number.isFinite(value) ? ((number || parts)[1] === '-' ? -value : value) : NaN;
-}
-
-function compareSignificant(ans, val) {
-    const a = typedNumber(ans, val), b = evaluateNumber(val);
-    if (Number.isNaN(a) || Number.isNaN(b)) return false;
-    const literal = /^[+-]?(\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.exec(String(val).trim());
-    // Expressions have no written precision; zero has no significant digits.
-    if (!literal || b === 0) return sameNumber(a, b);
-    const figures = literal[1].replace('.', '').replace(/^0+/, '').length;
-    return significantKey(a, figures) === significantKey(b, figures);
-}
-
-// ----------------------------------------------------------------------
-// dictionary of comparison methods for when question.type=='input'
-// each function in the dictionary returns true or false
 function normalisedText(value) {
     return String(value).normalize('NFC').replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"');
 }
 
-// One real part and one imaginary part, in either order.
-const complexNumber = (() => {
-    const real = '(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?', imaginary = '(?:' + real + ')?\\s*[iI]';
-    return new RegExp('^\\s*[+-]?\\s*(?:' + real + '|' + imaginary + '|' + real + '\\s*[+-]\\s*' + imaginary +
-        '|' + imaginary + '\\s*[+-]\\s*' + real + ')\\s*$');
-})();
-
-// Model answers may be calculations, even where student answers may not.
-function validModel(comparison, model) {
-    return comparison === 'complex' ? compare.complex(model, model) : !Number.isNaN(evaluateNumber(model));
-}
-
-var compare = {
-  'complex': function(ans, val) {// check real and imaginary parts
-               if (!complexNumber.test(String(ans))) return false;
-               var a = math.complex(ans);
-               var b = math.complex(val);
-               return Number.isFinite(a.re) && Number.isFinite(a.im) &&
-                   a.re === b.re && a.im === b.im;
-             },
-  'integer': function(ans, val) {// compare as integers
-               const a = String(ans).trim(), b = String(val).trim();
-               return /^[+-]?\d+$/.test(a) && /^[+-]?\d+$/.test(b) && BigInt(a) === BigInt(b);
-             },
-  'lowercase':  function(ans, val) {//convert to lowercase string and compare
-               return String(val).trim() === String(ans).trim().toLowerCase();
-             },
-  'normalised': function(ans, val) {
-               return normalisedText(ans).trim() === normalisedText(val).trim();
-             },
-  'significant': compareSignificant,
-  'number':  function(ans, val) {// compare as numbers
-               return sameNumber(typedNumber(ans, val), evaluateNumber(val));
-             },
-  'expression': function(ans, val) {// evaluate the student's calculation too
-               return sameNumber(evaluateNumber(ans), evaluateNumber(val));
-             },
-  'string':  function(ans, val) {// compare as strings, ignoring outer spaces
-               return String(val).trim() === String(ans).trim();
-             }
+// These comparisons never execute a mathematical expression.
+const compare = {
+    integer: (answer, model) => /^[+-]?\d+$/.test(String(answer).trim()) &&
+        /^[+-]?\d+$/.test(String(model).trim()) && BigInt(String(answer).trim()) === BigInt(String(model).trim()),
+    lowercase: (answer, model) => String(model).trim() === String(answer).trim().toLowerCase(),
+    normalised: (answer, model) => normalisedText(answer).trim() === normalisedText(model).trim(),
+    string: (answer, model) => String(model).trim() === String(answer).trim(),
 };
 
 // Fieldsets participate in HTMLFormElement.elements but are not answers.
@@ -971,21 +982,18 @@ function gradeQuestion(qnum, savedAnswer = false) {
     if (question.type === 'input') {
         const answer = savedAnswer ? (WQ.student[qnum] ?? '') : answerControls(form)[0].value;
         if (!comparisonAvailable(question.comparison)) throw new GradingUnavailable(Words.mathLoadFailed);
+        const result = correct => ({answer, answered: answer !== '', correct,
+            tag: 'q' + qnum + (correct ? 'true' : 'false')});
+        if (answer !== '' && mathComparisons.includes(question.comparison)) {
+            return numericalGrade(question, answer).then(result);
+        }
         let correct = false;
         if (answer !== '') {
-            const models = [question.answer, ...(question.alternatives || [])];
-            try { correct = models.some(model => !!compare[question.comparison](answer, model)); }
-            catch (error) {
-                // Student syntax errors are incorrect answers. If the model
-                // answer now fails too, the grading service itself is broken.
-                try {
-                    if (models.some(model => !validModel(question.comparison, model))) throw error;
-                } catch (modelError) { throw new GradingUnavailable(Words.mathLoadFailed); }
-                correct = false;
-            }
+            try { correct = [question.answer, ...(question.alternatives || [])]
+                .some(model => !!compare[question.comparison](answer, model)); }
+            catch (error) { throw new GradingUnavailable(Words.mathLoadFailed); }
         }
-        return {answer, answered: answer !== '', correct,
-                tag: 'q' + qnum + (correct ? 'true' : 'false')};
+        return result(correct);
     }
     const selected = [];
     const badAnswers = [];
@@ -1069,7 +1077,7 @@ function updateProgress() {
 // Attempts recorded by a marking service, or by SCORM, are never restarted here, and the button
 // must not reset the clock of a timed quiz that is still running.
 function canStartAgain() {
-    if (!WQ.loaded || WQ.markingApi || WQ.scorm) return false;
+    if (!WQ.loaded || WQ.readOnly || WQ.markingApi || WQ.scorm) return false;
     if (WQ.completed) return true;
     return WQ.started && WQ.timeLimit <= 0 && WQ.questions.some((question, q) =>
         q > 0 && (WQ.attempts[q] > 0 || hasStudentAnswer(q) || answerPresent(WQ.drafts[q])));
@@ -1123,12 +1131,15 @@ function showNotice(message, qnum = null) {
 }
 
 function captureDraft(q) {
-    if (!WQ.loaded || !WQ.started || WQ.completed ||
+    if (!WQ.loaded || WQ.readOnly || !WQ.started || WQ.completed ||
             (WQ.finishingTime && new Date() >= WQ.finishingTime)) return;
+    WQ.answerRevisions[q] = (WQ.answerRevisions[q] || 0) + 1;
     WQ.drafts[q] = readStudentAnswer(q);
     if (WQ.currentFeedback?.id === 'feedback' + q &&
         JSON.stringify(WQ.drafts[q]) !== JSON.stringify(WQ.student[q])) hideFeedback();
-    if (WQ.timeLimit > 0 || WQ.externalMarking) captureTimedAnswer(q);
+    if (WQ.timeLimit > 0 || WQ.externalMarking) {
+        if (captureTimedAnswer(q) === false) return;
+    }
     else saveQuizData();
     updateQuestionMarker(buttonNumber(q), q);
     updateProgress();
@@ -1171,47 +1182,55 @@ function submissionNotice(message) {
 }
 
 function checkAnswer(qnum) {
-    if (!WQ.loaded || !WQ.started || WQ.completed) return;
+    if (!WQ.loaded || WQ.readOnly || !WQ.started || WQ.completed) return;
     if (WQ.finishingTime && new Date() >= WQ.finishingTime) {
         submitQuiz();
         return;
     }
     if (WQ.externalMarking) { captureTimedAnswer(qnum); return; }
-    let grade;
-    try { grade = gradeQuestion(qnum); }
-    catch (error) { reportGradingFailure(error); return; }
-    if (!grade) return;
-    const warning = document.getElementById('quiz-grading-warning');
-    if (warning) warning.style.display = 'none';
-    WQ.drafts[qnum] = grade.answer;
-    WQ.lastCheckedAnswers[qnum] = JSON.stringify(grade.answer);
-    recordGrade(qnum, grade);
-    if (!grade.answered) {
-        hideFeedback();
+    if (!WQ.questions[qnum]) return;
+    const answer = JSON.stringify(readStudentAnswer(qnum));
+    const revision = WQ.answerRevisions[qnum] || 0;
+    const pending = WQ.pendingChecks[qnum];
+    if (pending && pending.answer === answer && pending.revision === revision) { pending.select(); return pending.promise; }
+    let feedbackRequest = ++WQ.feedbackRequest;
+    const current = () => WQ.loaded && !WQ.readOnly && WQ.started && !WQ.completed &&
+        (WQ.answerRevisions[qnum] || 0) === revision && JSON.stringify(readStudentAnswer(qnum)) === answer;
+    const apply = grade => {
+        if (!grade || !current()) return false;
+        if (WQ.finishingTime && Date.now() >= WQ.finishingTime.getTime()) { void submitQuiz(); return false; }
+        const warning = document.getElementById('quiz-grading-warning');
+        if (warning) warning.style.display = 'none';
+        WQ.drafts[qnum] = grade.answer;
+        WQ.lastCheckedAnswers[qnum] = JSON.stringify(grade.answer);
+        recordGrade(qnum, grade);
+        if (!grade.answered) {
+            if (feedbackRequest === WQ.feedbackRequest) hideFeedback();
+            updateQuestionMarker(buttonNumber(qnum), qnum);
+            saveQuizData();
+            showNotice(Words.pleaseAnswer, qnum);
+            return;
+        }
+        if (!grade.correct) WQ.attempts[qnum] += 1;
+        if (grade.tag && feedbackRequest === WQ.feedbackRequest && (WQ.onePage || WQ.currentQ === qnum)) showFeedback(grade.tag);
         updateQuestionMarker(buttonNumber(qnum), qnum);
         saveQuizData();
-        showNotice(Words.pleaseAnswer, qnum);
-        return;
-    }
-    if (!grade.correct) WQ.attempts[qnum] += 1;
-    if (grade.tag) showFeedback(grade.tag);
-    updateQuestionMarker(buttonNumber(qnum), qnum);
-    saveQuizData();
-    reportScorm();
-}
-
-function gradeAllQuestions(savedAnswers) {
-    const grades = [];
-    try {
-        for (let q = 1; q <= WQ.qTotal; q++) grades[q] = gradeQuestion(q, savedAnswers);
-    } catch (error) {
-        reportGradingFailure(error);
+        reportScorm();
+        return true;
+    };
+    let grade;
+    try { grade = gradeQuestion(qnum); }
+    catch (error) { reportGradingFailure(error); return false; }
+    if (!isPromise(grade)) return apply(grade);
+    const request = {answer, revision, select: () => { feedbackRequest = ++WQ.feedbackRequest; }};
+    WQ.pendingChecks[qnum] = request;
+    request.promise = grade.then(apply).catch(error => {
+        if (current() && WQ.pendingChecks[qnum] === request) reportGradingFailure(error);
         return false;
-    }
-    for (let q = 1; q <= WQ.qTotal; q++) if (grades[q]) recordGrade(q, grades[q]);
-    const warning = document.getElementById('quiz-grading-warning');
-    if (warning) warning.style.display = 'none';
-    return true;
+    }).finally(() => { if (WQ.pendingChecks[qnum] === request) delete WQ.pendingChecks[qnum]; });
+    checksInFlight.add(request.promise);
+    request.promise.then(() => checksInFlight.delete(request.promise));
+    return request.promise;
 }
 
 function restoreStudentAnswer(q, answer = WQ.student[q]) {
@@ -1235,13 +1254,25 @@ function readStudentAnswer(q) {
 }
 
 function captureTimedAnswer(q) {
-    if (!WQ.started || WQ.completed) return;
+    if (WQ.readOnly || !WQ.started || WQ.completed) return;
     if (WQ.finishingTime && Date.now() >= WQ.finishingTime.getTime()) {
         restoreStudentAnswer(q);
         submitQuiz();
         return;
     }
-    WQ.student[q] = readStudentAnswer(q);
+    const answer = readStudentAnswer(q), limits = responseLimits();
+    if (typeof answer === 'string' && Array.from(answer).length > limits.characters) {
+        showNotice(Words.answerTooLong.replace('{limit}', limits.characters), q);
+        return false;
+    }
+    if (WQ.externalMarking && WQ.timeLimit > 0) {
+        const answers = WQ.student.slice(); answers[q] = answer;
+        if (new TextEncoder().encode(JSON.stringify(submissionPayload(answers))).length > limits.bytes) {
+            showNotice(Words.responsesTooLarge, q);
+            return false;
+        }
+    }
+    WQ.student[q] = answer;
     updateQuestionMarker(buttonNumber(q), q);
     saveQuizData();
 }
@@ -1465,6 +1496,12 @@ async function webQuizInit(questions, discussions, quizName, loadMessages = {}, 
     // original element types for existing theme and layout compatibility.
     document.addEventListener('keydown', event => {
         const control = event.target;
+        if (event.key === 'Escape' && WQ.quizIndexMenu?.style.display === 'block') {
+            event.preventDefault();
+            toggleQuizIndexMenu();
+            document.getElementById('quizzes-menu-icon')?.focus();
+            return;
+        }
         if (event.key === 'Escape' && drawerMenu() && WQ.sideMenuOpen) {
             toggleSideMenu();
             WQ.sideClosed.focus();
@@ -1476,12 +1513,18 @@ async function webQuizInit(questions, discussions, quizName, loadMessages = {}, 
         }
     });
 
+    window.addEventListener('resize', positionQuizIndexMenu);
+    window.addEventListener('pagehide', stopMathWorker);
+
     // callback for browser history events
     window.addEventListener('popstate', function(e) {
         // Ordinary in-page anchors do not select a different quiz question.
         if (e.state === null && window.location?.hash) return;
         if (!WQ.loaded || !WQ.started) return;
-        if (gotoQuestionHelper(isQuestionNumber(e.state) ? e.state : firstQuestion())) saveQuizData();
+        if (gotoQuestionHelper(isQuestionNumber(e.state) ? e.state : firstQuestion())) {
+            focusQuestion(WQ.currentQ);
+            saveQuizData();
+        }
     });
 
     WQ.quizName = quizName
@@ -1531,6 +1574,8 @@ async function webQuizInit(questions, discussions, quizName, loadMessages = {}, 
             if (await revision.check()) return false;
             revision.start();
         }
+        releaseSessionWriter();
+        stopMathWorker();
         console.error('Unable to load quiz specifications:', error);
         showQuizLoadError(error);
         return false;
@@ -1541,6 +1586,7 @@ async function webQuizInit(questions, discussions, quizName, loadMessages = {}, 
 // ----------------------------------------------------------------------
 // Restores the state of the question markers from local storage
 function sessionStorageOperation(operation, value) {
+    if (WQ.readOnly && operation !== 'getItem') return null;
     try {
         return window[WQ.store][operation](WQ.storageKey, value);
     } catch (error) {
@@ -1629,14 +1675,72 @@ function validateSession(session) {
     }
 }
 
-function initSession(timeLimit) {
+// One local-storage editor prevents stale tabs from replacing a whole attempt.
+// Session storage is tab-scoped; an LMS manages its own attempt state.
+function pauseSessionWriter() {
+    WQ.readOnly = true;
+    if (WQ.timerId !== null) clearTimeout(WQ.timerId);
+    WQ.timerId = null;
+    let notice = document.getElementById('quiz-writer-warning');
+    if (!notice) {
+        notice = document.createElement('div'); notice.id = 'quiz-writer-warning';
+        notice.className = 'warning'; notice.setAttribute('role', 'alert');
+        const text = document.createElement('p'); text.textContent = Words.anotherTab;
+        notice.appendChild(text);
+        const reload = document.createElement('button'); reload.type = 'button';
+        reload.className = 'input-button'; reload.textContent = Words.reloadQuiz;
+        reload.onclick = () => window.location.reload(); notice.appendChild(reload);
+        const download = document.createElement('button'); download.type = 'button';
+        download.className = 'input-button'; download.textContent = Words.downloadAnswers;
+        download.onclick = downloadAnswers; notice.appendChild(download);
+        (document.querySelector('.quiz-header') || document.body).appendChild(notice);
+    }
+    setAttemptControlsEnabled(WQ.started);
+    for (const control of document.getElementById('starting-page')?.querySelectorAll('input') || []) control.disabled = true;
+}
+
+function releaseSessionWriter() {
+    if (WQ.writerRelease) WQ.writerRelease();
+    WQ.writerRelease = null;
+    WQ.writerLocked = false;
+}
+
+async function protectSessionWriter() {
+    if (WQ.store !== 'localStorage' || WQ.scorm || WQ.storageWarning) return;
+    const locks = window.navigator?.locks;
+    if (typeof locks?.request === 'function') {
+        let decide;
+        const ready = new Promise(resolve => { decide = resolve; });
+        // Keep the lock for this document's lifetime, not just one save.
+        Promise.resolve().then(() => locks.request('webquiz:' + WQ.storageKey,
+            {ifAvailable: true}, async lock => {
+                if (!lock) { decide(false); return; }
+                WQ.writerLocked = true;
+                await new Promise(release => { WQ.writerRelease = release; decide(true); });
+            })).catch(() => { decide(null); }); // fall back if the browser denies locks
+        if (await ready === false) pauseSessionWriter();
+    }
+    window.addEventListener('pagehide', releaseSessionWriter);
+    window.addEventListener('pageshow', event => {
+        // A BFCache page released its lock; reload restores and reacquires it.
+        if (event.persisted) window.location.reload();
+    });
+    window.addEventListener('storage', event => {
+        if (!WQ.writerLocked && event.key === WQ.storageKey && !WQ.storageWarning &&
+                sessionStorageOperation('getItem') !== WQ.writerBase) pauseSessionWriter();
+    });
+}
+
+async function initSession(timeLimit) {
     WQ.timeLimit = timeLimit;
     if (!testStorage()) {
         if (WQ.startPage || timeLimit > 0 || WQ.markingApi) throw new StorageUnavailable(Words.storageRequired);
         showStorageWarning();
     }
+    await protectSessionWriter();
     WQ.quizTimer = document.getElementById('quiz-timer');
     const saved = sessionStorageOperation('getItem');
+    WQ.writerBase = saved;
     let restored = false;
     if (saved !== null) {
         try {
@@ -1657,7 +1761,8 @@ function initSession(timeLimit) {
             if (!isQuestionNumber(WQ.currentQ)) WQ.currentQ = 0;
             restored = true;
         } catch (error) {
-            sessionStorageOperation('removeItem');
+            if (!WQ.readOnly) sessionStorageOperation('removeItem');
+            WQ.writerBase = sessionStorageOperation('getItem');
         }
     }
     if (!WQ.attemptID) WQ.attemptID = newAttemptID();
@@ -1697,6 +1802,7 @@ function initSession(timeLimit) {
             if (control && !control.disabled) control.click();
         });
     }
+    if (WQ.readOnly) pauseSessionWriter();
     if (!WQ.startPage && !WQ.started) {
         WQ.started = true;
         if (timeLimit > 0) WQ.finishingTime = new Date(Date.now() + timeLimit * 60000);
@@ -1726,15 +1832,21 @@ function buttonNumber(qnum) {
 // The `msg` says 'Please give your name before starting the quiz' in
 // the language of the quiz
 function startQuiz(msg) {
-    if (!WQ.loaded || WQ.started || WQ.completed) return false;
+    if (!WQ.loaded || WQ.readOnly || WQ.started || WQ.completed) return false;
     if (!testStorage()) { showNotice(Words.storageRequired); return false; }
     const startingPage = document.forms[0];
     WQ.studentID = startingPage.elements[0].value.trim();
     if (!WQ.studentID) { showNotice(msg); return false; }
+    const limit = responseLimits().characters;
+    if (Array.from(WQ.studentID).length > limit) {
+        showNotice(Words.answerTooLong.replace('{limit}', limit));
+        return false;
+    }
     WQ.started = true;
     if (WQ.timeLimit > 0) WQ.finishingTime = new Date(Date.now() + WQ.timeLimit * 60000);
     saveQuizData();
     restartQuiz();
+    focusQuestion(WQ.currentQ);
     // Inline form handlers must receive false, not a Promise.
     return false;
 }
@@ -1768,7 +1880,7 @@ function restartQuiz() {
 function updateQuizTimer() {
     if (WQ.timerId !== null) clearTimeout(WQ.timerId);
     WQ.timerId = null;
-    if (!WQ.started || WQ.completed || !WQ.finishingTime) return;
+    if (WQ.readOnly || !WQ.started || WQ.completed || !WQ.finishingTime) return;
     const remaining = WQ.finishingTime - new Date();
     if (remaining <= 0) return submitQuiz();
     const seconds = String(Math.floor(remaining / 1000) % 60).padStart(2, '0');
@@ -1807,16 +1919,19 @@ function renderCompletion() {
     const submit = document.getElementById('submit-button');
     if (submit) {
         submit.style.display = WQ.markingApi && !WQ.submitted ? 'inline' : 'none';
-        for (const control of submit.querySelectorAll('input')) control.disabled = !!WQ.submitting;
+        for (const control of submit.querySelectorAll('input')) control.disabled = WQ.readOnly || !!WQ.submitting;
     }
 }
 
-function finishQuiz() {
+function finishQuiz(prepared) {
+    if (WQ.readOnly) return false;
     if (!WQ.completed) {
-        const expired = WQ.finishingTime && Date.now() >= WQ.finishingTime.getTime();
+        const expired = prepared.expired;
         if (WQ.externalMarking) {
-            if (!expired) for (let q = 1; q <= WQ.qTotal; q++) WQ.student[q] = readStudentAnswer(q);
-        } else if (!gradeAllQuestions(expired)) return false;
+            if (!expired) for (let q = 1; q <= WQ.qTotal; q++) WQ.student[q] = prepared.answers[q];
+        } else {
+            for (let q = 1; q <= WQ.qTotal; q++) if (prepared.grades[q]) recordGrade(q, prepared.grades[q]);
+        }
         if (expired) for (let q = 1; q <= WQ.qTotal; q++) restoreStudentAnswer(q);
         WQ.completed = true;
         showCompletedFeedback();
@@ -1828,70 +1943,140 @@ function finishQuiz() {
 
 // save data for the current quiz and student to localStorage
 function saveQuizData() {
+    if (WQ.readOnly) return;
+    if (WQ.store === 'localStorage' && !WQ.scorm && !WQ.writerLocked && !WQ.storageWarning &&
+            sessionStorageOperation('getItem') !== WQ.writerBase) {
+        pauseSessionWriter();
+        return;
+    }
     const session = {};
     for (const field of sessionFields) session[field] = WQ[field];
     updateProgress();
     session.signature = WQ.signature;
     const data = encodeSessionData(session);
     sessionStorageOperation('setItem', data);
+    WQ.writerBase = data;
     saveScormProgress(data);
+}
+
+function responseLimits() {
+    const read = (name, fallback) => {
+        const text = document.querySelector('meta[name="' + name + '"]')?.content;
+        const value = Number(text);
+        return Number.isSafeInteger(value) && value > 0 ? value : fallback;
+    };
+    return {characters: read('webquiz-max-answer-chars', 65536),
+        bytes: read('webquiz-max-request-bytes', 1048576)};
+}
+
+function submissionPayload(answers, grades = []) {
+    const headers = ['Student'], values = [WQ.studentID || ''];
+    let total = 0;
+    for (let q = 1; q <= WQ.qTotal; q++) {
+        const mark = (WQ.completed ? WQ.correct[q] : grades[q]?.correct) ? 1 : 0;
+        headers.push('Q' + q); values.push(mark); total += mark;
+    }
+    headers.push('Total'); values.push(total);
+    return WQ.externalMarking
+        ? {mode: 'grade', quiz: WQ.quizName, ID: WQ.studentID || '',
+           attempt_id: WQ.attemptID, quiz_version: WQ.quizVersion,
+           answers: Array.from({length: WQ.qTotal}, (_, q) => answers[q + 1] ?? null)}
+        : {mode: 'store', quiz: WQ.quizName, ID: WQ.studentID || '', attempt_id: WQ.attemptID,
+           ...(WQ.quizVersion ? {quiz_version: WQ.quizVersion} : {}),
+           columns: headers, values, headers: headers.join(', '), results: values.join(', ')};
+}
+
+// Prepare the exact request before committing completion or disabling inputs.
+function prepareSubmission() {
+    const expired = WQ.finishingTime && Date.now() >= WQ.finishingTime.getTime();
+    const answers = [], grades = [], pending = [], limits = responseLimits();
+    const revisions = WQ.answerRevisions.slice(), attempt = WQ.attemptID, completed = WQ.completed;
+    let gradingError = null;
+    if (Array.from(WQ.studentID || '').length > limits.characters) {
+        showNotice(Words.answerTooLong.replace('{limit}', limits.characters));
+        return null;
+    }
+    try {
+        for (let q = 1; q <= WQ.qTotal; q++) {
+            answers[q] = WQ.completed || expired ? WQ.student[q] : readStudentAnswer(q);
+            if (typeof answers[q] === 'string' && Array.from(answers[q]).length > limits.characters) {
+                showNotice(Words.answerTooLong.replace('{limit}', limits.characters), q);
+                return null;
+            }
+            if (!WQ.externalMarking && !WQ.completed) {
+                const grade = gradeQuestion(q, expired);
+                if (isPromise(grade)) pending.push(grade.then(result => { grades[q] = result; }).catch(error => { gradingError = error; }));
+                else grades[q] = grade;
+            }
+        }
+    } catch (error) { reportGradingFailure(error); return null; }
+    const prepared = () => {
+        if (gradingError) { reportGradingFailure(gradingError); return null; }
+        const payload = submissionPayload(answers, grades);
+        if (WQ.markingApi && new TextEncoder().encode(JSON.stringify(payload)).length > limits.bytes) {
+            showNotice(Words.responsesTooLarge);
+            return null;
+        }
+        const notice = document.getElementById('quiz-notice');
+        if (notice) notice.hidden = true;
+        return {answers, grades, payload, expired, revisions, attempt, completed};
+    };
+    return pending.length ? Promise.all(pending).then(prepared).catch(error => {
+        reportGradingFailure(error); return null;
+    }) : prepared();
+}
+
+function submissionSnapshotCurrent(prepared) {
+    if (!WQ.loaded || WQ.readOnly || WQ.attemptID !== prepared.attempt || WQ.completed !== prepared.completed) return false;
+    for (let q = 1; q <= WQ.qTotal; q++) {
+        const current = prepared.expired || WQ.completed ? WQ.student[q] : readStudentAnswer(q);
+        if (JSON.stringify(current) !== JSON.stringify(prepared.answers[q])) return false;
+        if (!prepared.expired && !WQ.completed && (WQ.answerRevisions[q] || 0) !== (prepared.revisions[q] || 0)) return false;
+    }
+    return true;
 }
 
 function submitQuiz(msg='') {
     if (WQ.submitting) return WQ.submitting;
-    if (!WQ.loaded || !WQ.started || WQ.submitted) return Promise.resolve(false);
-    if (!WQ.completed && msg && WQ.finishingTime && (WQ.finishingTime - new Date()) / 60000 > 2) {
-        if (!confirm(msg)) return Promise.resolve(false);
-    }
-    // Complete and persist the quiz locally even when there is no marking API.
-    // Retries use this fixed result, rather than reading editable controls again.
-    if (!finishQuiz()) return Promise.resolve(false);
-    if (!WQ.markingApi) return Promise.resolve(reportScorm());
-    const headers = ['Student'];
-    const results = [WQ.studentID || ''];
-    let total = 0;
-    for (let q = 1; q <= WQ.qTotal; q++) {
-        const mark = WQ.correct[q] ? 1 : 0;
-        headers.push('Q' + q);
-        results.push(mark);
-        total += mark;
-    }
-    headers.push('Total');
-    results.push(total);
-    const data = {
-        method: 'POST',
-        headers: {'Accept': 'application/json', 'Content-Type': 'application/json'},
-        body: JSON.stringify(WQ.externalMarking
-            ? {mode: 'grade', quiz: WQ.quizName, ID: WQ.studentID || '',
-               attempt_id: WQ.attemptID, quiz_version: WQ.quizVersion,
-               answers: Array.from({length: WQ.qTotal}, (_, q) => WQ.student[q + 1] ?? null)}
-            : {mode: 'store', quiz: WQ.quizName, ID: WQ.studentID || '', attempt_id: WQ.attemptID,
-               ...(WQ.quizVersion ? {quiz_version: WQ.quizVersion} : {}),
-               columns: headers, values: results,
-               headers: headers.join(', '), results: results.join(', ')}),
-    };
-    // Assign the promise before starting the request, so simultaneous calls
-    // share it even if fetch rejects immediately.
-    WQ.submitting = Promise.resolve().then(async () => {
-        try {
-            const receipt = await requestData(WQ.markingApi, data, 'json');
-            if (!receipt || receipt.status !== 'success') {
-                throw new Error(receipt && receipt.message || Words.markingFailed);
-            }
-            WQ.submitted = true;
-            submissionNotice(null);
-            saveQuizData();
-            return true;
-        } catch (error) {
-            console.error('Request failed: ' + error.message);
-            submissionNotice(Words.submissionFailed);
+    if (!WQ.loaded || WQ.readOnly || !WQ.started || WQ.submitted) return Promise.resolve(false);
+    if (!WQ.completed && msg && WQ.finishingTime && (WQ.finishingTime - new Date()) / 60000 > 2 && !confirm(msg)) return Promise.resolve(false);
+    const preparation = prepareSubmission();
+    let retryExpired = false;
+    const commit = prepared => {
+        if (!prepared) return false;
+        if (!submissionSnapshotCurrent(prepared)) {
+            retryExpired = !WQ.completed && WQ.finishingTime && Date.now() >= WQ.finishingTime.getTime();
             return false;
-        } finally {
-            WQ.submitting = null;
-            renderCompletion();
+        }
+        if (!finishQuiz(prepared)) return false;
+        if (!WQ.markingApi) return reportScorm();
+        const data = {method: 'POST', headers: {'Accept': 'application/json', 'Content-Type': 'application/json'},
+            body: JSON.stringify(prepared.payload)};
+        return requestData(WQ.markingApi, data, 'json').then(receipt => {
+            if (!receipt || receipt.status !== 'success') throw new Error(Words.markingFailed);
+            WQ.submitted = true;
+            submissionNotice(null); saveQuizData(); return true;
+        }).catch(error => {
+            console.error('Request failed: ' + error.message);
+            submissionNotice(Words.submissionFailed); return false;
+        });
+    };
+    const result = isPromise(preparation) ? preparation.then(commit) : commit(preparation);
+    if (!isPromise(result)) return Promise.resolve(result);
+    WQ.submitting = result.finally(() => {
+        WQ.submitting = null;
+        if (WQ.completed) renderCompletion();
+        else {
+            const submit = document.getElementById('submit-button');
+            for (const control of submit?.querySelectorAll('input') || []) control.disabled = WQ.readOnly;
+            if (retryExpired && !WQ.readOnly) void submitQuiz();
         }
     });
-    renderCompletion();
+    if (WQ.completed) renderCompletion();
+    else {
+        const submit = document.getElementById('submit-button');
+        for (const control of submit?.querySelectorAll('input') || []) control.disabled = true;
+    }
     return WQ.submitting;
 }
 
@@ -1921,16 +2106,6 @@ function submitQuiz(msg='') {
             WQ.startPage = true;
         }
         await requireGradingDependencies();
-        // A broken library or invalid model answer must never turn every
-        // student response into an ordinary incorrect answer.
-        for (const question of WQ.externalMarking ? [] : WQ.questions.slice(1)) {
-            if (question.type === 'input' && mathComparisons.includes(question.comparison)) {
-                try {
-                    if ([question.answer, ...(question.alternatives || [])].some(model =>
-                        !validModel(question.comparison, model))) throw new Error('Invalid model answer');
-                } catch (error) { throw new GradingUnavailable(Words.mathLoadFailed); }
-            }
-        }
         WQ.loaded = true;
         for (const control of document.getElementById('starting-page')?.querySelectorAll('[data-webquiz-pending]') || []) {
             control.disabled = false;
@@ -1945,10 +2120,11 @@ function submitQuiz(msg='') {
     webQuizInit.encryptionVersion = 1;
     webQuizInit.revisionVersion = 2;
     webQuizInit.interfaceVersion = 2;
+    webQuizInit.mathWorkerVersion = 1;
 
     // Existing HTML uses these handlers by name. None returns quiz state.
     Object.assign(window, {
-        webQuizInit, toggleQuizIndexMenu, toggleSideMenu, gotoQuestion, gotoSourceQuestion,
+        webQuizInit, webQuizWhenIdle, toggleQuizIndexMenu, toggleSideMenu, gotoQuestion, gotoSourceQuestion,
         nextQuestion, checkAnswer, submitAnswer, downloadAnswers, startQuiz, submitQuiz,
     });
 

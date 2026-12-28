@@ -82,6 +82,11 @@ theme light         = 浅色
 theme dark          = 深色
 theme contrast      = 高对比度
 
+another tab          = 此测验正在另一个标签页中编辑。请在那里继续，或关闭该标签页后重新加载此页。您可以下载此处显示的答案。
+reload quiz          = 重新加载测验
+answer too long      = 此答案过长。请将其缩短至最多{limit}个字符，然后重试。
+responses too large  = 您的答案数据过大，无法提交。请缩短答案后重试。
+
 # WebQuizBodyEnd
 
 storage unavailable = 此浏览器无法保存您的答题进度。请保持此页面打开，并在关闭前下载您的答案。

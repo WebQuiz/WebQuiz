@@ -102,6 +102,7 @@ class PublicationTests(unittest.TestCase):
             Path('quiz/quiz.css').write_text('previous CSS')
             old_page = Path('quiz.html').read_bytes()
             old_data = Path('quiz/wq-quiz.js').read_bytes()
+            old_manifest = Path('quiz/.webquiz-public').read_bytes()
             replace = webquiz_makequiz.os.replace
             def fail_once(source, destination):
                 if Path(destination) == Path('quiz.html'):
@@ -115,6 +116,7 @@ class PublicationTests(unittest.TestCase):
                 self.build(3, formatter=formatter)
             self.assertEqual(Path('quiz.html').read_bytes(), old_page)
             self.assertEqual(Path('quiz/wq-quiz.js').read_bytes(), old_data)
+            self.assertEqual(Path('quiz/.webquiz-public').read_bytes(), old_manifest)
             self.assertEqual(Path('quiz/quiz.css').read_text(), 'previous CSS')
             self.assertEqual(answer(Path(data_url(old_page.decode())).read_bytes(), old_page), '2')
             self.assertFalse(list(self.directory.rglob('.*-backup-*')))

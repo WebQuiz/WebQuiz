@@ -18,6 +18,9 @@ The package review regressions also exercise private screenshot build isolation,
 shared input assets, failed manual-build preservation, generated-help/default
 freshness, local image URL forms, spaced filenames, formatted choice labels,
 dropdown actions, navigation focus and opt-in normalised Unicode comparisons.
+They also check concurrent-tab storage conflicts, submission character and byte
+limits, browser/server outer-whitespace agreement, malformed historical result
+files, watch rebuilds and resources used only in feedback.
 
 LaTeX expectations live in latex_cases.py. The 13 original standalone TeX
 reproductions are retained under fixtures/latex/; shorter syntax cases are
@@ -219,6 +222,22 @@ Numerical dependency checks:
 
     uv run --script tests/browser_dependencies.py
 
+This serves local fixtures with failed/stalled mathjs scripts. It verifies that
+numeric, complex and significant comparisons show an infrastructure warning
+without an incorrect grade, and integer quizzes still work without mathjs. The
+worker initialization deadline is exercised with browser/CI grace. Add
+--output /tmp/webquiz-browser-checks to retain screenshots and the JSON report.
+
+Real mathjs grading checks:
+
+    uv run --script tests/browser_mathjs.py --output /tmp/webquiz-mathjs
+
+This serves the verified pinned mathjs browser bundle locally, blocks external
+requests and checks number, significant, complex and expression grading. It
+also rejects configuration-changing expressions and checks subsequent grading.
+The Node runtime suite uses a controlled evaluator; it is not a substitute for
+this library compatibility check.
+
 Pinned MathJax rendering and offline-font checks:
 
     uv run --script tests/browser_mathjax.py --output /tmp/webquiz-mathjax
@@ -227,12 +246,22 @@ This downloads verified pinned archives if needed, then blocks external browser
 requests while checking MathML, dynamic fonts, feedback, worked solutions and
 repeated navigation. It also runs in `./check_release --browsers` and platform CI.
 
-This serves local fixtures with failed/stalled mathjs scripts. It verifies that
-numeric, complex and significant comparisons show an infrastructure warning
-without an incorrect grade, and integer quizzes still work without mathjs. The
-production 30-second deadline is accelerated only inside this test. Ordinary
---tests remains independent of Chrome. Add --output /tmp/webquiz-browser-checks
-to retain screenshots and the JSON report.
+Ordinary --tests remains independent of Chrome. The grouped browser suite and
+platform CI include both real-library checks.
+
+Native Firefox, Edge, Safari and automated accessibility checks:
+
+    python3 -B tools/check_browsers.py --only accessibility
+    python3 -B tools/check_browsers.py --only firefox --only edge --jobs 2
+    python3 -B tools/check_browsers.py --only safari --jobs 1
+
+The default browser suite includes Chrome axe-core scans of every theme and
+French/Arabic states. Native selections require the named browser; unavailable
+selected browsers fail. tests/ACCESSIBILITY.md describes Safari setup, public
+manual fixtures and human VoiceOver/NVDA exercises. Human results are never
+inferred from automated scans. Browser/image interruption tests use owned
+native process fixtures and retain partial results; the fast CI selector
+tests/ci_runner_checks.py runs grouped/maintenance cases without TeX or Chrome.
 
 Marking-mode and output-directory regressions check that public files contain no model answers,
 private configurations are published coherently, CLI/class/rc precedence is

@@ -82,6 +82,11 @@ theme light         = Jasny
 theme dark          = Ciemny
 theme contrast      = Wysoki kontrast
 
+another tab          = Ten quiz jest edytowany na innej karcie. Kontynuuj tam lub zamknij ją i odśwież tę kartę. Możesz pobrać pokazane tutaj odpowiedzi.
+reload quiz          = Wczytaj quiz ponownie
+answer too long      = Ta odpowiedź jest zbyt długa. Użyj najwyżej {limit} znaków i spróbuj ponownie.
+responses too large  = Twoje odpowiedzi są zbyt duże, aby je wysłać. Skróć je i spróbuj ponownie.
+
 # WebQuizBodyEnd
 
 storage unavailable = Nie można zapisać postępów w tej przeglądarce. Pozostaw tę stronę otwartą i pobierz odpowiedzi przed jej zamknięciem.

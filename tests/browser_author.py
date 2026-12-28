@@ -86,6 +86,7 @@ def run(output, cache=None, watch_only=False):
                         driver.get(server.url);wait_status(driver,'webquiz_initialised')
                         driver.find_element(By.CSS_SELECTOR,'#Q1Form input[type=text]').send_keys('0.75')
                         driver.find_element(By.CSS_SELECTOR,'#Q1Form input[name=answer]').click()
+                        driver.execute_async_script("const done=arguments[arguments.length-1]; Promise.resolve(window.webQuizWhenIdle?.()).then(()=>done(),e=>done(String(e)));")
                         assert 'star' in driver.find_element(By.ID,'button1').get_attribute('class')
                         WebDriverWait(driver,15).until(lambda d:d.execute_script(
                             "return !!document.querySelector('mjx-container[jax=CHTML],.MathJax_CHTML,.MathJax')"))

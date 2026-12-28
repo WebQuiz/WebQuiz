@@ -27,6 +27,7 @@ NEW_MESSAGES = {
     'spacing_spacious', 'reading_layout', 'layout_spacious', 'theme_menu',
     'theme_default', 'theme_automatic', 'theme_light',
     'theme_dark', 'theme_contrast', 'start_again', 'confirm_start_again', 'solution',
+    'another_tab', 'reload_quiz', 'answer_too_long', 'responses_too_large',
 }
 
 
@@ -106,6 +107,7 @@ class LanguageTests(unittest.TestCase):
             'multiple_incorrect': Counter({'': 1}),
             'quiz_complete': Counter({'score': 1, 'total': 1}),
             'results_not_saved': Counter({'data': 1}),
+            'answer_too_long': Counter({'limit': 1}),
         }
         english = self.read_language(ENGLISH)
         for key, placeholders in expected.items():

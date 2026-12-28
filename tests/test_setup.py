@@ -7,13 +7,14 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import stat
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -66,7 +67,7 @@ if __name__ == '__main__':
 ''')
         self.write('webquiz/webquiz_console.py', 'def main():\n    pass\n')
         self.write('webquiz/webquiz_experimental.py', '# developer-only module; do not ship\n')
-        self.write('tools/check_images.py', '# screenshot fixture\n')
+        self.write('tools/check_images.py', 'print("all 1 passed")\n')
         self.write('javascript/webquiz.js', 'console.log("fixture");\n')
         self.write('pyproject.toml', '''[project]
 name = "webquiz"
@@ -115,7 +116,7 @@ webquiz = "webquiz.webquiz_console:main"
                 return 'Title: WebQuiz - 1.2.3\nPages: 1\n'
             if command[0] == 'node':
                 return ''
-            if command[:2] == [sys.executable, 'tools/check_images.py']:
+            if command[:4] == ['uv', 'run', '--no-project', '--script'] and command[4].endswith('/tools/check_images.py'):
                 return 'Images checked\n'
             return self.real_checked(command, directory)
         patcher = patch.object(build, 'run_checked', side_effect=checked)
@@ -208,7 +209,7 @@ webquiz = "webquiz.webquiz_console:main"
     def test_dependency_versions_gate_online_releases_and_skip_with_offline_checks(self):
         self.dependency_check.side_effect = ValueError('newer stable release available')
         self.assertEqual(self.checks(skip_tests=True),
-                         ['Pinned MathJax and fonts: newer stable release available'])
+                         ['Pinned mathematics libraries: newer stable release available'])
         self.dependency_check.assert_called_once_with(self.root.resolve())
         self.dependency_check.reset_mock()
         self.assertEqual(self.checks(skip_tests=True, skip_cdn=True), [])
@@ -444,9 +445,59 @@ webquiz = "webquiz.webquiz_console:main"
                 self.assertNotIn('Running regression tests', output.getvalue())
                 self.assertNotIn('builds may take', output.getvalue())
                 Path(command[command.index('--report')+1]).write_text(json.dumps({'tests':1,'failures':0,'groups':1}))
-                return subprocess.CompletedProcess(command, 0)
-            with patch.object(build.subprocess, 'run', side_effect=run):
+                process = MagicMock()
+                process.__enter__.return_value = process
+                process.__exit__.return_value = False
+                process.wait.return_value = 0
+                return process
+            with patch.object(build.subprocess, 'Popen', side_effect=run):
                 self.assertIn('OK', build.run_tests(self.root))
+
+    def test_interrupted_runner_never_reports_success_or_zero_test_failure(self):
+        for code, interrupted in ((130, True), (0, True)):
+            with self.subTest(code=code), redirect_stdout(io.StringIO()):
+                def runner(command, **options):
+                    Path(command[command.index('--report')+1]).write_text(json.dumps(
+                        {'tests':0, 'failures':0, 'groups':1, 'interrupted':interrupted}))
+                    process = MagicMock()
+                    process.__enter__.return_value = process
+                    process.__exit__.return_value = False
+                    process.wait.return_value = code
+                    return process
+                with patch.object(build.subprocess, 'Popen', side_effect=runner):
+                    with self.assertRaises(KeyboardInterrupt):
+                        build.run_tests(self.root)
+
+    def test_parent_interrupt_waits_for_child_cleanup_before_removing_report_directory(self):
+        processes = []
+        def runner(command, **options):
+            report_path = Path(command[command.index('--report')+1])
+            process = MagicMock()
+            process.__enter__.return_value = process
+            process.__exit__.return_value = False
+            process.poll.return_value = None
+            def wait(timeout=None):
+                if timeout is None:
+                    raise KeyboardInterrupt
+                self.assertTrue(report_path.parent.is_dir())
+                report_path.write_text(json.dumps({'interrupted':True}))
+                return 130
+            process.wait.side_effect = wait
+            processes.append(process)
+            return process
+        with patch.object(build.subprocess, 'Popen', side_effect=runner):
+            with self.assertRaises(KeyboardInterrupt):
+                build.run_tests(self.root)
+        expected = signal.CTRL_BREAK_EVENT if os.name == 'nt' else signal.SIGINT
+        processes[0].send_signal.assert_called_once_with(expected)
+        processes[0].wait.assert_any_call(timeout=5)
+
+    def test_release_test_action_returns_cancellation_status(self):
+        with patch.object(build, 'run_tests', side_effect=KeyboardInterrupt), \
+             patch.object(build, 'release') as release, redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(build.main(['release', '--tests']), 130)
+        release.assert_not_called()
+        self.assertIn('Interrupted; remaining checks were not run', output.getvalue())
 
     def test_parallel_worker_option_reaches_tests_and_release_and_rejects_unused_values(self):
         with patch.object(build, 'run_tests', return_value='4 tests; OK') as tests, redirect_stdout(io.StringIO()):
@@ -474,13 +525,27 @@ webquiz = "webquiz.webquiz_console:main"
 
     def test_cached_image_helper_forwards_default_and_explicit_worker_count(self):
         for count in (8, 3):
-            with self.subTest(count=count), patch.object(build.subprocess, 'run',
+            with self.subTest(count=count), patch.object(build, 'run_foreground',
                     return_value=subprocess.CompletedProcess([], 0, 'all 1 passed')) as run:
                 options = {} if count == 8 else {'jobs': count}
                 self.assertEqual(build.check_manual_images(self.root, **options), 'all 1 passed')
             command = run.call_args.args[0]
-            self.assertEqual(command[:2], [sys.executable, 'tools/check_images.py'])
+            self.assertEqual(command[:5], ['uv', 'run', '--no-project', '--script', str(self.root.resolve() / 'tools/check_images.py')])
             self.assertEqual(command[command.index('--workers') + 1], str(count))
+
+    def test_cached_image_helper_requires_a_successful_comparison_summary(self):
+        for code, output in ((0, ''), (0, 'Done'), (0, '1 of 1 failed'), (1, 'all 1 passed')):
+            with self.subTest(code=code, output=output), patch.object(build, 'run_foreground',
+                    return_value=subprocess.CompletedProcess([], code, output)):
+                with self.assertRaises(ValueError):
+                    build.check_manual_images(self.root)
+
+    def test_cached_image_child_cancellation_is_not_a_regular_failed_check(self):
+        for code in (130, -signal.SIGINT):
+            with self.subTest(code=code), patch.object(build, 'run_foreground',
+                    return_value=subprocess.CompletedProcess([], code, 'Manual images interrupted')):
+                with self.assertRaises(KeyboardInterrupt):
+                    build.check_manual_images(self.root)
 
     def test_existing_links_are_idempotent_and_backups_are_preserved(self):
         source = self.write('source', 'new')
@@ -794,16 +859,16 @@ class ReleaseOptionsTests(unittest.TestCase):
     def test_images_flag_rebuilds_with_diffs_and_never_packages(self):
         for flag in ['-i', '--images']:
             with self.subTest(flag=flag), \
-                 patch.object(build.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0)) as run, \
+                 patch.object(build.docs, 'run_foreground', return_value=subprocess.CompletedProcess([], 0)) as run, \
                  patch.object(build, 'release') as release, \
                  contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(build.main(['release', flag]), 0)
-                run.assert_called_once_with(['uv', 'run', '--script', str(ROOT / 'tools/check_images.py'), '--force', '--diff', '--quiet', '--summary', '--no-open', '--workers', '8'],
+                run.assert_called_once_with(['uv', 'run', '--no-project', '--script', str(ROOT / 'tools/check_images.py'), '--force', '--diff', '--quiet', '--summary', '--no-open', '--workers', '8'],
                                             cwd=ROOT, check=False)
                 release.assert_not_called()
 
     def test_combined_images_tests_runs_tests_even_when_images_differ(self):
-        with patch.object(build.subprocess, 'run', return_value=subprocess.CompletedProcess([], 1)), \
+        with patch.object(build.docs, 'run_foreground', return_value=subprocess.CompletedProcess([], 1)), \
              patch.object(build, 'run_tests', return_value='Ran 57 tests; OK') as tests, \
              patch.object(build, 'release') as release, contextlib.redirect_stdout(io.StringIO()) as output:
             self.assertEqual(build.main(['release', '-i', '--tests']), 1)
@@ -983,7 +1048,7 @@ class ReleaseOptionsTests(unittest.TestCase):
 
     def test_images_cannot_be_mixed_with_packaging_options(self):
         for flag in ['--check-only', '--force', '--skip-tests', '--minify']:
-            with self.subTest(flag=flag), patch.object(build.subprocess, 'run') as run, \
+            with self.subTest(flag=flag), patch.object(build.docs, 'run_foreground') as run, \
                  contextlib.redirect_stderr(io.StringIO()):
                 with self.assertRaises(SystemExit) as error:
                     build.main(['release', '-i', flag])
