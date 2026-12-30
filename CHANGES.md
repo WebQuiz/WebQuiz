@@ -17,6 +17,7 @@ This file is part of the WebQuiz system.
 
 ## Unreleased
 
+- keeps CI runner-cancellation fixtures independent of documentation build tools
 - keeps Windows maintenance wrappers responsive to console interrupts and retains
   cancellation diagnostics
 - uses high-resolution worker timings and platform-native test paths and worker

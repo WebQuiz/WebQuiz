@@ -453,113 +453,12 @@ webquiz = "webquiz.webquiz_console:main"
             with patch.object(build.subprocess, 'Popen', side_effect=run):
                 self.assertIn('OK', build.run_tests(self.root))
 
-    def test_interrupted_runner_never_reports_success_or_zero_test_failure(self):
-        for code, interrupted in ((130, True), (0, True)):
-            with self.subTest(code=code), redirect_stdout(io.StringIO()):
-                def runner(command, **options):
-                    Path(command[command.index('--report')+1]).write_text(json.dumps(
-                        {'tests':0, 'failures':0, 'groups':1, 'interrupted':interrupted}))
-                    process = MagicMock()
-                    process.__enter__.return_value = process
-                    process.__exit__.return_value = False
-                    process.wait.return_value = code
-                    return process
-                with patch.object(build.subprocess, 'Popen', side_effect=runner):
-                    with self.assertRaises(KeyboardInterrupt):
-                        build.run_tests(self.root)
-
-    def test_parent_interrupt_waits_for_child_cleanup_before_removing_report_directory(self):
-        processes = []
-        def runner(command, **options):
-            report_path = Path(command[command.index('--report')+1])
-            process = MagicMock()
-            process.__enter__.return_value = process
-            process.__exit__.return_value = False
-            process.poll.return_value = None
-            initial_waits = []
-            def wait(timeout=None):
-                self.assertIsNotNone(timeout, 'Native waits must permit Python console signal dispatch')
-                if timeout == .1:
-                    initial_waits.append(timeout)
-                    if len(initial_waits) == 1:
-                        raise subprocess.TimeoutExpired(command, timeout)
-                    raise KeyboardInterrupt
-                self.assertTrue(report_path.parent.is_dir())
-                report_path.write_text(json.dumps({'interrupted':True}))
-                return 130
-            process.wait.side_effect = wait
-            processes.append(process)
-            return process
-        with patch.object(build.subprocess, 'Popen', side_effect=runner):
-            with self.assertRaises(KeyboardInterrupt):
-                build.run_tests(self.root)
-        expected = signal.CTRL_BREAK_EVENT if os.name == 'nt' else signal.SIGINT
-        processes[0].send_signal.assert_called_once_with(expected)
-        self.assertGreaterEqual(processes[0].wait.call_args_list.count(unittest.mock.call(timeout=.1)), 2)
-        processes[0].wait.assert_any_call(timeout=5)
-
     def test_release_test_action_returns_cancellation_status(self):
         with patch.object(build, 'run_tests', side_effect=KeyboardInterrupt), \
              patch.object(build, 'release') as release, redirect_stdout(io.StringIO()) as output:
             self.assertEqual(build.main(['release', '--tests']), 130)
         release.assert_not_called()
         self.assertIn('Interrupted; remaining checks were not run', output.getvalue())
-
-    def test_test_runner_sigbreak_handler_cleanup_and_restoration(self):
-        # On POSIX an available real signal exercises the optional SIGBREAK
-        # branch without pretending that a direct exception was a console event.
-        optional = getattr(signal, 'SIGBREAK', None) or signal.SIGUSR1
-        previous = {number: signal.getsignal(number) for number in (signal.SIGINT, optional)}
-        prior_handlers = {signal.SIGINT: lambda *_: None, optional: lambda *_: None}
-        try:
-            for number, handler in prior_handlers.items():
-                signal.signal(number, handler)
-            with patch.object(signal, 'SIGBREAK', optional, create=True):
-                for interrupted in (False, True):
-                    with self.subTest(interrupted=interrupted):
-                        processes = []
-                        def runner(command, **options):
-                            report = Path(command[command.index('--report')+1])
-                            report.write_text(json.dumps({'tests':1, 'failures':0, 'groups':1}))
-                            child = MagicMock()
-                            child.__enter__.return_value = child
-                            child.__exit__.return_value = False
-                            child.poll.return_value = None
-                            def assert_ignored(*args):
-                                for number in (signal.SIGINT, optional):
-                                    self.assertEqual(signal.getsignal(number), signal.SIG_IGN)
-                            def wait(timeout=None):
-                                if timeout == .1:
-                                    self.assertEqual(signal.getsignal(optional), signal.default_int_handler)
-                                    if interrupted:
-                                        signal.getsignal(optional)(optional, None)
-                                    return 0
-                                self.assertEqual(timeout, 5)
-                                assert_ignored()
-                                self.assertTrue(report.parent.is_dir())
-                                report.write_text(json.dumps({'interrupted':True}))
-                                return 130
-                            child.wait.side_effect = wait
-                            child.send_signal.side_effect = assert_ignored
-                            processes.append(child)
-                            return child
-                        with patch.object(build.subprocess, 'Popen', side_effect=runner):
-                            if interrupted:
-                                with self.assertRaises(KeyboardInterrupt):
-                                    build.run_tests(self.root)
-                            else:
-                                self.assertIn('OK', build.run_tests(self.root))
-                        for number, handler in prior_handlers.items():
-                            self.assertIs(signal.getsignal(number), handler)
-                        if interrupted:
-                            expected = signal.CTRL_BREAK_EVENT if os.name == 'nt' else signal.SIGINT
-                            processes[0].send_signal.assert_called_once_with(expected)
-                            processes[0].wait.assert_any_call(timeout=5)
-                        else:
-                            processes[0].send_signal.assert_not_called()
-        finally:
-            for number, handler in previous.items():
-                signal.signal(number, handler)
 
     def test_parallel_worker_option_reaches_tests_and_release_and_rejects_unused_values(self):
         with patch.object(build, 'run_tests', return_value='4 tests; OK') as tests, redirect_stdout(io.StringIO()):
@@ -637,6 +536,120 @@ webquiz = "webquiz.webquiz_console:main"
             entry.main()
         run.assert_called_once_with(str(ROOT / 'webquiz/webquiz.py'), run_name='__main__')
         self.assertEqual(sys.path, original_path)
+
+
+class RunnerCancellationTests(unittest.TestCase):
+    """Runner lifecycle checks need no documentation or external build tools."""
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix='webquiz-runner-test-')
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        tests = self.root / 'tests'
+        tests.mkdir()
+        (tests / 'test_probe.py').write_text(
+            'import unittest\nclass Probe(unittest.TestCase):\n'
+            '    def test_probe(self): pass\n', encoding='utf-8')
+
+    def test_interrupted_runner_never_reports_success_or_zero_test_failure(self):
+        for code, interrupted in ((130, True), (0, True)):
+            with self.subTest(code=code), redirect_stdout(io.StringIO()):
+                def runner(command, **options):
+                    Path(command[command.index('--report')+1]).write_text(json.dumps(
+                        {'tests':0, 'failures':0, 'groups':1, 'interrupted':interrupted}))
+                    process = MagicMock()
+                    process.__enter__.return_value = process
+                    process.__exit__.return_value = False
+                    process.wait.return_value = code
+                    return process
+                with patch.object(build.subprocess, 'Popen', side_effect=runner):
+                    with self.assertRaises(KeyboardInterrupt):
+                        build.run_tests(self.root)
+
+    def test_parent_interrupt_waits_for_child_cleanup_before_removing_report_directory(self):
+        processes = []
+        def runner(command, **options):
+            report_path = Path(command[command.index('--report')+1])
+            process = MagicMock()
+            process.__enter__.return_value = process
+            process.__exit__.return_value = False
+            process.poll.return_value = None
+            initial_waits = []
+            def wait(timeout=None):
+                self.assertIsNotNone(timeout, 'Native waits must permit Python console signal dispatch')
+                if timeout == .1:
+                    initial_waits.append(timeout)
+                    if len(initial_waits) == 1:
+                        raise subprocess.TimeoutExpired(command, timeout)
+                    raise KeyboardInterrupt
+                self.assertTrue(report_path.parent.is_dir())
+                report_path.write_text(json.dumps({'interrupted':True}))
+                return 130
+            process.wait.side_effect = wait
+            processes.append(process)
+            return process
+        with patch.object(build.subprocess, 'Popen', side_effect=runner):
+            with self.assertRaises(KeyboardInterrupt):
+                build.run_tests(self.root)
+        expected = signal.CTRL_BREAK_EVENT if os.name == 'nt' else signal.SIGINT
+        processes[0].send_signal.assert_called_once_with(expected)
+        self.assertGreaterEqual(processes[0].wait.call_args_list.count(unittest.mock.call(timeout=.1)), 2)
+        processes[0].wait.assert_any_call(timeout=5)
+
+    def test_test_runner_sigbreak_handler_cleanup_and_restoration(self):
+        # On POSIX an available real signal exercises the optional SIGBREAK
+        # branch without pretending that a direct exception was a console event.
+        optional = getattr(signal, 'SIGBREAK', None) or signal.SIGUSR1
+        previous = {number: signal.getsignal(number) for number in (signal.SIGINT, optional)}
+        prior_handlers = {signal.SIGINT: lambda *_: None, optional: lambda *_: None}
+        try:
+            for number, handler in prior_handlers.items():
+                signal.signal(number, handler)
+            with patch.object(signal, 'SIGBREAK', optional, create=True):
+                for interrupted in (False, True):
+                    with self.subTest(interrupted=interrupted):
+                        processes = []
+                        def runner(command, **options):
+                            report = Path(command[command.index('--report')+1])
+                            report.write_text(json.dumps({'tests':1, 'failures':0, 'groups':1}))
+                            child = MagicMock()
+                            child.__enter__.return_value = child
+                            child.__exit__.return_value = False
+                            child.poll.return_value = None
+                            def assert_ignored(*args):
+                                for number in (signal.SIGINT, optional):
+                                    self.assertEqual(signal.getsignal(number), signal.SIG_IGN)
+                            def wait(timeout=None):
+                                if timeout == .1:
+                                    self.assertEqual(signal.getsignal(optional), signal.default_int_handler)
+                                    if interrupted:
+                                        signal.getsignal(optional)(optional, None)
+                                    return 0
+                                self.assertEqual(timeout, 5)
+                                assert_ignored()
+                                self.assertTrue(report.parent.is_dir())
+                                report.write_text(json.dumps({'interrupted':True}))
+                                return 130
+                            child.wait.side_effect = wait
+                            child.send_signal.side_effect = assert_ignored
+                            processes.append(child)
+                            return child
+                        with patch.object(build.subprocess, 'Popen', side_effect=runner):
+                            if interrupted:
+                                with self.assertRaises(KeyboardInterrupt):
+                                    build.run_tests(self.root)
+                            else:
+                                self.assertIn('OK', build.run_tests(self.root))
+                        for number, handler in prior_handlers.items():
+                            self.assertIs(signal.getsignal(number), handler)
+                        if interrupted:
+                            expected = signal.CTRL_BREAK_EVENT if os.name == 'nt' else signal.SIGINT
+                            processes[0].send_signal.assert_called_once_with(expected)
+                            processes[0].wait.assert_any_call(timeout=5)
+                        else:
+                            processes[0].send_signal.assert_not_called()
+        finally:
+            for number, handler in previous.items():
+                signal.signal(number, handler)
 
 
 class PythonPackagingTests(unittest.TestCase):

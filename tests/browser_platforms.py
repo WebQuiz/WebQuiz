@@ -45,8 +45,29 @@ QUESTIONS = '''<question><text>Write four.</text><answer comparison="integer" pr
 <item correct="true" symbol="A"><text>Four is even.</text></item><item correct="false" symbol="B"><text>Four is odd.</text></item>
 </choice></question>'''
 
+# No WebQuiz runtime, styles or assets: a failing probe points to native browser
+# interaction before any quiz behaviour is involved.
+NATIVE_CONTROLS = b'''<!doctype html><html lang="en"><meta charset="utf-8">
+<title>Native pointer controls</title><body>
+<h1>Native pointer controls</h1>
+<p><input id="native-radio" type="radio" name="native-choice"><label for="native-radio">Select this option</label></p>
+<button id="native-button" type="button">Read selection</button>
+<output id="native-result" role="status">Not checked</output>
+<script>
+window.nativePointerEvents = [];
+for (const type of ['pointerdown','pointerup','mousedown','mouseup','click','input','change']) {
+  document.addEventListener(type,event=>window.nativePointerEvents.push({type:event.type,target:event.target.id,
+    trusted:event.isTrusted,checked:document.getElementById('native-radio').checked}),true);
+}
+document.getElementById('native-button').addEventListener('click',()=>{
+  const result=document.getElementById('native-result');
+  result.dataset.selected=String(document.getElementById('native-radio').checked);
+  result.textContent=result.dataset.selected==='true'?'Selected':'Not selected';
+});
+</script></body></html>'''
+
 def build_site(directory, cache=None):
-    files = {}
+    files = {'native-controls.html': NATIVE_CONTROLS}
     cases = [(theme, 'english', theme) for theme in THEMES]
     cases += [('french', 'french', 'default'), ('arabic', 'arabic', 'default')]
     options = SimpleNamespace(write_web_page=layout.write_web_page, talk=lambda message: None, debugging=False)
@@ -94,9 +115,9 @@ def scan(driver, source, label, reports):
     assert 'error' not in result, result
     assert not result['violations'], [(v['id'], [n['target'] for n in v['nodes']]) for v in result['violations']]
 
-def open_side_menu(driver):
+def open_side_menu(driver, wait, progress=None):
     if not driver.find_element(By.ID, 'side-menu').is_displayed():
-        driver.find_element(By.ID, 'side-label-closed').click()
+        native_click(driver, wait, By.ID, 'side-label-closed', progress)
 
 def start_quiz(driver, wait):
     field = driver.find_element(By.CSS_SELECTOR, '#starting-page input[type=text]')
@@ -119,14 +140,83 @@ def complete_quiz(driver, wait):
     assert result_node.text.strip(), 'Completion status must announce the result'
 
 
-def answer_choice(driver, wait):
+def install_pointer_trace(driver):
+    # A navigation creates a new document, so the standalone probe's listeners
+    # cannot diagnose later quiz interactions. Keep this trace bounded.
+    driver.execute_script("""
+        window.nativePointerEvents=[];
+        for(const type of ['pointerdown','pointerup','mousedown','mouseup','click','input','change','focusin','focusout']) {
+            document.addEventListener(type,event=>{
+                const events=window.nativePointerEvents;
+                if(events.length===200)events.shift();
+                events.push({type:event.type,target:event.target.id,tag:event.target.tagName,
+                    trusted:event.isTrusted,checked:event.target.checked??null,
+                    clientX:event.clientX??null,clientY:event.clientY??null,
+                    activeElement:document.activeElement?.id});
+            },true);
+        }
+    """)
+
+
+def native_click(driver, wait, by, value, progress=None):
+    """Wait for the active window's painted hit target, then click natively."""
+    if progress is not None:
+        progress['pointerTarget'] = {'by': by, 'value': value}
+        progress.pop('pointerReadiness', None)
+    driver.switch_to.window(driver.current_window_handle)
+    element = driver.find_element(by, value)
+    painted = driver.execute_async_script("""
+        const element=arguments[0],done=arguments[arguments.length-1];
+        let finished=false;
+        const finish=painted=>{if(!finished){finished=true;clearTimeout(timer);done(painted);}};
+        const timer=setTimeout(()=>finish(false),5000);
+        element.scrollIntoView({block:'center',inline:'nearest',behavior:'auto'});
+        requestAnimationFrame(()=>requestAnimationFrame(()=>finish(true)));
+    """, element)
+    assert painted, 'The active browser window did not produce two animation frames'
+    def ready(browser):
+        state = browser.execute_script("""
+            const element=arguments[0],rect=element.getBoundingClientRect(),style=getComputedStyle(element);
+            const left=Math.max(0,rect.left),right=Math.min(innerWidth,rect.right);
+            const top=Math.max(0,rect.top),bottom=Math.min(innerHeight,rect.bottom);
+            const point={x:(left+right)/2,y:(top+bottom)/2};
+            const hit=right>left&&bottom>top?document.elementFromPoint(point.x,point.y):null;
+            return {ready:!element.disabled&&style.visibility==='visible'&&style.display!=='none'&&
+                rect.width>0&&rect.height>0&&!!hit&&(hit===element||element.contains(hit)),
+                rect:{x:rect.x,y:rect.y,width:rect.width,height:rect.height},point,
+                hit:hit?{id:hit.id,tag:hit.tagName}:null};
+        """, browser.find_element(by, value))
+        if progress is not None:
+            progress['pointerReadiness'] = state
+        return state['ready']
+    wait.until(ready, 'The native pointer target is outside the viewport or obscured: ' + value)
+    # WebElement.click remains a real WebDriver pointer interaction. Never set
+    # checked, dispatch a synthetic click, or fall back to keyboard selection.
+    driver.find_element(by, value).click()
+
+
+def native_controls(driver, base, progress):
+    wait = WebDriverWait(driver, 15)
+    progress.update(fixture='native-controls', phase='native radio sanity check')
+    driver.get(base + '/native-controls.html')
+    native_click(driver, wait, By.ID, 'native-radio', progress)
+    wait.until(lambda d: d.find_element(By.ID, 'native-radio').is_selected(),
+               'The independent native radio did not become selected')
+    progress['phase'] = 'native button sanity check'
+    native_click(driver, wait, By.ID, 'native-button', progress)
+    wait.until(lambda d: d.find_element(By.ID, 'native-result').get_attribute('data-selected') == 'true',
+               'The independent native button did not observe the selected radio')
+    return {'radio': True, 'button': True}
+
+
+def answer_choice(driver, wait, progress=None):
     # Keep both actions native, and observe selection before asking the runtime
     # to grade it, so an unobserved native selection is distinguished from a
     # grading failure rather than becoming an opaque marker timeout.
-    driver.find_element(By.ID, 'Q3option0').click()
+    native_click(driver, wait, By.ID, 'Q3option0', progress)
     wait.until(lambda d: d.find_element(By.ID, 'Q3option0').is_selected(),
                'The native radio click did not select the correct Q3 option')
-    driver.find_element(By.CSS_SELECTOR, '#Q3Form input[name=answer]').click()
+    native_click(driver, wait, By.CSS_SELECTOR, '#Q3Form input[name=answer]', progress)
     wait.until(lambda d: d.execute_script("return document.getElementById('button3').classList.contains('star')"),
                'The selected Q3 answer was not marked correct')
 
@@ -145,25 +235,55 @@ def failure_diagnostics(driver, output, progress, error):
         details['screenshotError'] = str(capture_error)
     try:
         details['state'] = driver.execute_script("""
-            const control = node => ({id:node.id, type:node.type, checked:node.checked,
-                disabled:node.disabled, displayed:!!node.getClientRects().length,
-                label:node.getAttribute('aria-labelledby')});
-            const state = {url:location.href, readyState:document.readyState,
+            const describe = node => {
+                if (!node) return null;
+                const rect=node.getBoundingClientRect(),style=getComputedStyle(node);
+                return {id:node.id,tag:node.tagName,
+                    rect:{x:rect.x,y:rect.y,width:rect.width,height:rect.height},
+                    display:style.display,visibility:style.visibility,opacity:style.opacity,
+                    pointerEvents:style.pointerEvents,position:style.position,zIndex:style.zIndex,
+                    overflowX:style.overflowX,overflowY:style.overflowY,transform:style.transform,
+                    scroll:{left:node.scrollLeft,top:node.scrollTop,width:node.scrollWidth,height:node.scrollHeight}};
+            };
+            const ancestors = node => {
+                const result=[];
+                for(let parent=node?.parentElement;parent&&result.length<12;parent=parent.parentElement)
+                    result.push(describe(parent));
+                return result;
+            };
+            const control = node => ({...describe(node),type:node.type,checked:node.checked,
+                disabled:node.disabled,displayed:!!node.getClientRects().length,
+                label:node.getAttribute('aria-labelledby'),ancestors:ancestors(node)});
+            const locator=arguments[0],target=locator?.by==='id'?document.getElementById(locator.value):
+                locator?.by==='css selector'?document.querySelector(locator.value):null;
+            const state = {url:location.href,readyState:document.readyState,
                 status:document.documentElement.dataset.webquizStatus,
-                activeElement:document.activeElement?.id,
-                question3: {display:document.getElementById('question3')?.style.display,
+                visibility:document.visibilityState,hasFocus:document.hasFocus(),
+                activeElement:describe(document.activeElement),
+                viewport:{width:innerWidth,height:innerHeight,outerWidth,outerHeight,devicePixelRatio,
+                    screenX,screenY,screen:{width:screen.width,height:screen.height,
+                        availableWidth:screen.availWidth,availableHeight:screen.availHeight},
+                    visual:visualViewport?{width:visualViewport.width,height:visualViewport.height,
+                        offsetLeft:visualViewport.offsetLeft,offsetTop:visualViewport.offsetTop,scale:visualViewport.scale}:null},
+                scroll:{x:scrollX,y:scrollY},document:describe(document.documentElement),body:describe(document.body),
+                pointerTarget:target?control(target):null,
+                question3:{geometry:describe(document.getElementById('question3')),
                     marker:document.getElementById('button3')?.className,
                     controls:Array.from(document.querySelectorAll('#Q3Form input')).map(control)},
+                nativeProbe:{events:window.nativePointerEvents||null,
+                    result:document.getElementById('native-result')?.textContent,
+                    controls:Array.from(document.querySelectorAll('#native-radio,#native-button')).map(control)},
                 notices:Array.from(document.querySelectorAll('[role=alert]'))
                     .filter(node=>node.getClientRects().length).map(node=>node.textContent)};
-            try {
-                if (typeof readStudentAnswer==='function') state.question3.answer=readStudentAnswer(3);
-                if (typeof gradeQuestion==='function') state.question3.grade=gradeQuestion(3);
-            } catch (error) { state.question3.error=String(error); }
             return state;
-        """)
+        """, progress.get('pointerTarget'))
     except Exception as capture_error:
         details['stateError'] = str(capture_error)
+    try:
+        details['windowRect'] = driver.get_window_rect()
+        details['windowHandle'] = driver.current_window_handle
+    except Exception as capture_error:
+        details['windowError'] = str(capture_error)
     try:
         details['browserLog'] = driver.get_log('browser')
     except Exception as capture_error:
@@ -181,6 +301,7 @@ def exercise(driver, base, name, axe, reports, output, progress=None):
     wait = WebDriverWait(driver, 30)
     driver.get(base + '/' + name + '.html')
     wait.until(lambda d: d.execute_script("return document.documentElement.dataset.webquizStatus==='webquiz_initialised'"))
+    install_pointer_trace(driver)
     if axe:
         progress["phase"] = "start accessibility scan"
         scan(driver, axe, name + '-start', reports)
@@ -195,20 +316,20 @@ def exercise(driver, base, name, axe, reports, output, progress=None):
         wait.until(lambda d: d.execute_script("return document.getElementById('button'+arguments[0]).classList.contains('star')", number))
     progress['phase'] = 'select and check Q3'
     driver.execute_script('gotoQuestion(3)')
-    answer_choice(driver, wait)
+    answer_choice(driver, wait, progress)
     if axe:
         progress['phase'] = 'answered accessibility scan'
         scan(driver, axe, name + '-answered', reports)
     progress['phase'] = 'reader settings'
-    open_side_menu(driver)
-    driver.find_element(By.ID, 'quiz-settings-toggle').click()
+    open_side_menu(driver, wait, progress)
+    native_click(driver, wait, By.ID, 'quiz-settings-toggle', progress)
     wait.until(lambda d: not d.find_element(By.ID, 'quiz-settings-panel').get_property('hidden'))
     if axe:
         scan(driver, axe, name + '-settings', reports)
     driver.find_element(By.ID, 'quiz-settings-toggle').send_keys(Keys.ESCAPE)
     wait.until(lambda d: d.find_element(By.ID, 'quiz-settings-panel').get_property('hidden'))
     progress['phase'] = 'mobile width'
-    driver.set_window_size(390, 900)
+    driver.set_window_rect(x=0, y=0, width=390, height=900)
     assert driver.execute_script('return document.documentElement.scrollWidth<=innerWidth+1'), name
     viewport = driver.execute_script('return {width:innerWidth,height:innerHeight}')
     progress['phase'] = 'reload and resume'
@@ -249,11 +370,18 @@ def main():
                     thread = threading.Thread(target=server.serve_forever, daemon=True); thread.start()
                     try:
                         base = server.url.rsplit('/', 1)[0]
+                        progress = {'fixture': 'native-controls', 'phase': 'set window size'}
+                        try:
+                            driver.set_window_rect(x=0, y=0, width=1200, height=900)
+                            report['nativePointer'] = native_controls(driver, base, progress)
+                        except Exception as error:
+                            report['failure'] = failure_diagnostics(driver, output, progress, error)
+                            raise
                         selected = cases if args.browser == 'chrome' else [c for c in cases if c[0] in ('default','darkblue','french','arabic')]
                         for name, _, _ in selected:
                             progress = {'fixture': name, 'phase': 'set window size'}
                             try:
-                                driver.set_window_size(1200, 900)
+                                driver.set_window_rect(x=0, y=0, width=1200, height=900)
                                 report['functional'].append(exercise(driver, base, name, axe,
                                     report['accessibility'], output, progress))
                             except Exception as error:
