@@ -132,14 +132,16 @@ def run_suite(suite, log_path=None):
 
 def run_worker(root, identifiers, log_path=None):
     """Run one unit, keeping module-added import paths in its persistent worker."""
-    start = time.monotonic()
+    # On Python 3.12/Windows monotonic can have a roughly 15 ms tick.
+    # Scheduling hints need the high-resolution elapsed-time clock instead.
+    start = time.perf_counter()
     root = Path(root)
     previous = Path.cwd()
     sys.path[:0] = [path for path in (str(root / 'tests'), str(root)) if path not in sys.path]
     os.chdir(root)
     try:
         result = run_suite(lambda: unittest.defaultTestLoader.loadTestsFromNames(identifiers), log_path)
-        result.update(identifiers=identifiers, seconds=time.monotonic() - start, pid=os.getpid())
+        result.update(identifiers=identifiers, seconds=time.perf_counter() - start, pid=os.getpid())
         return result
     finally:
         os.chdir(previous)
@@ -478,7 +480,7 @@ def run_parallel_suite(tests, root, jobs, durations=None):
                             item = next(remaining, None)
                             if item is not None:
                                 index, identifiers = item
-                                active[index] = (worker['process'].pid, time.monotonic())
+                                active[index] = (worker['process'].pid, time.perf_counter())
                                 worker['active'] = index
                                 connection.send(('run', index, identifiers))
                 interrupted = should_cancel()
@@ -497,7 +499,7 @@ def run_parallel_suite(tests, root, jobs, durations=None):
                 elif index in active and index not in records:
                     pid, started = active[index]
                     records[index] = dict(tests=0, skipped=0, bad=[], completed_ids=[],
-                        identifiers=identifiers, seconds=time.monotonic() - started,
+                        identifiers=identifiers, seconds=time.perf_counter() - started,
                         pid=pid, unit_index=index, complete=False, interrupted=True)
                 if index in records:
                     log = directory / f'{index}.log'
@@ -547,9 +549,9 @@ def _main(argv=None):
             workers = min(args.jobs, len(scheduling_units(tests)))
             heading = f'{title} ({len(tests)} tests, {workers} workers)' if workers > 1 else title
             report('heading', heading)
-            start = time.monotonic()
+            start = time.perf_counter()
             result = run_parallel_suite(tests, root, workers, durations)
-            elapsed = time.monotonic() - start
+            elapsed = time.perf_counter() - start
             interrupted = result['interrupted']
             unfinished.extend(result['unfinished_tests'])
             timings.append(dict(group=title, tests=result['tests'], seconds=round(elapsed, 2),

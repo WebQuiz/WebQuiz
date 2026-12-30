@@ -81,11 +81,13 @@ from your local web server to this checkout. Existing correct links are
 retained. Replacing another file or directory requires confirmation and
 preserves a uniquely named backup. `kpsewhich` and `mktexlsr` are required.
 
-For temporary work, you can use the checkout without installing links:
+For temporary work, you can use the package executable without installing links:
 
 ```bash
-python3 /path/to/WebQuiz/webquiz/webquiz.py quiz.tex
+/path/to/WebQuiz/webquiz/webquiz.py quiz.tex
 ```
+
+I recommend creating a symbolic link to the package executable.
 
 The checkout CLI selects its adjacent `latex/` directory ahead of an installed
 WebQuiz class. This affects that invocation and its child TeX processes. It
@@ -237,11 +239,11 @@ alphabetically by long name.
 
 ### Preparing a CTAN release
 
-| Command | Result |
-| --- | --- |
-| `./check_release` | Validate, then create `webquiz-<version>.zip` and `webquiz.ctan` |
-| `./check_release --check-only` | Validate without packaging or rebuilding release assets |
-| `python3 setup.py ctan` | Package existing manuals/examples and ensure minified JavaScript is current, without release validation |
+| Command                        | Result                                                                                                  |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------- |
+| `./check_release`              | Validate, then create `webquiz-<version>.zip` and `webquiz.ctan`                                        |
+| `./check_release --check-only` | Validate without packaging or rebuilding release assets                                                 |
+| `python3 setup.py ctan`        | Package existing manuals/examples and ensure minified JavaScript is current, without release validation |
 
 Neither packaging command uploads anything. Review the ZIP and configuration
 before explicitly uploading with `ctanupload -F webquiz.ctan`.
@@ -274,6 +276,7 @@ make a release:
     to complete both manuals. Commit any changed tracked outputs
     and refresh only your owned, still-unpublished local tag if HEAD changed.
     The final tag must point to the clean commit that contains those outputs.
+
 4.  Run the local checks, which require HEAD to be this final tag:
 
     ```sh
@@ -383,22 +386,22 @@ one-line result; detailed CDN diagnostics are saved in the same log directory.
 A final **Test outcome** section separates the overall result from the checks.
 PDF builds announce when compilation starts.
 
-| Shortcut                   | Action                                                              |
-| -------------------------- | ------------------------------------------------------------------- |
-| `./check_release -m`       | Rebuild generated sources, CSS themes, images and both manuals      |
-| `./check_release -p`       | Build the main PDF with existing supporting files                   |
-| `./check_release -g`       | Regenerate badges, CTAN README, man page, lists, usage and defaults |
-| `./check_release -t`       | Rebuild CSS themes and theme example sources                        |
-| `./check_release --minify` | Build the minified JavaScript and matching source map               |
-| `./check_release -i [names]` | Rebuild and compare all or selected manual images                  |
-| `./check_release -d [names]` | Reuse fresh screenshots, rebuild stale ones and open changed comparisons |
-| `./check_release -u [names]` | Rebuild selected screenshots and accept them as references          |
-| `./check_release --check-images [names]` | Compare fresh cached screenshots without a browser or TeX |
-| `./check_release --list-images [patterns]` | List matching output names without building             |
-| `./check_release --tests`  | Run all regression tests                                            |
-| `./check_release --tests -w N` | Run regression groups with at most N workers                   |
-| `./check_release --browsers -w N` | Run the real Chrome suite with at most N workers             |
-| `./check_release -i --tests -w N` | Rebuild images and run tests with the same worker limit       |
+| Shortcut                                   | Action                                                                   |
+| ------------------------------------------ | ------------------------------------------------------------------------ |
+| `./check_release -m`                       | Rebuild generated sources, CSS themes, images and both manuals           |
+| `./check_release -p`                       | Build the main PDF with existing supporting files                        |
+| `./check_release -g`                       | Regenerate badges, CTAN README, man page, lists, usage and defaults      |
+| `./check_release -t`                       | Rebuild CSS themes and theme example sources                             |
+| `./check_release --minify`                 | Build the minified JavaScript and matching source map                    |
+| `./check_release -i [names]`               | Rebuild and compare all or selected manual images                        |
+| `./check_release -d [names]`               | Reuse fresh screenshots, rebuild stale ones and open changed comparisons |
+| `./check_release -u [names]`               | Rebuild selected screenshots and accept them as references               |
+| `./check_release --check-images [names]`   | Compare fresh cached screenshots without a browser or TeX                |
+| `./check_release --list-images [patterns]` | List matching output names without building                              |
+| `./check_release --tests`                  | Run all regression tests                                                 |
+| `./check_release --tests -w N`             | Run regression groups with at most N workers                             |
+| `./check_release --browsers -w N`          | Run the real Chrome suite with at most N workers                         |
+| `./check_release -i --tests -w N`          | Rebuild images and run tests with the same worker limit                  |
 
 `-m` includes the image build, so plain `-mi` rebuilds images once. Image
 filters, `--update-images`, `--initialise-images`, cached checks and listing
@@ -456,24 +459,24 @@ The `webquiz/` directory contains **16 Python files**. The CTAN archive installs
 `__init__.py` and `webquiz_console.py`, support Python-package installation and
 are not included in that standalone CTAN runtime.
 
-| File | Role |
-| --- | --- |
-| [`__init__.py`](webquiz/__init__.py) | Marks the directory as a Python package; it does not launch the converter. |
-| [`webquiz.py`](webquiz/webquiz.py) | Main standalone command-line program: processes options and settings, then starts conversion or the requested author tools. |
-| [`webquiz_aes.py`](webquiz/webquiz_aes.py) | Bundled AES implementation used by the specification codec; retains the upstream pyaes MIT licence. |
-| [`webquiz_author.py`](webquiz/webquiz_author.py) | Local previews and watching, upload bundles and SCORM packages, effective-settings reports and build diagnostics. |
-| [`webquiz_codec.py`](webquiz/webquiz_codec.py) | Reads and writes quiz specifications, including encrypted browser-marked data and the answer-free public grade-mode format. |
-| [`webquiz_config.py`](webquiz/webquiz_config.py) | Shared configuration discovery, rc-file parsing, typed setting validation, theme names and mathematics-library version pins. |
-| [`webquiz_console.py`](webquiz/webquiz_console.py) | Python-package console-entry adapter: runs the sibling `webquiz.py` with its standalone module imports. |
-| [`webquiz_grading.py`](webquiz/webquiz_grading.py) | Validates private answer keys and submitted responses, and compares answers for server-side grading, including bounded numeric expressions. |
-| [`webquiz_layout.py`](webquiz/webquiz_layout.py) | Default formatter that assembles the final quiz page from templates and generated quiz content. |
-| [`webquiz_makequiz.py`](webquiz/webquiz_makequiz.py) | Coordinates TeX/TeX4ht conversion and XML processing, then generates HTML, specification files and quiz resources. |
-| [`webquiz_offline.py`](webquiz/webquiz_offline.py) | Downloads, verifies and caches optional MathJax, font and mathjs assets for local upload bundles. |
-| [`webquiz_record.py`](webquiz/webquiz_record.py) | Optional POSIX CGI results receiver: records attempts in SQLite with CSV exports and can grade responses against private answer keys. |
-| [`webquiz_resources.py`](webquiz/webquiz_resources.py) | Relocates public diagrams, stylesheets and their dependencies, rewrites relative links and assigns versioned resource filenames. |
-| [`webquiz_templates.py`](webquiz/webquiz_templates.py) | Shared HTML templates, browser bootstrap fragments and command-line messages. |
-| [`webquiz_util.py`](webquiz/webquiz_util.py) | Shared metadata, command execution, TeX-file lookup, formatter loading, diagnostics and HTML helpers. |
-| [`webquiz_xml.py`](webquiz/webquiz_xml.py) | Reads the TeX4ht-generated XML into quiz objects and resolves document settings. |
+| File                                                   | Role                                                                                                                                        |
+| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`__init__.py`](webquiz/__init__.py)                   | Marks the directory as a Python package; it does not launch the converter.                                                                  |
+| [`webquiz.py`](webquiz/webquiz.py)                     | Main standalone command-line program: processes options and settings, then starts conversion or the requested author tools.                 |
+| [`webquiz_aes.py`](webquiz/webquiz_aes.py)             | Bundled AES implementation used by the specification codec; retains the upstream pyaes MIT licence.                                         |
+| [`webquiz_author.py`](webquiz/webquiz_author.py)       | Local previews and watching, upload bundles and SCORM packages, effective-settings reports and build diagnostics.                           |
+| [`webquiz_codec.py`](webquiz/webquiz_codec.py)         | Reads and writes quiz specifications, including encrypted browser-marked data and the answer-free public grade-mode format.                 |
+| [`webquiz_config.py`](webquiz/webquiz_config.py)       | Shared configuration discovery, rc-file parsing, typed setting validation, theme names and mathematics-library version pins.                |
+| [`webquiz_console.py`](webquiz/webquiz_console.py)     | Python-package console-entry adapter: runs the sibling `webquiz.py` with its standalone module imports.                                     |
+| [`webquiz_grading.py`](webquiz/webquiz_grading.py)     | Validates private answer keys and submitted responses, and compares answers for server-side grading, including bounded numeric expressions. |
+| [`webquiz_layout.py`](webquiz/webquiz_layout.py)       | Default formatter that assembles the final quiz page from templates and generated quiz content.                                             |
+| [`webquiz_makequiz.py`](webquiz/webquiz_makequiz.py)   | Coordinates TeX/TeX4ht conversion and XML processing, then generates HTML, specification files and quiz resources.                          |
+| [`webquiz_offline.py`](webquiz/webquiz_offline.py)     | Downloads, verifies and caches optional MathJax, font and mathjs assets for local upload bundles.                                           |
+| [`webquiz_record.py`](webquiz/webquiz_record.py)       | Optional POSIX CGI results receiver: records attempts in SQLite with CSV exports and can grade responses against private answer keys.       |
+| [`webquiz_resources.py`](webquiz/webquiz_resources.py) | Relocates public diagrams, stylesheets and their dependencies, rewrites relative links and assigns versioned resource filenames.            |
+| [`webquiz_templates.py`](webquiz/webquiz_templates.py) | Shared HTML templates, browser bootstrap fragments and command-line messages.                                                               |
+| [`webquiz_util.py`](webquiz/webquiz_util.py)           | Shared metadata, command execution, TeX-file lookup, formatter loading, diagnostics and HTML helpers.                                       |
+| [`webquiz_xml.py`](webquiz/webquiz_xml.py)             | Reads the TeX4ht-generated XML into quiz objects and resolves document settings.                                                            |
 
 Checkout links and TeX installations run `webquiz.py` directly. From the
 repository root, for example, run `python3 webquiz/webquiz.py --help`.
@@ -493,19 +496,19 @@ The top-level [`setup.py`](setup.py) implements the maintainer commands behind
 helpers, separate from the installed quiz converter. Detailed commands and
 workflows are described in [tools/README.md](tools/README.md).
 
-| File | Role |
-| --- | --- |
-| [`__init__.py`](tools/__init__.py) | Marks the maintainer helpers as a Python package. |
-| [`check_browsers.py`](tools/check_browsers.py) | Runs the real Chrome checks with a shared worker limit and separate logs. |
-| [`webquiz_process.py`](tools/webquiz_process.py) | Coordinates owned browser/image workers, cancellation, deadlines and child-process cleanup using public Python APIs. |
-| [`check_images.py`](tools/check_images.py) | Builds manual screenshots, compares reviewed references and writes image diffs. |
-| [`check_tests.py`](tools/check_tests.py) | Discovers regression tests, groups them and schedules units using saved timing hints. |
-| [`webquiz_assets.py`](tools/webquiz_assets.py) | Builds and validates the minified JavaScript and matching source map. |
-| [`webquiz_build.py`](tools/webquiz_build.py) | Generates documentation, themes and examples, coordinates screenshots and builds the PDF manuals. |
-| [`webquiz_cdn.py`](tools/webquiz_cdn.py) | Compares published assets with the checkout and exercises a generated quiz against them in Chrome. |
-| [`webquiz_dependencies.py`](tools/webquiz_dependencies.py) | Compares the pinned mathematics packages with upstream stable releases without changing their versions. |
-| [`webquiz_pages.py`](tools/webquiz_pages.py) | Builds and validates the static interactive manual and its assets for GitHub Pages. |
-| [`webquiz_release.py`](tools/webquiz_release.py) | Checks local and published release tags; it does not bump versions, create tags or push. |
+| File                                                       | Role                                                                                                                 |
+| ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| [`__init__.py`](tools/__init__.py)                         | Marks the maintainer helpers as a Python package.                                                                    |
+| [`check_browsers.py`](tools/check_browsers.py)             | Runs the real Chrome checks with a shared worker limit and separate logs.                                            |
+| [`webquiz_process.py`](tools/webquiz_process.py)           | Coordinates owned browser/image workers, cancellation, deadlines and child-process cleanup using public Python APIs. |
+| [`check_images.py`](tools/check_images.py)                 | Builds manual screenshots, compares reviewed references and writes image diffs.                                      |
+| [`check_tests.py`](tools/check_tests.py)                   | Discovers regression tests, groups them and schedules units using saved timing hints.                                |
+| [`webquiz_assets.py`](tools/webquiz_assets.py)             | Builds and validates the minified JavaScript and matching source map.                                                |
+| [`webquiz_build.py`](tools/webquiz_build.py)               | Generates documentation, themes and examples, coordinates screenshots and builds the PDF manuals.                    |
+| [`webquiz_cdn.py`](tools/webquiz_cdn.py)                   | Compares published assets with the checkout and exercises a generated quiz against them in Chrome.                   |
+| [`webquiz_dependencies.py`](tools/webquiz_dependencies.py) | Compares the pinned mathematics packages with upstream stable releases without changing their versions.              |
+| [`webquiz_pages.py`](tools/webquiz_pages.py)               | Builds and validates the static interactive manual and its assets for GitHub Pages.                                  |
+| [`webquiz_release.py`](tools/webquiz_release.py)           | Checks local and published release tags; it does not bump versions, create tags or push.                             |
 
 ## LaTeX code
 
@@ -891,15 +894,15 @@ This discovers `tests/test_*.py` and reports the following groups. The
 “Browser behaviour” group exercises JavaScript with Node.js and a simulated DOM;
 real Chrome checks are a separate action.
 
-| Group | Main coverage |
-| --- | --- |
-| Browser behaviour | Encoding, grading, feedback, saved progress, timers, navigation, MathJax startup and source/minified JavaScript parity |
-| LaTeX and TeX4ht | Native syntax, constructs, languages, formatting, graphics, XML/DTD validation and compiler failure handling |
-| Settings and results | CLI/configuration precedence, author tools, recording, retries and results storage |
-| Conversion and publication | File handling, output directories, cleanup and preservation of working output after failure |
-| Appearance and documentation | Themes and contrast, translations, generated documentation, manual compilation and screenshot tooling |
-| Packaging and release | Metadata, release gates, CTAN archives, published-asset verification fixtures and dependency-version checks |
-| Other checks | Remaining modules, including platform-workflow and real-browser-runner orchestration regressions |
+| Group                        | Main coverage                                                                                                          |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| Browser behaviour            | Encoding, grading, feedback, saved progress, timers, navigation, MathJax startup and source/minified JavaScript parity |
+| LaTeX and TeX4ht             | Native syntax, constructs, languages, formatting, graphics, XML/DTD validation and compiler failure handling           |
+| Settings and results         | CLI/configuration precedence, author tools, recording, retries and results storage                                     |
+| Conversion and publication   | File handling, output directories, cleanup and preservation of working output after failure                            |
+| Appearance and documentation | Themes and contrast, translations, generated documentation, manual compilation and screenshot tooling                  |
+| Packaging and release        | Metadata, release gates, CTAN archives, published-asset verification fixtures and dependency-version checks            |
+| Other checks                 | Remaining modules, including platform-workflow and real-browser-runner orchestration regressions                       |
 
 The suite needs Python 3.12 or later, NumPy, Pillow and setuptools in the
 Python environment used to run it. Install Node.js for JavaScript checks,
@@ -1025,7 +1028,15 @@ images without starting a browser, run:
 ./check_release docs --check-examples
 ```
 
-##### Authors
+## README sources
+
+The repository README file is maintained by hand; documentation generation only
+refreshes its marked badge block. `doc/README.md`, used as the CTAN archive's
+single top-level README, is generated from `doc/README-top.md`, the CLI help,
+and `doc/README-bottom.md`. Edit those fragments for the CTAN README, then run
+`./check_release -g` to regenerate it and the man page.
+
+## Authors
 
 See [CONTRIBUTORS.md](CONTRIBUTORS.md) for individual contributions.
 
@@ -1034,7 +1045,8 @@ The [LaTeX](https://www.latex-project.org/) component of [WebQuiz](https://www.c
 an initial prototype of Don Taylor's from 2001. Since 2004 the program has been
 maintained and developed by Andrew Mathas. Although the program has changed
 substantially since 2004 Don's idea of using TeX 4ht, and some of his code, is
-still very much in use.
+still very much in use. The code was written "by hand" up until a preliminary draft
+of v6.0.0, after which ChaptGPT and Claude were used to improve and extend the code.
 
 Copyright (C) 2004-2026
 
@@ -1051,11 +1063,3 @@ This program is distributed in the hope that it will be useful, but
 WITHOUT ANY WARRANTY; without even the implied warranty of
 MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General
 Public License for more details.
-
-## README sources
-
-This repository README is maintained by hand; documentation generation only
-refreshes its marked badge block. `doc/README.md`, used as the CTAN archive's
-single top-level README, is generated from `doc/README-top.md`, the CLI help,
-and `doc/README-bottom.md`. Edit those fragments for the CTAN README, then run
-`./check_release -g` to regenerate it and the man page.

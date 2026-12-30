@@ -1,10 +1,12 @@
 """Markdown generation, build ordering and preservation of reviewed assets."""
 from contextlib import redirect_stderr, redirect_stdout
 import io
+import json
 import os
 from pathlib import Path
 import runpy
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -334,6 +336,77 @@ class DocumentationEntryPointTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     run_foreground(['not-started'], grace=grace)
                 process.assert_not_called()
+
+    def test_foreground_deferred_console_interrupt_runs_between_wait_slices(self):
+        from tools import webquiz_process as processes
+        waits = []
+        class DeferredConsoleProcess:
+            def wait(child, timeout=None):
+                # Model Windows' native wait: Python cannot dispatch the
+                # pending console handler until a finite native wait returns.
+                self.assertIsNotNone(timeout, 'An infinite native wait defers console cancellation')
+                self.assertGreater(timeout, 0)
+                self.assertLessEqual(timeout, .1)
+                waits.append(timeout)
+                if len(waits) == 1:
+                    raise subprocess.TimeoutExpired(['controlled-child'], timeout)
+                signal.getsignal(signal.SIGINT)(signal.SIGINT, None)
+        child = DeferredConsoleProcess()
+        with patch.object(processes.subprocess, 'Popen', return_value=child), \
+             patch.object(processes, '_cancel_foreground') as cancel:
+            with self.assertRaises(KeyboardInterrupt) as interrupted:
+                processes.run_foreground(['controlled-child'], capture_output=True, text=True)
+        self.assertEqual(len(waits), 2)
+        cancel.assert_called_once_with(child, 5)
+        self.assertEqual(interrupted.exception.stdout, '')
+
+    def test_cancellation_timeout_retains_output_and_owned_process_state(self):
+        import process_cancellation as cancellation
+        class ControlledProcess:
+            pid = 987654321
+            returncode = None
+            calls = 0
+            def poll(child): return child.returncode
+            def send_signal(child, event): pass
+            def communicate(child, timeout):
+                child.calls += 1
+                if child.calls == 1:
+                    raise subprocess.TimeoutExpired(['controlled-fixture'], timeout)
+                return 'partial stdout\n', 'partial stderr\n'
+            def kill(child): child.returncode = -1
+        class Sentinel:
+            pid = 987654322
+            returncode = None
+            def poll(child): return child.returncode
+            def terminate(child): child.returncode = 0
+            def wait(child, timeout): return child.returncode
+        calls = []
+        def start(command, **kwargs):
+            calls.append(command)
+            if len(calls) == 1:
+                folder = Path(command[4])
+                (folder/'native-first.pid').write_text('987654323')
+                (folder/'native-second.pid').write_text('987654324')
+                return ControlledProcess()
+            return Sentinel()
+        with tempfile.TemporaryDirectory(prefix='webquiz-diagnostic-test-') as temporary, \
+             patch.dict(os.environ, {'WEBQUIZ_TEST_DIAGNOSTICS':temporary,
+                                     'WEBQUIZ_TEST_CANCEL_CONSOLE':'1'}), \
+             patch.object(cancellation.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, 'S\n', '')), \
+             patch.object(cancellation.subprocess, 'Popen', side_effect=start), \
+             patch.object(cancellation, 'alive', return_value=False):
+            with self.assertRaises(subprocess.TimeoutExpired):
+                cancellation.check_cancelled(self, self.root, 'images')
+            files = list(Path(temporary).glob('*/proof.json'))
+            self.assertEqual(len(files), 1)
+            proof = json.loads(files[0].read_text())
+            self.assertFalse(proof['passed'])
+            self.assertEqual(proof['communicate_timeout'], 10)
+            self.assertIn('TimeoutExpired', proof['error'])
+            self.assertEqual(proof['processes_before_cleanup'],
+                {'native-first.pid':False, 'native-second.pid':False})
+            self.assertEqual((files[0].parent/'stdout.log').read_text(), 'partial stdout\n')
+            self.assertEqual((files[0].parent/'stderr.log').read_text(), 'partial stderr\n')
 
     def test_setup_docs_forwards_arguments_and_exit_status(self):
         for status in (0, 1, 130):

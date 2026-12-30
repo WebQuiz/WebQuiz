@@ -15,6 +15,15 @@ This file is part of the WebQuiz system.
 
 # WebQuiz Changes
 
+## Unreleased
+
+- keeps Windows maintenance wrappers responsive to console interrupts and retains
+  cancellation diagnostics
+- uses high-resolution worker timings and platform-native test paths and worker
+  identities
+- waits for native answer selection in browser checks and records failure phases,
+  screenshots and control state
+
 ## Version 6.0.0-rc.9:
 
 - runs numerical marking in a same-origin background worker with bounded

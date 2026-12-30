@@ -14,6 +14,19 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 from tools import check_browsers as browsers
 
+_RUN_CHECK = browsers.run_check
+
+
+def run_check_with_worker_identity(task, progress):
+    """Pass the spawned worker's identity through an intervening launcher."""
+    name, root, destination, command = task
+    # Windows virtual-environment Python can introduce a launcher process.
+    # A native child's PPID therefore need not identify its persistent worker.
+    relay = "import subprocess,sys;raise SystemExit(subprocess.call(sys.argv[1:]))"
+    command = [sys.executable, '-c', relay, *command, str(os.getpid())]
+    return _RUN_CHECK((name, root, destination, command), progress)
+
+
 class BrowserCheckTests(unittest.TestCase):
     def setUp(self):
         temporary=tempfile.TemporaryDirectory();self.addCleanup(temporary.cleanup)
@@ -28,8 +41,9 @@ class BrowserCheckTests(unittest.TestCase):
         program=self.directory/'checks.py'
         program.write_text('''import os,sys,time
 from pathlib import Path
-folder,name,expected=Path(sys.argv[1]),sys.argv[2],int(sys.argv[3])
-(folder/(name+'.worker')).write_text(str(os.getppid()))
+folder,name,expected,worker=Path(sys.argv[1]),sys.argv[2],int(sys.argv[3]),sys.argv[4]
+assert int(worker)!=os.getppid(), 'Fixture must exercise an intermediary launcher'
+(folder/(name+'.worker')).write_text(worker)
 (folder/(name+'.started')).touch()
 deadline=time.monotonic()+10
 while len(list(folder.glob('*.started')))<expected:
@@ -43,7 +57,8 @@ print('stderr:'+name,file=sys.stderr,flush=True)
                 output=self.output/str(expected);output.mkdir(parents=True)
                 def command(root,name,destination,cache):
                     return [sys.executable,'-u',str(program),str(output),name,str(expected)]
-                with patch.object(browsers,'browser_command',side_effect=command):
+                with patch.object(browsers,'browser_command',side_effect=command), \
+                     patch.object(browsers,'run_check',new=run_check_with_worker_identity):
                     rows=browsers.run(ROOT,output,names,jobs=requested)
                 self.assertEqual([row['name'] for row in rows],names)
                 self.assertTrue(all(row['passed'] for row in rows))
@@ -86,7 +101,7 @@ print('stderr:'+name,file=sys.stderr,flush=True)
         for name,expected in [('accessibility','chrome'),('firefox','firefox'),('edge','edge'),('safari','safari')]:
             command=browsers.browser_command(ROOT,name,self.output,Path('/cache'))
             self.assertEqual(command[command.index('--browser')+1],expected)
-            self.assertEqual(command[command.index('--asset-cache')+1],'/cache')
+            self.assertEqual(command[command.index('--asset-cache')+1],str(Path('/cache')))
             self.assertIn(str(ROOT/'tests/browser_platforms.py'),command)
 
     def test_cli_forwards_selection_cache_workers_and_cancellation_status(self):

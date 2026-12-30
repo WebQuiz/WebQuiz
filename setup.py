@@ -43,7 +43,7 @@ DEFAULT_WORKERS = 8
 sys.path.insert(0, str(ROOT))
 from tools import webquiz_build as docs
 from tools import webquiz_assets as assets
-from tools.webquiz_process import run_foreground
+from tools.webquiz_process import interrupt_handlers, run_foreground, wait_for_process
 METADATA_KEYS = {'program', 'version', 'authors', 'author_email', 'email', 'description',
                  'license', 'url', 'copyright', 'release_date'}
 
@@ -258,15 +258,14 @@ def run_tests(directory=ROOT, jobs=None):
                    '--root', str(directory), '--report', str(report_path)]
         command += ['--jobs', str(jobs)]
         creationflags = subprocess.CREATE_NEW_PROCESS_GROUP if os.name == 'nt' else 0
-        with subprocess.Popen(command, cwd=directory, creationflags=creationflags,
-                              env={**os.environ, 'PYTHONDONTWRITEBYTECODE':'1'}) as process:
+        with interrupt_handlers(), subprocess.Popen(command, cwd=directory, creationflags=creationflags,
+                env={**os.environ, 'PYTHONDONTWRITEBYTECODE':'1'}) as process:
             try:
-                returncode = process.wait()
+                returncode = wait_for_process(process)
             except KeyboardInterrupt:
                 # Keep the temporary report alive while the child stops its
                 # owned workers. Also support an interrupt sent only to us.
-                previous = signal.signal(signal.SIGINT, signal.SIG_IGN)
-                try:
+                with interrupt_handlers(signal.SIG_IGN):
                     if process.poll() is None:
                         try:
                             process.send_signal(signal.CTRL_BREAK_EVENT if os.name == 'nt' else signal.SIGINT)
@@ -288,8 +287,6 @@ def run_tests(directory=ROOT, jobs=None):
                             except subprocess.TimeoutExpired:
                                 process.kill()
                                 process.wait(timeout=1)
-                finally:
-                    signal.signal(signal.SIGINT, previous)
                 raise
         if returncode in (130, -signal.SIGINT):
             raise KeyboardInterrupt

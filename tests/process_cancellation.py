@@ -1,4 +1,5 @@
 """Real, Chrome-free cancellation fixtures shared by maintainer runner tests."""
+from contextlib import nullcontext
 import json
 import os
 from pathlib import Path
@@ -7,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 
 
 def alive(pid):
@@ -49,8 +51,37 @@ def check_cancelled(case, root, mode, *, workers=2, whole_group=False, foregroun
             case.skipTest('Process inspection unavailable: '+str(error))
         if probe.returncode or not probe.stdout.strip():
             case.skipTest('Process inspection unavailable')
-    with tempfile.TemporaryDirectory(prefix='webquiz-cancel-check-') as temporary:
+    diagnostics = os.environ.get('WEBQUIZ_TEST_DIAGNOSTICS')
+    if diagnostics:
+        retained = Path(diagnostics)
+        retained.mkdir(parents=True, exist_ok=True)
+        label = f'cancellation-{mode}-{foreground or "direct"}-{workers}-'
+        context = nullcontext(tempfile.mkdtemp(prefix=label, dir=retained))
+    else:
+        context = tempfile.TemporaryDirectory(prefix='webquiz-cancel-check-')
+    with context as temporary:
         directory = Path(temporary)
+        proof = dict(platform=sys.platform, mode=mode, foreground=foreground,
+                     workers=workers, passed=False, communicate_timeout=10)
+        output = error = ''
+        def markers():
+            result = {}
+            for path in directory.glob('*.pid'):
+                try:
+                    value = path.read_text().strip()
+                except OSError:
+                    continue
+                if value.isdecimal():
+                    result[path.name] = int(value)
+            return result
+        def live_markers():
+            result = {}
+            for name, pid in markers().items():
+                try:
+                    result[name] = alive(pid)
+                except OSError as inspection_error:
+                    result[name] = str(inspection_error)
+            return result
         helper = directory/'helper.py'
         helper.write_text(r'''import json,os,signal,subprocess,sys,time
 from pathlib import Path
@@ -137,17 +168,20 @@ sys.exit(status)
             env={**os.environ,'PYTHONDONTWRITEBYTECODE':'1'})
         sentinel = subprocess.Popen([sys.executable, '-c', 'import time;time.sleep(60)'],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **options)
+        proof.update(process_pid=process.pid, sentinel_pid=sentinel.pid)
         try:
             deadline = time.monotonic()+15
-            while sum(path.read_text().strip().isdecimal() for path in directory.glob('native-*.pid')) < workers:
+            while sum(name.startswith('native-') for name in markers()) < workers:
                 case.assertIsNone(process.poll(),'Coordinator exited before native helpers started')
                 case.assertLess(time.monotonic(),deadline,'Native helpers did not start')
                 time.sleep(.02)
             start = time.monotonic()
+            proof.update(pid_roles=markers(), event='CTRL_BREAK_EVENT' if os.name == 'nt' else 'SIGINT')
             if os.name == 'nt':process.send_signal(signal.CTRL_BREAK_EVENT)
             elif whole_group:os.killpg(process.pid,signal.SIGINT)
             else:process.send_signal(signal.SIGINT)
             output,error=process.communicate(timeout=10)
+            proof.update(exit_status=process.returncode, seconds=round(time.monotonic()-start, 3))
             case.assertEqual(process.returncode,130,output+error)
             case.assertLess(time.monotonic()-start,8)
             case.assertNotIn('Traceback',error)
@@ -168,22 +202,39 @@ sys.exit(status)
             else:
                 case.assertIn(f'interrupted: 1 completed (0 failed); {workers+2} unfinished',output)
                 case.assertNotIn('of ',output)
-            pids={int(path.read_text()) for path in directory.glob('*.pid')}
+            pids=set(markers().values())
             deadline=time.monotonic()+3
             while any(alive(pid) for pid in pids) and time.monotonic()<deadline:time.sleep(.02)
             case.assertFalse([pid for pid in pids if alive(pid)],'Owned check/worker/native child survived')
+            proof.update(passed=True, owned_processes_gone=True, unrelated_sentinel_survived=True)
+        except BaseException:
+            proof.update(error=traceback.format_exc(), exit_status=process.poll(),
+                         pid_roles=markers(), processes_before_cleanup=live_markers(),
+                         sentinel_survived=sentinel.poll() is None)
+            raise
         finally:
             try:
                 # Even assertion failures clean only this fixture's explicit PIDs.
-                for path in directory.glob('*.pid'):
+                for pid in set(markers().values()):
                     try:
-                        pid=int(path.read_text())
                         if os.name=='nt':
                             subprocess.run(['taskkill','/PID',str(pid),'/T','/F'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=3)
                         elif alive(pid):os.kill(pid,signal.SIGKILL)
                     except (OSError,ValueError,subprocess.TimeoutExpired):pass
                 if process.poll() is None:
-                    process.kill();process.communicate(timeout=3)
+                    process.kill()
+                try:
+                    output,error=process.communicate(timeout=3)
+                except subprocess.TimeoutExpired:
+                    proof['cleanup_error'] = 'Output pipes stayed open after owned process cleanup'
             finally:
                 if sentinel.poll() is None:
                     sentinel.terminate();sentinel.wait(timeout=3)
+                if diagnostics:
+                    try:
+                        (directory/'stdout.log').write_text(output, encoding='utf-8')
+                        (directory/'stderr.log').write_text(error, encoding='utf-8')
+                        proof['processes_after_cleanup'] = live_markers()
+                        (directory/'proof.json').write_text(json.dumps(proof, indent=2)+'\n', encoding='utf-8')
+                    except OSError as retention_error:
+                        print('Unable to retain cancellation diagnostics:', retention_error, file=sys.stderr)

@@ -119,25 +119,87 @@ def complete_quiz(driver, wait):
     assert result_node.text.strip(), 'Completion status must announce the result'
 
 
-def exercise(driver, base, name, axe, reports, output):
+def answer_choice(driver, wait):
+    # Keep both actions native, and observe selection before asking the runtime
+    # to grade it, so an unobserved native selection is distinguished from a
+    # grading failure rather than becoming an opaque marker timeout.
+    driver.find_element(By.ID, 'Q3option0').click()
+    wait.until(lambda d: d.find_element(By.ID, 'Q3option0').is_selected(),
+               'The native radio click did not select the correct Q3 option')
+    driver.find_element(By.CSS_SELECTOR, '#Q3Form input[name=answer]').click()
+    wait.until(lambda d: d.execute_script("return document.getElementById('button3').classList.contains('star')"),
+               'The selected Q3 answer was not marked correct')
+
+
+def failure_diagnostics(driver, output, progress, error):
+    """Save best-effort evidence before the browser session is disposed."""
+    details = {**progress, 'errorType': type(error).__name__, 'error': str(error)}
+    name = progress.get('fixture', 'browser') + '-failure'
+    screenshot = output / (name + '.png')
+    try:
+        if driver.save_screenshot(str(screenshot)):
+            details['screenshot'] = str(screenshot)
+        else:
+            details['screenshotError'] = 'WebDriver did not save the screenshot'
+    except Exception as capture_error:
+        details['screenshotError'] = str(capture_error)
+    try:
+        details['state'] = driver.execute_script("""
+            const control = node => ({id:node.id, type:node.type, checked:node.checked,
+                disabled:node.disabled, displayed:!!node.getClientRects().length,
+                label:node.getAttribute('aria-labelledby')});
+            const state = {url:location.href, readyState:document.readyState,
+                status:document.documentElement.dataset.webquizStatus,
+                activeElement:document.activeElement?.id,
+                question3: {display:document.getElementById('question3')?.style.display,
+                    marker:document.getElementById('button3')?.className,
+                    controls:Array.from(document.querySelectorAll('#Q3Form input')).map(control)},
+                notices:Array.from(document.querySelectorAll('[role=alert]'))
+                    .filter(node=>node.getClientRects().length).map(node=>node.textContent)};
+            try {
+                if (typeof readStudentAnswer==='function') state.question3.answer=readStudentAnswer(3);
+                if (typeof gradeQuestion==='function') state.question3.grade=gradeQuestion(3);
+            } catch (error) { state.question3.error=String(error); }
+            return state;
+        """)
+    except Exception as capture_error:
+        details['stateError'] = str(capture_error)
+    try:
+        details['browserLog'] = driver.get_log('browser')
+    except Exception as capture_error:
+        details['browserLogError'] = str(capture_error)
+    try:
+        (output / (name + '.json')).write_text(json.dumps(details, indent=2), encoding='utf-8')
+    except Exception as capture_error:
+        details['diagnosticWriteError'] = str(capture_error)
+    return details
+
+
+def exercise(driver, base, name, axe, reports, output, progress=None):
+    progress = {} if progress is None else progress
+    progress.update(fixture=name, phase="load")
     wait = WebDriverWait(driver, 30)
     driver.get(base + '/' + name + '.html')
     wait.until(lambda d: d.execute_script("return document.documentElement.dataset.webquizStatus==='webquiz_initialised'"))
     if axe:
+        progress["phase"] = "start accessibility scan"
         scan(driver, axe, name + '-start', reports)
+    progress["phase"] = "keyboard start"
     start_quiz(driver, wait)
     for number, answer in ((1, '4'), (2, 'sqrt(4)')):
+        progress['phase'] = 'answer Q' + str(number)
         driver.execute_script('gotoQuestion(arguments[0])', number)
         field = driver.find_element(By.CSS_SELECTOR, '#Q' + str(number) + 'Form input[type=text]')
         field.send_keys(answer)
         field.send_keys(Keys.ENTER)
         wait.until(lambda d: d.execute_script("return document.getElementById('button'+arguments[0]).classList.contains('star')", number))
+    progress['phase'] = 'select and check Q3'
     driver.execute_script('gotoQuestion(3)')
-    driver.find_element(By.CSS_SELECTOR, '#Q3Form input[type=radio]').click()
-    driver.execute_script('checkAnswer(3)')
-    wait.until(lambda d: d.execute_script("return document.getElementById('button3').classList.contains('star')"))
+    answer_choice(driver, wait)
     if axe:
+        progress['phase'] = 'answered accessibility scan'
         scan(driver, axe, name + '-answered', reports)
+    progress['phase'] = 'reader settings'
     open_side_menu(driver)
     driver.find_element(By.ID, 'quiz-settings-toggle').click()
     wait.until(lambda d: not d.find_element(By.ID, 'quiz-settings-panel').get_property('hidden'))
@@ -145,14 +207,18 @@ def exercise(driver, base, name, axe, reports, output):
         scan(driver, axe, name + '-settings', reports)
     driver.find_element(By.ID, 'quiz-settings-toggle').send_keys(Keys.ESCAPE)
     wait.until(lambda d: d.find_element(By.ID, 'quiz-settings-panel').get_property('hidden'))
+    progress['phase'] = 'mobile width'
     driver.set_window_size(390, 900)
     assert driver.execute_script('return document.documentElement.scrollWidth<=innerWidth+1'), name
     viewport = driver.execute_script('return {width:innerWidth,height:innerHeight}')
+    progress['phase'] = 'reload and resume'
     driver.refresh()
     wait.until(lambda d: d.execute_script("return document.documentElement.dataset.webquizStatus==='webquiz_initialised'"))
     assert driver.execute_script("return getComputedStyle(document.getElementById('starting-page')).display==='none'"), name
+    progress['phase'] = 'complete quiz'
     complete_quiz(driver, wait)
     if axe:
+        progress['phase'] = 'completion accessibility scan'
         scan(driver, axe, name + '-complete', reports)
     driver.save_screenshot(str(output / (name + '-complete.png')))
     return {'fixture': name, 'viewport': viewport, 'keyboardStart': True, 'grading': True,
@@ -185,8 +251,14 @@ def main():
                         base = server.url.rsplit('/', 1)[0]
                         selected = cases if args.browser == 'chrome' else [c for c in cases if c[0] in ('default','darkblue','french','arabic')]
                         for name, _, _ in selected:
-                            driver.set_window_size(1200, 900)
-                            report['functional'].append(exercise(driver, base, name, axe, report['accessibility'], output))
+                            progress = {'fixture': name, 'phase': 'set window size'}
+                            try:
+                                driver.set_window_size(1200, 900)
+                                report['functional'].append(exercise(driver, base, name, axe,
+                                    report['accessibility'], output, progress))
+                            except Exception as error:
+                                report['failure'] = failure_diagnostics(driver, output, progress, error)
+                                raise
                             print('Passed ' + args.browser + ': ' + name, flush=True)
                     finally:
                         server.shutdown(); thread.join(timeout=3)
@@ -195,7 +267,7 @@ def main():
         report['passed'] = True
         return 0
     except Exception as error:
-        report['passed'] = False; report['error'] = str(error)
+        report['passed'] = False; report['error'] = str(error); report['errorType'] = type(error).__name__
         raise
     finally:
         (output / 'report.json').write_text(json.dumps(report, indent=2), encoding='utf-8')

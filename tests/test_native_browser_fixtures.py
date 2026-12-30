@@ -7,6 +7,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
 from types import SimpleNamespace
 import unittest
 
@@ -38,7 +39,7 @@ const input=JSON.parse(fs.readFileSync(0,'utf8'));
 let completed=input.completed;
 const submitQuiz=async()=>{if(input.reject)throw new Error('Completion rejected');completed=true;return true;};
 const context=vm.createContext({window:{submitQuiz},submitQuiz,WQ:Object.freeze({}),Promise,
-  document:{activeElement:{id:input.focus}},setTimeout,clearTimeout});
+  document:{activeElement:{id:input.focus},getElementById:id=>({classList:{contains:name=>id==='button3'&&name==='star'&&input.marked}})},setTimeout,clearTimeout});
 const operation=vm.runInContext('(function(){'+input.script+'})',context);
 (async()=>{
  let value;
@@ -59,7 +60,8 @@ class Driver:
         self.completed, self.reject = False, False
     def script(self, source, arguments, asynchronous):
         payload = {'script': source, 'arguments': arguments, 'async': asynchronous,
-                   'focus': self.focus, 'completed': self.completed, 'reject': self.reject}
+                   'focus': self.focus, 'completed': self.completed, 'reject': self.reject,
+                   'marked': getattr(self, 'marked', False)}
         result = subprocess.run(['node', '-e', NODE], input=json.dumps(payload),
             encoding='utf-8', capture_output=True, timeout=5)
         if result.returncode:
@@ -91,9 +93,10 @@ class NativeFixtureTests(unittest.TestCase):
     def helpers(self):
         tree = ast.parse(SOURCE.read_text())
         functions = [node for node in tree.body if isinstance(node, ast.FunctionDef)
-                     and node.name in ('start_quiz', 'complete_quiz')]
-        self.assertEqual({node.name for node in functions}, {'start_quiz', 'complete_quiz'})
-        scope = {'By': SimpleNamespace(CSS_SELECTOR='css', ID='id'), 'Keys': SimpleNamespace(ENTER='ENTER')}
+                     and node.name in ('start_quiz', 'complete_quiz', 'answer_choice', 'failure_diagnostics')]
+        self.assertEqual({node.name for node in functions},
+                         {'start_quiz', 'complete_quiz', 'answer_choice', 'failure_diagnostics'})
+        scope = {'By': SimpleNamespace(CSS_SELECTOR='css', ID='id'), 'Keys': SimpleNamespace(ENTER='ENTER'), 'json': json}
         exec(compile(ast.Module(body=functions, type_ignores=[]), str(SOURCE), 'exec'), scope)
         return scope
 
@@ -122,6 +125,90 @@ class NativeFixtureTests(unittest.TestCase):
         driver.reject = True
         with self.assertRaises(AssertionError):
             helpers['complete_quiz'](driver, wait)
+
+    @unittest.skipUnless(shutil.which('node'), 'Node.js is needed for the public browser-script contract')
+    def test_native_choice_waits_for_selection_before_pressing_check(self):
+        # Model a native click whose selected state is not visible on the first
+        # poll. The check action must not run early or force the checked state.
+        class ChoiceDriver(Driver):
+            def __init__(self, selects=True, marks=True):
+                super().__init__('question1')
+                self.selects, self.marks = selects, marks
+                self.clicked = self.checked = self.marked = False
+                self.polls = self.check_clicks = 0
+            def find_element(self, by, value):
+                if value == 'Q3option0':
+                    def click():
+                        self.clicked = True
+                    def is_selected():
+                        self.polls += 1
+                        self.checked = self.selects and self.clicked and self.polls > 1
+                        return self.checked
+                    return SimpleNamespace(click=click, is_selected=is_selected)
+                if value == '#Q3Form input[name=answer]':
+                    def check():
+                        if not self.checked:
+                            raise AssertionError('Checking before native selection was observed')
+                        self.check_clicks += 1
+                        self.marked = self.marks
+                    return SimpleNamespace(click=check)
+                return super().find_element(by, value)
+        def wait_for(driver):
+            def until(predicate, message=''):
+                for _ in range(3):
+                    value = predicate(driver)
+                    if value:
+                        return value
+                raise AssertionError(message)
+            return SimpleNamespace(until=until)
+        helper = self.helpers()['answer_choice']
+        driver = ChoiceDriver()
+        helper(driver, wait_for(driver))
+        self.assertTrue(driver.marked)
+        self.assertEqual(driver.check_clicks, 1)
+        self.assertGreaterEqual(driver.polls, 2)
+        missing_selection = ChoiceDriver(selects=False)
+        with self.assertRaisesRegex(AssertionError, 'native radio click'):
+            helper(missing_selection, wait_for(missing_selection))
+        self.assertEqual(missing_selection.check_clicks, 0)
+        failed_mark = ChoiceDriver(marks=False)
+        with self.assertRaisesRegex(AssertionError, 'not marked correct'):
+            helper(failed_mark, wait_for(failed_mark))
+        self.assertEqual(failed_mark.check_clicks, 1)
+
+    def test_failure_diagnostics_preserve_phase_state_and_screenshot(self):
+        class FailedDriver:
+            def save_screenshot(self, name):
+                Path(name).write_bytes(b'fixture screenshot')
+                return True
+            def execute_script(self, source):
+                return {'status': 'webquiz_initialised', 'question3': {'controls': [{'checked': False}]}}
+            def get_log(self, name):
+                raise RuntimeError('Browser logging is unsupported')
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary)
+            details = self.helpers()['failure_diagnostics'](FailedDriver(), output,
+                {'fixture': 'darkblue', 'phase': 'select and check Q3'}, TimeoutError('No native selection'))
+            self.assertEqual(details['fixture'], 'darkblue')
+            self.assertEqual(details['phase'], 'select and check Q3')
+            self.assertEqual(details['errorType'], 'TimeoutError')
+            self.assertFalse(details['state']['question3']['controls'][0]['checked'])
+            self.assertTrue(Path(details['screenshot']).is_file())
+            self.assertIn('unsupported', details['browserLogError'])
+            self.assertEqual(json.loads((output / 'darkblue-failure.json').read_text()), details)
+
+    def test_failure_diagnostics_do_not_replace_original_error_when_browser_is_gone(self):
+        class GoneDriver:
+            def __getattr__(self, name):
+                def unavailable(*arguments):
+                    raise RuntimeError('Browser disconnected')
+                return unavailable
+        with tempfile.TemporaryDirectory() as temporary:
+            details = self.helpers()['failure_diagnostics'](GoneDriver(), Path(temporary),
+                {'fixture': 'darkblue', 'phase': 'select and check Q3'}, TimeoutError('Original timeout'))
+        self.assertEqual(details['error'], 'Original timeout')
+        for key in ('screenshotError', 'stateError', 'browserLogError'):
+            self.assertEqual(details[key], 'Browser disconnected')
 
 
 if __name__ == '__main__':

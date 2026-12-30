@@ -177,6 +177,18 @@ class Probe(unittest.TestCase):
             for first,second in zip(range(1,5),range(2,6)):
                 self.assertLess(log.index(f'Unit {first}:'),log.index(f'Unit {second}:'))
 
+    def test_worker_duration_uses_high_resolution_clock_when_deadline_clock_does_not_tick(self):
+        from tools import check_tests as runner
+        with tempfile.TemporaryDirectory() as temporary, \
+             patch.object(sys, 'path', list(sys.path)), \
+             patch.object(runner, 'run_suite', return_value={'complete': True}), \
+             patch.object(runner.time, 'monotonic', return_value=100) as deadline_clock, \
+             patch.object(runner.time, 'perf_counter', side_effect=[12, 12.125]):
+            result = runner.run_worker(temporary, ['timing_probe.Probe.test_short'])
+        self.assertEqual(result['seconds'], .125)
+        self.assertEqual(result['pid'], os.getpid())
+        deadline_clock.assert_not_called()
+
     def test_saved_durations_change_dispatch_order_but_never_skip_checks_or_reorder_logs(self):
         with tempfile.TemporaryDirectory() as temporary:
             root=Path(temporary);(root/'tests').mkdir()
@@ -212,7 +224,7 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 class Probe(unittest.TestCase):
  def mark(self,name):
-  (ROOT/(name+'-started')).write_text(str(time.monotonic_ns()))
+  (ROOT/(name+'-started')).write_text(str(os.getpid()))
  def early(self,name):
   self.mark(name)
   deadline=time.monotonic()+5
@@ -220,7 +232,10 @@ class Probe(unittest.TestCase):
    self.assertLess(time.monotonic(),deadline,'Both longest units must start first')
    time.sleep(.01)
   self.fail(name+' failure')
- def test_first(self):self.mark('first');self.fail('first failure')
+ def test_first(self):
+  # Record causes, not timestamps: several starts can share one Windows tick.
+  (ROOT/'first-saw').write_text(','.join(n for n in ('second','third') if (ROOT/(n+'-started')).is_file()))
+  self.mark('first');self.fail('first failure')
  def test_second(self):self.early('second')
  def test_third(self):self.early('third')
 '''
@@ -237,9 +252,9 @@ class Probe(unittest.TestCase):
                 '--root',str(root),'--report',str(report),'--jobs','2'],
                 text=True,capture_output=True,timeout=20)
             self.assertEqual(result.returncode,1,result.stdout+result.stderr)
-            started={name:int((root/(name+'-started')).read_text())
-                     for name in ('first','second','third')}
-            self.assertGreater(started['first'],max(started['second'],started['third']))
+            self.assertEqual((root/'first-saw').read_text(), 'second,third')
+            self.assertTrue(all((root/(name+'-started')).is_file()
+                                for name in ('first','second','third')))
             data=json.loads(report.read_text())
             self.assertEqual((data['tests'],data['failures']),(3,3))
             self.assertEqual([row['tests'][0] for row in data['timings'][0]['units']],

@@ -43,6 +43,12 @@ def main(argv=None):
     suite.addTests(unittest.defaultTestLoader.loadTestsFromTestCase(test_grouped_tests.GroupedTestsTests))
     suite.addTests(unittest.defaultTestLoader.loadTestsFromTestCase(test_browser_checks.BrowserCheckTests))
     suite.addTests(unittest.defaultTestLoader.loadTestsFromTestCase(test_build_docs.DocumentationEntryPointTests))
+    for method in (
+        "test_interrupted_runner_never_reports_success_or_zero_test_failure",
+        "test_parent_interrupt_waits_for_child_cleanup_before_removing_report_directory",
+        "test_test_runner_sigbreak_handler_cleanup_and_restoration",
+    ):
+        suite.addTest(test_setup.SetupTests(method))
     release = unittest.defaultTestLoader.loadTestsFromTestCase(test_setup.ReleaseOptionsTests)
     for case in release:
         method = case.id().rsplit('.', 1)[-1]
@@ -68,7 +74,8 @@ def main(argv=None):
                 os.environ[name] = value
     report = dict(platform=sys.platform, python=platform.python_version(),
                   suites=['test_grouped_tests.GroupedTestsTests', 'test_browser_checks.BrowserCheckTests',
-                          'test_setup.ReleaseOptionsTests', 'test_build_docs.DocumentationEntryPointTests'],
+                          'test_setup.ReleaseOptionsTests', 'test_build_docs.DocumentationEntryPointTests',
+                          'test_setup.SetupTests (selected runner cancellation cases)'],
                   tests=result.testsRun, failures=len(result.failures), errors=len(result.errors),
                   skipped=[dict(test=case.id(), reason=reason) for case, reason in result.skipped],
                   seconds=round(time.monotonic() - started, 3), passed=result.wasSuccessful())

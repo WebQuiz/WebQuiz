@@ -37,6 +37,20 @@ def interrupt_handlers(handler=signal.default_int_handler):
             signal.signal(number, old)
 
 
+def wait_for_process(process):
+    """Leave the native wait regularly so Python can dispatch console signals.
+
+    Windows' infinite WaitForSingleObject does not wake for a Python SIGBREAK
+    handler. Finite public wait calls preserve normal completion while allowing
+    the caller's cancellation handler to forward the signal promptly.
+    """
+    while True:
+        try:
+            return process.wait(timeout=.1)
+        except subprocess.TimeoutExpired:
+            pass
+
+
 def _windows_processes():
     """Read public Toolhelp parent IDs and process creation identities."""
     import ctypes
@@ -195,7 +209,7 @@ def run_foreground(command, *, grace=5, capture_output=False, text=False,
                 with interrupt_handlers():
                     if requested[0]:
                         raise KeyboardInterrupt
-                    status = process.wait()
+                    status = wait_for_process(process)
                 if requested[0]:
                     raise KeyboardInterrupt
             except KeyboardInterrupt as error:
