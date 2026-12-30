@@ -1013,7 +1013,8 @@ screen-reader usability.
 [Continuous integration (CI)](.github/workflows/checks.yml) runs selected CLI and Chrome checks on
 Windows, macOS and Linux, and native `test_latex_additions.py` checks on macOS and
 Linux. It does not replace the complete local regression run.
-The macOS jobs use the pinned `macos-26-intel` runner image.
+The macOS CLI and LaTeX jobs use `macos-26-intel`; native Safari uses
+`macos-15-intel`, with the image's preinstalled browser and matching driver.
 It also runs the fast grouped-runner/maintenance tests on Python 3.12, including
 a native Windows console cancellation fixture, and selects Firefox on Linux,
 Edge on Windows, Safari on macOS and the full Chrome accessibility scan.

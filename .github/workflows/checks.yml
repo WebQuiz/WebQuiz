@@ -62,7 +62,8 @@ jobs:
             browser: firefox
           - os: windows-latest
             browser: edge
-          - os: macos-26-intel
+          # Safari session startup is checked on the supported macOS 15 image.
+          - os: macos-15-intel
             browser: safari
           - os: ubuntu-latest
             browser: accessibility
@@ -78,9 +79,28 @@ jobs:
       - uses: astral-sh/setup-uv@v7
       - name: Enable native Safari automation
         if: matrix.browser == 'safari'
-        run: sudo safaridriver --enable
+        run: |
+          sw_vers
+          uname -m
+          stat -f %Su /dev/console
+          /usr/bin/safaridriver --version
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' /Applications/Safari.app/Contents/Info.plist
+          sudo /usr/bin/safaridriver --enable
       - name: Check native browser and accessible quiz states
         run: python -B tools/check_browsers.py --only ${{ matrix.browser }} --jobs 1 --output build/native-browser-checks
+      - name: Collect Safari session diagnostics
+        if: always() && matrix.browser == 'safari'
+        continue-on-error: true
+        shell: bash
+        run: |
+          output=build/native-browser-checks/safari
+          mkdir -p "$output"
+          if [[ -d "$HOME/Library/Logs/com.apple.WebDriver" ]]; then
+            ditto "$HOME/Library/Logs/com.apple.WebDriver" "$output/WebDriver" || echo "Could not copy Safari driver diagnostics" >&2
+          fi
+          if [[ '${{ job.status }}' != 'success' ]]; then
+            /usr/sbin/screencapture -x "$output/runner-desktop.png"
+          fi
       - name: Retain browser and accessibility diagnostics
         if: always()
         uses: actions/upload-artifact@v4

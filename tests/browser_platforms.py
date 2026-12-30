@@ -81,7 +81,8 @@ def build_site(directory, cache=None):
             files.update(author.public_files(build, local_assets=True))
     return files, cases
 
-def make_driver(browser):
+def make_driver(browser, output, startup=None):
+    startup = {} if startup is None else startup
     if browser in ('chrome', 'edge'):
         options = webdriver.ChromeOptions() if browser == 'chrome' else webdriver.EdgeOptions()
         for flag in ('--headless', '--disable-gpu', '--no-first-run', '--no-proxy-server'):
@@ -97,9 +98,31 @@ def make_driver(browser):
     else:
         raise ValueError('Unknown browser: ' + browser)
     options.page_load_strategy = 'eager'
-    driver = factory(options=options)
+    startup['requestedCapabilities'] = options.to_capabilities()
+    arguments = {'options': options}
+    service = None
+    if browser == 'safari':
+        startup['phase'] = 'create Safari service'
+        startup['driverLog'] = str(output / 'safaridriver-process.log')
+        startup['nativeDiagnostics'] = str(Path.home() / 'Library/Logs/com.apple.WebDriver')
+        service = webdriver.SafariService(executable_path='/usr/bin/safaridriver',
+                                          enable_logging=True, log_output=startup['driverLog'])
+        arguments['service'] = service
+    startup['phase'] = 'create browser session'
+    try:
+        driver = factory(**arguments)
+    except BaseException:
+        if service is not None:
+            try:
+                service.stop()
+            except BaseException as cleanup_error:
+                # Preserve the session-creation error even if cleanup fails.
+                startup['cleanupError'] = str(cleanup_error)
+        raise
+    startup['phase'] = 'configure browser timeouts'
     driver.set_page_load_timeout(30)
     driver.set_script_timeout(45)
+    startup['phase'] = 'ready'
     return driver
 
 def scan(driver, source, label, reports):
@@ -363,7 +386,8 @@ def main():
                     path = destination / name; path.parent.mkdir(parents=True, exist_ok=True); path.write_bytes(contents)
                 print('Public fixtures written to ' + str(destination)); return 0
             axe = axe_asset.source(args.asset_cache)
-            driver = make_driver(args.browser)
+            report['startup'] = {}
+            driver = make_driver(args.browser, output, report['startup'])
             try:
                 report['capabilities'] = {k: driver.capabilities.get(k) for k in ('browserName','browserVersion','platformName')}
                 with author.PreviewServer(files, 'default.html') as server:

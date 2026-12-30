@@ -17,7 +17,7 @@ This file is part of the WebQuiz system.
 
 ## Unreleased
 
-- pins macOS CI to the supported Intel macOS 26 runner image
+- pins macOS CI to supported Intel images and retains Safari session-start logs
 - keeps CI runner-cancellation fixtures independent of documentation build tools
 - keeps Windows maintenance wrappers responsive to console interrupts and retains
   cancellation diagnostics
