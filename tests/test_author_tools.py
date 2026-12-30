@@ -139,6 +139,31 @@ class AuthorToolsTests(unittest.TestCase):
                 server.shutdown()
                 thread.join(timeout=3)
 
+    def test_preview_serves_loopback_without_hostname_resolution(self):
+        files = author.public_files(self.build)
+        # A numeric loopback snapshot does not need the network resolver, even
+        # during HTTPServer initialization. This assertion fails on the inherited
+        # HTTPServer.server_bind path before a request can be served.
+        with patch('socket.getfqdn', side_effect=AssertionError('Unexpected hostname lookup')):
+            with author.PreviewServer(files, self.page.name) as server:
+                self.assertEqual(server.server_address[0], '127.0.0.1')
+                self.assertEqual(server.server_name, '127.0.0.1')
+                self.assertEqual(server.server_port, server.server_address[1])
+                self.assertGreater(server.server_port, 0)
+                thread = threading.Thread(target=server.serve_forever, daemon=True)
+                thread.start()
+                try:
+                    # Keep the loopback request independent of machine proxy
+                    # discovery as well as external network access.
+                    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+                    with opener.open(server.url, timeout=3) as result:
+                        self.assertEqual(result.read(), files['quiz.html'])
+                        self.assertEqual(result.headers['Cache-Control'], 'no-store')
+                finally:
+                    server.shutdown()
+                    thread.join(timeout=3)
+                self.assertFalse(thread.is_alive())
+
     def test_checkout_preview_uses_matching_assets_without_changing_published_html(self):
         self.build.public_outputs[self.page] = b'<link rel="stylesheet" href="https://example.org/assets/css/webquiz-default.css"><script src="https://example.org/assets/javascript/webquiz.min.js"></script>'
         original = self.page.read_bytes()

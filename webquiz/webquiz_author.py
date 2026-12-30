@@ -20,6 +20,7 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import shlex
+import socketserver
 import subprocess
 import tempfile
 from urllib.parse import quote, unquote, urlsplit
@@ -318,6 +319,12 @@ class PreviewServer(ThreadingHTTPServer):
         self.revision = 0
         self.page = page
         super().__init__(('127.0.0.1', 0), PreviewHandler)
+
+    def server_bind(self):
+        # The fixed numeric loopback address needs no reverse-DNS lookup.
+        # HTTPServer.server_bind normally resolves a hostname after binding.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
     def replace_snapshot(self, files):
         self.files = dict(files)

@@ -17,6 +17,8 @@ This file is part of the WebQuiz system.
 
 ## Unreleased
 
+- avoids hostname lookup when starting the loopback-only preview server
+
 - pins macOS CI to supported Intel images and retains Safari session-start logs
 - keeps CI runner-cancellation fixtures independent of documentation build tools
 - keeps Windows maintenance wrappers responsive to console interrupts and retains
